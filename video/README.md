@@ -192,3 +192,44 @@ video is ephemeral.
 
 See [CI-Engineering `projects/product-video-pipeline/`](https://github.com/companionintelligence/CI-Engineering/tree/main/projects/product-video-pipeline)
 for the full contract.
+
+## Why `playwright` is pinned exactly
+
+`package.json` in this directory pins `playwright` to **`1.62.1`** — an exact version, with
+no caret. That is deliberate, and a caret here is a bug.
+
+The 18 shots committed under `assets/shots/` are byte-stable **within one resolved
+Playwright build**, and not across builds. The declaration used to be `^1.58.0`, which
+resolves to 1.62.1 today — and when it did, a full re-capture rewrote *every* committed shot
+by 0.07%–0.47% of pixels. Diffing them showed pure text antialiasing: identical layout,
+identical content, a different Chromium rasterizer. Nothing was wrong with the new shots and
+nothing was wrong with the old ones, but every image diff in the repo became noise, which is
+precisely the property that makes committing screenshots worth doing.
+
+**1.62.1 is the build that produced the shots currently on `main`.** Pinning anything
+else invalidates footage that already exists. Bump it deliberately, in its own commit, and
+re-capture every shot in that same change — so the rasterizer shift shows up once, legibly,
+instead of smearing itself across unrelated PRs.
+
+### The repo's own e2e Playwright
+
+`@companionintelligence/video-kit` declares `playwright` as an **optional peer dependency**
+precisely so each repo can pin what it needs. A difference between this project and the e2e
+suite is therefore a real decision, not a mistake to be tidied away.
+
+This repo declares Playwright **nowhere else** — `video/` is its only Playwright
+consumer, so there is nothing here to conflict with.
+
+### The pin is necessary, but it is not sufficient
+
+Worth knowing before trusting it. The kit resolves Playwright with
+`createRequire(video/package.json).resolve("playwright")`, and Node's resolution walks **up**
+the directory tree. If `video/node_modules/playwright` is absent but the repo root has one
+installed — which it usually does, from the e2e suite — capture runs under the **repo's**
+Playwright and this pin is never consulted. This project has no `make.sh`, so whatever the last person to
+capture had resolvable from `video/` is what shot the PNGs.
+
+So this pin states the intent and controls the fresh-install path. It does not *enforce*
+anything. The actual guard is recording the resolved Playwright version alongside the shots
+and warning when a capture runs under a different one, and that belongs in the kit rather
+than in twelve copies of this file.
