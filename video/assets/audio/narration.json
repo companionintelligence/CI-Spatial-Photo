@@ -1,0 +1,70 @@
+{
+  "_": "Written by `ci-video narrate`. Records which line each mp3 is a read of, in which voice, on which engine, at what prosody — so a later edit to any of those can be detected instead of silently keeping the old recording. Commit this with the mp3s.",
+  "engine": "edge",
+  "voice": "en-GB-SoniaNeural",
+  "scenes": {
+    "orbit-memory": {
+      "text": "A single photo can become a 3D memory you can orbit and revisit.",
+      "seconds": 4.769,
+      "prosody": {
+        "rate": "-3%",
+        "pitch": "+0Hz",
+        "volume": "+0%"
+      }
+    },
+    "drop-media": {
+      "text": "Choose a photo, a burst, or a video to begin.",
+      "seconds": 3.726,
+      "prosody": {
+        "rate": "-3%",
+        "pitch": "+0Hz",
+        "volume": "+0%"
+      }
+    },
+    "job-running": {
+      "text": "The job view shows each stage as the engine you choose builds the scene.",
+      "seconds": 4.421,
+      "prosody": {
+        "rate": "-3%",
+        "pitch": "+0Hz",
+        "volume": "+0%"
+      }
+    },
+    "explore-gallery": {
+      "text": "Finished scenes land in your gallery, ready to open again.",
+      "seconds": 4.01,
+      "prosody": {
+        "rate": "-3%",
+        "pitch": "+0Hz",
+        "volume": "+0%"
+      }
+    },
+    "companion-native": {
+      "text": "Connect Companion Memory and the finished scene can appear beside the rest of your history.",
+      "seconds": 5.444,
+      "prosody": {
+        "rate": "-5%",
+        "pitch": "-1Hz",
+        "volume": "+0%"
+      }
+    },
+    "share-link": {
+      "text": "Keep the 3D file on hardware you control, and create a link only when you choose to share.",
+      "seconds": 5.911,
+      "prosody": {
+        "rate": "-3%",
+        "pitch": "+0Hz",
+        "volume": "+0%"
+      }
+    },
+    "close": {
+      "text": "Turn a photo into a place with Photo Time Machine. Visit ci dot computer. UnCloud your life.",
+      "seconds": 7.916,
+      "prosody": {
+        "rate": "-8%",
+        "pitch": "-2Hz",
+        "volume": "+0%"
+      }
+    }
+  }
+}
