@@ -1,6 +1,6 @@
-**Pre-release.** These are the first desktop and Android builds of Photo Time Machine, made by
-the `native-release.yml` workflow from commit `{{COMMIT}}`. They are not store builds: nothing here
-is notarized, code-signed by a publisher, or listed in an app store. Version {{VERSION}}.
+**Pre-release.** {{APPS}} builds of Photo Time Machine, made by the `native-release.yml`
+workflow from commit `{{COMMIT}}`. They are not store builds: nothing here is listed in an app
+store. {{SIGNING}} Version {{VERSION}}.
 
 ## What you need first: your own server
 
@@ -30,19 +30,15 @@ until the Hub listing is updated.
 
 | File | For |
 | --- | --- |
-| `photo-time-machine-{{TAG}}-windows-x64-setup.exe` | Windows 10 and 11, installs for the current user |
-| `photo-time-machine-{{TAG}}-windows-x64.msi` | Windows, MSI installer |
-| `photo-time-machine-{{TAG}}-macos-universal.dmg` | macOS 12 or later, Apple Silicon and Intel |
+| `{{WINDOWS_SETUP}}` | Windows 10 and 11, installs for the current user |
+| `{{WINDOWS_MSI}}` | Windows, MSI installer |
+| `{{MACOS_DMG}}` | macOS 12 or later, Apple Silicon and Intel |
 | `photo-time-machine-{{TAG}}-linux-amd64.deb` | Debian 12, Ubuntu 22.04 and later |
 | `photo-time-machine-{{TAG}}-linux-x86_64.rpm` | Fedora and other RPM distributions |
 
-- **Windows** shows SmartScreen ("Windows protected your PC") because the installer is not signed.
-  Click **More info**, then **Run anyway**. The app needs the Microsoft Edge WebView2 runtime,
-  which Windows 10 and 11 normally have; the installer fetches it if it is missing.
-- **macOS:** the app is ad hoc signed, not notarized. Open the disk image and drag the app to
-  Applications. The first time, Control-click (or right-click) the app and choose **Open**. If
-  macOS only offers to move it to the Bin, open **System Settings > Privacy & Security** and click
-  **Open Anyway** next to Photo Time Machine.
+- **Windows:** {{WINDOWS_NOTE}} The app needs the Microsoft Edge WebView2 runtime, which Windows
+  10 and 11 normally have; the installer fetches it if it is missing.
+- **macOS:** {{MACOS_NOTE}}
 - **Linux:** install with your package manager so the WebKitGTK it needs comes too:
   `sudo apt install ./photo-time-machine-{{TAG}}-linux-amd64.deb` or
   `sudo dnf install ./photo-time-machine-{{TAG}}-linux-x86_64.rpm`. There is no AppImage, because
