@@ -1,10 +1,17 @@
 name: Publish images
 
 # Manual only, like every workflow in this org (Actions triggers are gated to
-# workflow_dispatch). Builds the two images docker-compose.yml names and pushes them to GHCR.
+# workflow_dispatch). Builds the two images docker-compose.yml names and, when asked, pushes
+# them to GHCR.
 #
 #   gh workflow run publish-images.yml --repo companionintelligence/CI-Spatial-Photo \
 #     --ref main -f tag=2.0.0
+#
+# A run is a dry run unless it is dispatched with publish=true: both images are built and
+# nothing is pushed. With publish=true each one is pushed as :<tag> and as :latest:
+#
+#   gh workflow run publish-images.yml --repo companionintelligence/CI-Spatial-Photo \
+#     --ref main -f tag=<version> -f publish=true
 on:
   workflow_dispatch:
     inputs:
@@ -13,6 +20,10 @@ on:
         type: string
         required: true
         default: "2.0.0"
+      publish:
+        description: "Push the images to GHCR. Off builds them only."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,17 +45,33 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
+        if: inputs.publish
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
+        id: build
         with:
           context: ${{ matrix.context }}
-          push: true
+          push: ${{ inputs.publish }}
           tags: |
             ghcr.io/companionintelligence/ci-spatial-photo-${{ matrix.name }}:${{ inputs.tag }}
             ghcr.io/companionintelligence/ci-spatial-photo-${{ matrix.name }}:latest
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.licenses=PolyForm-Noncommercial-1.0.0
+
+      - name: Summarize
+        if: always()
+        env:
+          IMAGE: ghcr.io/companionintelligence/ci-spatial-photo-${{ matrix.name }}
+          TAG: ${{ inputs.tag }}
+          PUBLISH: ${{ inputs.publish }}
+          RESULT: ${{ steps.build.outcome }}
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            echo "- $IMAGE:$TAG and :latest, build and push: ${RESULT:-skipped}." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- $IMAGE: dry run, build: ${RESULT:-skipped}. Nothing was pushed." >> "$GITHUB_STEP_SUMMARY"
+          fi
