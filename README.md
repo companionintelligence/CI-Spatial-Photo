@@ -180,16 +180,24 @@ computer's address on your network with the server's port (`8000` with docker co
 on a Companion Hub), or its HTTPS tunnel address. Server images up to 2.0.0 need
 `ALLOWED_ORIGINS=tauri://localhost,http://tauri.localhost` before the desktop app can connect.
 
-They are published as GitHub pre-releases by a workflow that only runs when dispatched:
+Two workflows build them, and both only run when dispatched. A run is a dry run unless it asks
+for more:
 
 ```bash
-gh workflow run native-release.yml --ref main -f tag=v2.1.0 -f android_signing=auto
+gh workflow run native-release.yml --ref main -f tag=v2.1.0      # build the installers and APK
+gh workflow run native-release.yml --ref main -f tag=<new tag> -f sign=true -f publish=true
+gh workflow run mobile-release.yml --ref main                    # build the Google Play bundle
 ```
 
-These are not store builds: the Windows and Linux installers are unsigned, the macOS app is ad
-hoc signed, and the APK is signed with the release keystore only when its secrets are set
-(otherwise with a throwaway key). Every release carries `LICENSE`, a `THIRD-PARTY-NOTICES.txt`
-generated from the lockfiles by `scripts/third-party-notices.mjs`, and `SHA256SUMS.txt`.
+`native-release.yml` keeps the installers and the APK on the run. With `sign`, and the secrets
+the workflow file lists, it signs the Windows app and installers with Azure Artifact Signing,
+signs and notarizes the macOS app with Developer ID, and signs the APK with the release keystore
+(otherwise a throwaway key); `publish` creates the tag and a GitHub pre-release. Unsigned
+installers say so in their names, and the Linux packages are never signed.
+`mobile-release.yml` builds the app bundle for Google Play: `mode=sign` signs it with the upload
+key and `mode=upload` also sends it to the internal testing track. Neither lists anything in a
+store. Every release carries `LICENSE`, a `THIRD-PARTY-NOTICES.txt` generated from the lockfiles
+by `scripts/third-party-notices.mjs`, and `SHA256SUMS.txt`.
 
 ## Repository layout
 
@@ -208,7 +216,7 @@ worker/ wrangler.toml   Cloudflare Worker behind photo.ci.computer (viewer + API
 companion-app.json      Companion Hub / Marketplace manifest
 docker-compose.yml      Viewer + server stack
 .claude/                SessionStart hook for Claude Code on the web (see CLAUDE.md)
-.github/workflows/      CI: server tests + client build; gated Cloudflare deploy; native release
+.github/workflows/      CI; Cloudflare deploy; images; desktop and Android releases (all dispatched)
 ```
 
 ## Configuration

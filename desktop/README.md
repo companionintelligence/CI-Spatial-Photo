@@ -5,8 +5,9 @@ bundles `web-server/client/build` exactly as the root `npm run build` makes it, 
 photo.ci.computer serves, and adds nothing to them. Like the website, the app has no processing
 server of its own and no server address compiled in: on first start it asks for yours.
 
-**A pre-release, not a store build.** Windows and Linux installers are unsigned, and the macOS
-app is ad hoc signed and not notarized. See [Publishing](#publishing).
+**A pre-release, not a store build.** A local build is unsigned on Windows and Linux and ad hoc
+signed on macOS; the release workflow can sign the Windows and macOS builds and notarize the
+macOS one. See [Publishing](#publishing).
 
 | | |
 | --- | --- |
@@ -15,7 +16,7 @@ app is ad hoc signed and not notarized. See [Publishing](#publishing).
 | Version | 2.1.0 (`tauri.conf.json`, `Cargo.toml` and `package.json` agree; `tests/` checks) |
 | Tauri | crate 2.12.5, tauri-build 2.7.4, tauri-plugin-opener 2.7.3, CLI 2.12.4; `src-tauri/Cargo.lock` is committed |
 | Installers | Windows NSIS `.exe` and `.msi`; macOS `.dmg` (universal); Linux `.deb` and `.rpm`. Never an AppImage |
-| macOS | 12 or later, ad hoc signed (`signingIdentity: "-"`) |
+| macOS | 12 or later; builds are ad hoc signed (`signingIdentity: "-"`) unless the release workflow signs them |
 
 ## Build
 
@@ -112,10 +113,27 @@ none.
 
 ## Publishing
 
-`.github/workflows/native-release.yml` builds all three platforms from one viewer build and
-publishes a GitHub pre-release. It is dispatch-only, like every workflow here. The macOS app is
-ad hoc signed, so Apple Silicon offers **Open Anyway** instead of calling the download damaged,
-and the release notes tell people how to get past SmartScreen and Gatekeeper.
+`.github/workflows/native-release.yml` builds all three platforms from one viewer build and keeps
+the installers on the run. It is dispatch-only, like every workflow here, and both of its
+switches are off by default:
+
+```sh
+gh workflow run native-release.yml --ref main -f tag=v2.1.0
+gh workflow run native-release.yml --ref main -f tag=<new tag> -f sign=true -f publish=true
+```
+
+- `sign` signs the Windows app and both installers with Azure Artifact Signing, and signs the
+  macOS app and `.dmg` with Developer ID, the hardened runtime and the camera entitlement
+  (`src-tauri/Entitlements.plist`), then notarizes and staples them. The secrets are listed at the
+  top of the workflow file. A platform with none of its secrets stays unsigned and the run summary
+  says why; a partly configured one fails. The signing jobs run no project code, and the signed
+  Windows executable goes into the installers unchanged. The NSIS uninstaller is not signed, and
+  Linux packages are never signed.
+- `publish` creates the tag and a GitHub pre-release on the commit that was built, from `main`.
+
+Unsigned installers end in `-unsigned`. The macOS app in them is ad hoc signed, so Apple Silicon
+offers **Open Anyway** instead of calling the download damaged, and the release notes tell people
+how to get past SmartScreen and Gatekeeper.
 
 ## Verified, and not
 
@@ -125,12 +143,14 @@ Verified on Windows 11 (local build): the NSIS and MSI installers build; the MSI
 with the preview engine and renders it; the setup card offers only **This machine**. Not run:
 the macOS and Linux builds (they run in the release workflow only), the camera in any of the
 three webviews, a plain-HTTP LAN server from macOS or Linux, and the link handlers on a real
-click (their rules have unit tests in `main.rs`).
+click (their rules have unit tests in `main.rs`). Signing and notarization have not been run with
+real certificates.
 
 ## Before a store build
 
 - Choose the permanent identifier. `computer.ci.photo` is provisional; changing it later moves
   the app's stored data (its server address) and makes it a different app to each OS.
-- Sign: an Apple Developer ID with notarization for macOS, and a code-signing certificate for
-  Windows.
+- Add the signing secrets ([Publishing](#publishing)): a Developer ID Application certificate for
+  macOS and an Azure Artifact Signing account for Windows. Issue the Developer ID certificate from
+  the G2 intermediate; the earlier intermediate expires on 2027-02-01.
 - Decide on a content security policy (above).

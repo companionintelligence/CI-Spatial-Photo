@@ -41,8 +41,17 @@ All notable changes to this project are documented here. The format follows
 - Security headers from the Worker: an enforced `frame-ancestors 'none'` CSP, a report-only
   full policy, and `Strict-Transport-Security`. Hashed bundles are cached for a year.
 - Manrope (self-hosted) as the viewer's sans.
+- **A Google Play app bundle workflow** (`mobile-release.yml`): it builds and checks the release
+  bundle and keeps it on the run, signs it with the upload key in `sign` mode, and sends it to the
+  internal testing track in `upload` mode.
 
 ### Changed
+- **Release, deploy and image runs are dry runs unless asked.** `native-release.yml` builds
+  everything and keeps it on the run; `sign` adds Windows Artifact Signing, Developer ID signing
+  with notarization and the Android release keystore, and `publish` creates the tag and the
+  pre-release. Unsigned installers say so in their names, and the release notes say what was
+  signed. `deploy-cloudflare.yml` publishes only with `deploy=true`, and `publish-images.yml`
+  pushes only with `publish=true`.
 - **Unknown paths are real 404s** instead of the app shell with a 200; only `/` and
   `/view/:assetId` serve the viewer. `/view/*` is `noindex`. `/docs` redirects to the public
   docs; `/redoc` and `/openapi.json` are 404 on a deployment with no server behind it.

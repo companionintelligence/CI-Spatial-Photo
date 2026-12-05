@@ -107,8 +107,11 @@ visitor. From CI:
 
 ```bash
 gh workflow run deploy-cloudflare.yml --repo companionintelligence/CI-Spatial-Photo \
-  --ref main -f environment=production
+  --ref main -f environment=production -f deploy=true
 ```
+
+Without `-f deploy=true` the run is a dry run: it builds the viewer, checks the links and bundles
+the Worker with `wrangler deploy --dry-run`, and publishes nothing.
 
 Actions triggers in this repo are gated (`docs/CI.md`), so nothing deploys on push — the
 workflow is `workflow_dispatch` only, and `scripts/deploy-cloudflare.sh` does the same job
