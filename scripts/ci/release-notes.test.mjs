@@ -26,7 +26,7 @@ test('an unsigned run says how to get past SmartScreen and Gatekeeper, and names
     android: { apk, key: 'throwaway', cert: 'ab12' },
   });
   assert.match(notes, /^\*\*Pre-release\.\*\* Desktop and Android builds/);
-  assert.match(notes, /Nothing here is notarized or code-signed by a publisher\./);
+  assert.match(notes, /Nothing in the desktop apps is notarized or code-signed by a publisher\./);
   assert.match(notes, /`photo-time-machine-v2\.1\.0-windows-x64-setup-unsigned\.exe`/);
   assert.match(notes, /`photo-time-machine-v2\.1\.0-macos-universal-unsigned\.dmg`/);
   assert.match(notes, /Run anyway/);
@@ -55,6 +55,21 @@ test('a signed run claims only what was signed', () => {
   assert.match(macOnly, /Run anyway/);
   assert.match(macOnly, /No Android build in this release\./);
   assert.match(macOnly, /^\*\*Pre-release\.\*\* Desktop builds/);
+});
+
+test('an APK signed with the release key is not contradicted by the desktop line', () => {
+  // A run with only the Android keystore secrets: the APK is signed, neither desktop app is.
+  const apk = 'photo-time-machine-v2.1.0-android-release-signed.apk';
+  const notes = renderNotes({
+    ...base,
+    files: files({ apk }),
+    windowsSigned: false,
+    macosSigned: false,
+    android: { apk, key: 'keystore', cert: 'ef56' },
+  });
+  assert.match(notes, /the project's release key/);
+  assert.match(notes, /Nothing in the desktop apps is notarized or code-signed by a publisher\./);
+  assert.doesNotMatch(notes, /Nothing here is notarized|\{\{/);
 });
 
 test('notes are refused when the files do not match what was signed', () => {

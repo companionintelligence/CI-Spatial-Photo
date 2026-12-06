@@ -465,16 +465,22 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          # The secrets leave the environment before any tool starts, so only a command that is
+          # given a value below ever sees it.
+          certificate="$APPLE_CERTIFICATE" certificate_password="$APPLE_CERTIFICATE_PASSWORD"
+          notary_account="$APPLE_ID" notary_password="$APPLE_PASSWORD" team_id="$APPLE_TEAM_ID"
+          unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
           keychain="$RUNNER_TEMP/developer-id.keychain-db"
           password="$(uuidgen)"
-          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$certificate" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          unset certificate
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
-          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" \
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$certificate_password" \
             -T /usr/bin/codesign
           rm -f "$RUNNER_TEMP/developer-id.p12"
-          unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
+          unset certificate_password
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" login.keychain-db
 
@@ -495,7 +501,7 @@ jobs:
           identity="$(awk '{ print toupper($2) }' <<< "$line")"
           name="$(awk -F'"' '{ print $2 }' <<< "$line")"
           case "$name" in
-            *"($APPLE_TEAM_ID)") ;;
+            *"($team_id)") ;;
             *) echo "::error::The certificate does not belong to the team in APPLE_TEAM_ID."; exit 1 ;;
           esac
           issuer="$(security find-certificate -c "$name" -p "$keychain" | openssl x509 -noout -issuer)"
@@ -504,8 +510,9 @@ jobs:
             echo "::warning::This certificate comes from the earlier Developer ID intermediate certificate, which expires on 2027-02-01. Issue a new Developer ID Application certificate (G2)."
           fi
 
-          xcrun notarytool store-credentials photo-notary --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
-            --password "$APPLE_PASSWORD" --keychain "$keychain" > /dev/null
+          xcrun notarytool store-credentials photo-notary --apple-id "$notary_account" --team-id "$team_id" \
+            --password "$notary_password" --keychain "$keychain" > /dev/null
+          unset notary_account notary_password
           {
             echo "SIGNING_IDENTITY=$identity"
             echo "SIGNING_KEYCHAIN=$keychain"
@@ -854,10 +861,9 @@ jobs:
     timeout-minutes: 45
     # Dry runs get their own environment, so they never see production secrets.
     environment: ${{ inputs.sign && 'production' || 'dry-run' }}
-    outputs:
-      key: ${{ steps.signing.outputs.mode }}
-      apk: ${{ steps.collect.outputs.apk }}
-      cert: ${{ steps.collect.outputs.cert }}
+    # No job outputs. The runner drops a job output that contains the value of one of this job's
+    # secrets, and a key mode or a file name can. The assemble job reads the key mode, the APK's
+    # name and its certificate digest from dist/android-signing.txt in the android artifact.
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -1048,7 +1054,9 @@ jobs:
             echo "::error::The APK has no v2 or later signature."
             exit 1
           fi
-          if grep -q 'certificate DN: CN=Android Debug' "$RUNNER_TEMP/apksigner.txt"; then
+          # The Android build tools name their debug certificate "C=US, O=Android, CN=Android Debug",
+          # so the CN is matched wherever it sits in the name.
+          if grep -Eq 'certificate DN: (.*, )?CN=Android Debug(,|$)' "$RUNNER_TEMP/apksigner.txt"; then
             echo "::error::The APK is signed with the Android debug key."
             exit 1
           fi
@@ -1074,7 +1082,6 @@ jobs:
           grep -Eq '[[:space:]]assets/public/LICENSE\.txt$' "$RUNNER_TEMP/apk-contents.txt"
 
       - name: Collect the release files
-        id: collect
         env:
           MODE: ${{ steps.signing.outputs.mode }}
         run: |
@@ -1090,8 +1097,9 @@ jobs:
           mkdir -p dist
           cp mobile/android/app/build/outputs/apk/release/app-release.apk "dist/$apk"
           cp notices/android.json dist/
-          echo "apk=$apk" >> "$GITHUB_OUTPUT"
-          echo "cert=$cert" >> "$GITHUB_OUTPUT"
+          # Read by the assemble job for the release notes. Not a release file: the assemble job
+          # copies only the .apk and android.json from this artifact.
+          printf 'mode=%s\napk=%s\ncert=%s\n' "$MODE" "$apk" "$cert" > dist/android-signing.txt
 
       - uses: actions/upload-artifact@v7.0.2
         with:
@@ -1120,9 +1128,6 @@ jobs:
       WINDOWS_SIGNED: ${{ needs.sign-windows-installers.result == 'success' }}
       MACOS_SIGNED: ${{ needs.sign-macos.outputs.ready == 'true' }}
       ANDROID_BUILT: ${{ needs.android.result == 'success' }}
-      ANDROID_KEY: ${{ needs.android.outputs.key }}
-      ANDROID_APK: ${{ needs.android.outputs.apk }}
-      ANDROID_CERT: ${{ needs.android.outputs.cert }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -1193,6 +1198,14 @@ jobs:
       - name: Release notes
         run: |
           set -euo pipefail
+          if [ "$ANDROID_BUILT" = true ]; then
+            # From the file the android job wrote, not from job outputs (see that job).
+            details=artifacts/android/android-signing.txt
+            ANDROID_KEY="$(sed -n 's/^mode=//p' "$details")"
+            ANDROID_APK="$(sed -n 's/^apk=//p' "$details")"
+            ANDROID_CERT="$(sed -n 's/^cert=//p' "$details")"
+            export ANDROID_KEY ANDROID_APK ANDROID_CERT
+          fi
           COMMIT="$GITHUB_SHA" node scripts/ci/release-notes.mjs release > notes.md
           cat notes.md
 

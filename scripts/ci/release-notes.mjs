@@ -33,7 +33,9 @@ function signing(windowsSigned, macosSigned) {
   }
   if (windowsSigned) return 'The Windows app and installers are signed; the macOS app is ad hoc signed and not notarized.';
   if (macosSigned) return 'The macOS app is signed with Developer ID and notarized; the Windows installers are not signed.';
-  return 'Nothing here is notarized or code-signed by a publisher.';
+  // Speaks for the desktop apps only: the Android section says how the APK is signed, and a run
+  // can sign the APK with the release key while neither desktop app is signed.
+  return 'Nothing in the desktop apps is notarized or code-signed by a publisher.';
 }
 
 function androidSection(android) {

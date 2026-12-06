@@ -193,16 +193,21 @@ jobs:
           KEY_PASSWORD: ${{ inputs.mode != 'dry-run' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           set -euo pipefail
+          # The secrets leave the environment before any tool starts. jarsigner reads the two
+          # passwords from its own environment, so it alone is given them.
+          keystore_data="$KEYSTORE_BASE64" store_pass="$STORE_PASSWORD" alias_name="$KEY_ALIAS"
+          key_pass="${KEY_PASSWORD:-$STORE_PASSWORD}"
+          unset KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD
           keys="$RUNNER_TEMP/android-signing"
           rm -rf "$keys"
           mkdir -m 700 "$keys"
           trap 'rm -rf "$keys"' EXIT
-          printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 --decode > "$keys/upload.keystore"
-          unset KEYSTORE_BASE64
-          KEY_PASSWORD="${KEY_PASSWORD:-$STORE_PASSWORD}"
-          jarsigner -keystore "$keys/upload.keystore" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD \
+          printf '%s' "$keystore_data" | tr -d ' \r\n' | base64 --decode > "$keys/upload.keystore"
+          unset keystore_data
+          STORE_PASSWORD="$store_pass" KEY_PASSWORD="$key_pass" \
+            jarsigner -keystore "$keys/upload.keystore" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD \
             -sigalg SHA256withRSA -digestalg SHA-256 \
-            mobile/android/app/build/outputs/bundle/release/app-release.aab "$KEY_ALIAS"
+            mobile/android/app/build/outputs/bundle/release/app-release.aab "$alias_name"
 
       - name: Check the signature
         id: verify
