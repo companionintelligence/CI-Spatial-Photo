@@ -1,0 +1,272 @@
+name: Mobile release
+
+# The Google Play build of the Android app in mobile/: an app bundle (AAB). native-release.yml
+# builds the sideload APK that goes into GitHub pre-releases; there is no iOS app. Manual only,
+# like every workflow in this repo (docs/CI.md):
+#
+#   gh workflow run mobile-release.yml --repo companionintelligence/CI-Spatial-Photo --ref main
+#   gh workflow run mobile-release.yml --repo companionintelligence/CI-Spatial-Photo --ref main \
+#     -f mode=upload
+#
+# mode:
+#   dry-run (default)  builds the release bundle, reads no signing secret and keeps it on the
+#                      run, named UNSIGNED
+#   sign               signs it with the upload key and keeps it on the run
+#   upload             signs it, then sends it to Google Play's internal testing track
+# Nothing here releases to Google Play production.
+#
+# The version and versionCode are those of mobile/android/app/build.gradle. Play takes each
+# versionCode only once, so raise it before every upload.
+#
+# Secrets, as repository secrets or in the "production" environment (sign and upload run there):
+#   ANDROID_KEYSTORE_BASE64 (the upload keystore, base64), ANDROID_KEYSTORE_PASSWORD,
+#   ANDROID_KEY_ALIAS and optionally ANDROID_KEY_PASSWORD (defaults to the store password);
+#   upload also needs PLAY_SERVICE_ACCOUNT_JSON
+# With none of them the bundle stays unsigned and the run summary says why. With the keystore
+# secrets but no PLAY_SERVICE_ACCOUNT_JSON, upload mode signs and keeps the bundle without
+# sending it. A partly configured set fails and names what is missing. No API key, server address
+# or analytics ID goes into the bundle (scripts/check-app-viewer.mjs).
+#
+# This repository is public: run artifacts can be downloaded by any signed-in GitHub user, so
+# they are kept for a week.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run: unsigned. sign: signed bundle. upload: also Play internal testing."
+        type: choice
+        options: [dry-run, sign, upload]
+        default: dry-run
+      play_release_status:
+        description: "Status of the Play internal testing release (upload mode)"
+        type: choice
+        options: [draft, completed]
+        default: draft
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    name: Android app bundle (${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Dry runs get their own environment, so they never see production secrets.
+    environment: ${{ inputs.mode == 'dry-run' && 'dry-run' || 'production' }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # Sees only whether each secret is set, and none in a dry run.
+      - name: Decide whether to sign
+        id: signing
+        env:
+          MODE: ${{ inputs.mode }}
+          HAS_ANDROID_KEYSTORE_BASE64: ${{ inputs.mode != 'dry-run' && secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_ANDROID_KEYSTORE_PASSWORD: ${{ inputs.mode != 'dry-run' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_ANDROID_KEY_ALIAS: ${{ inputs.mode != 'dry-run' && secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_ANDROID_KEY_PASSWORD: ${{ inputs.mode != 'dry-run' && secrets.ANDROID_KEY_PASSWORD != '' }}
+          HAS_PLAY_SERVICE_ACCOUNT_JSON: ${{ inputs.mode == 'upload' && secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+        run: >-
+          bash scripts/ci/signing-gate.sh Android
+          ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS
+          --optional ANDROID_KEY_PASSWORD
+          --upload PLAY_SERVICE_ACCOUNT_JSON
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            web-server/client/package-lock.json
+            mobile/package-lock.json
+
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # Reads only committed files, so a broken app configuration fails here, before the build.
+      - name: Root tests (native config, notices, release helpers)
+        run: npm test
+
+      - name: Read the app version
+        id: version
+        run: |
+          set -euo pipefail
+          gradle=mobile/android/app/build.gradle
+          name="$(sed -n 's/^[[:space:]]*versionName "\([^"]*\)".*$/\1/p' "$gradle")"
+          code="$(sed -n 's/^[[:space:]]*versionCode \([0-9][0-9]*\).*$/\1/p' "$gradle")"
+          if ! [[ "$name" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || ! [[ "$code" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::$gradle must hold one versionName and one versionCode (read '$name' and '$code')."
+            exit 1
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "Photo Time Machine $name, versionCode $code." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install the viewer's dependencies
+        working-directory: web-server/client
+        run: npm ci --no-audit --no-fund
+
+      - name: Build the viewer
+        run: env -u REACT_APP_API_BASE -u GA_MEASUREMENT_ID -u REACT_APP_GA_MEASUREMENT_ID npm run build
+
+      - name: Check it carries no server address and no analytics
+        run: node scripts/check-app-viewer.mjs
+
+      - name: Install Capacitor
+        working-directory: mobile
+        run: npm ci --no-audit --no-fund
+
+      - name: Copy the viewer into the app
+        working-directory: mobile
+        run: npm run copy:web && npx cap sync android
+
+      # The viewer's and the Android app's notices, into the bundle's assets (mobile/README.md).
+      - name: Third-party notices
+        working-directory: mobile
+        run: npm run notices && npx cap copy android
+
+      # Unsigned: app/build.gradle signs only when the ANDROID_KEY* variables are set, and this
+      # step sets none. The upload key is given only to the signing step below.
+      - name: Build the app bundle
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon bundleRelease
+
+      - name: Get bundletool
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/bundletool.jar" \
+            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+          echo "BUNDLETOOL_JAR=$RUNNER_TEMP/bundletool.jar" >> "$GITHUB_ENV"
+
+      - name: Check the app bundle
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          aab=mobile/android/app/build/outputs/bundle/release/app-release.aab
+          listing="$(unzip -l "$aab")"
+          for file in public/index.html public/LICENSE.txt public/THIRD-PARTY-NOTICES.txt; do
+            grep -q "base/assets/$file\$" <<< "$listing" || { echo "::error::The bundle has no assets/$file."; exit 1; }
+          done
+          manifest() { java -jar "$BUNDLETOOL_JAR" dump manifest --bundle="$aab" --xpath="$1"; }
+          equals() {
+            local got
+            got="$(manifest "$1")"
+            if [ "$got" != "$2" ]; then echo "::error::$1 is $got, expected $2."; exit 1; fi
+          }
+          equals /manifest/@package com.companionintelligence.photo
+          equals /manifest/@android:versionName "$VERSION_NAME"
+          equals /manifest/@android:versionCode "$VERSION_CODE"
+          if [ "$(manifest /manifest/application/@android:debuggable)" = true ]; then
+            echo "::error::The bundle is debuggable."
+            exit 1
+          fi
+          target="$(manifest /manifest/uses-sdk/@android:targetSdkVersion)"
+          if ! [ "$target" -ge 36 ]; then echo "::error::targetSdkVersion is '$target'; Google Play needs 36."; exit 1; fi
+          node scripts/ci/check-android-16kb.mjs "$aab"
+          # From February 2027 Google Play asks apps with more than 10 MB of DEX code for a
+          # minimum of R8 optimization; release builds here run without R8.
+          dex="$(awk '$NF ~ /\.dex$/ { bytes += $1 } END { print bytes + 0 }' <<< "$listing")"
+          mb="$(awk -v bytes="$dex" 'BEGIN { printf "%.1f", bytes / 1048576 }')"
+          if [ "$dex" -gt 10485760 ]; then
+            echo "::warning::The bundle holds $mb MB of DEX code and release builds run without R8 (minifyEnabled false)."
+          fi
+          echo "Target API $target, $mb MB of DEX code." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sign the app bundle with the upload key
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ inputs.mode != 'dry-run' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          STORE_PASSWORD: ${{ inputs.mode != 'dry-run' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ inputs.mode != 'dry-run' && secrets.ANDROID_KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ inputs.mode != 'dry-run' && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          # The secrets leave the environment before any tool starts. jarsigner reads the two
+          # passwords from its own environment, so it alone is given them.
+          keystore_data="$KEYSTORE_BASE64" store_pass="$STORE_PASSWORD" alias_name="$KEY_ALIAS"
+          key_pass="${KEY_PASSWORD:-$STORE_PASSWORD}"
+          unset KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD
+          keys="$RUNNER_TEMP/android-signing"
+          rm -rf "$keys"
+          mkdir -m 700 "$keys"
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s' "$keystore_data" | tr -d ' \r\n' | base64 --decode > "$keys/upload.keystore"
+          unset keystore_data
+          STORE_PASSWORD="$store_pass" KEY_PASSWORD="$key_pass" \
+            jarsigner -keystore "$keys/upload.keystore" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD \
+            -sigalg SHA256withRSA -digestalg SHA-256 \
+            mobile/android/app/build/outputs/bundle/release/app-release.aab "$alias_name"
+
+      - name: Check the signature
+        id: verify
+        if: steps.signing.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          aab=mobile/android/app/build/outputs/bundle/release/app-release.aab
+          verification="$(jarsigner -verify "$aab")"
+          grep -q '^jar verified' <<< "$verification" || { echo "::error::The bundle is not signed."; exit 1; }
+          # The certificate's names stay out of this public log: only its fingerprint is printed.
+          certificate="$(keytool -printcert -jarfile "$aab")"
+          if grep -q 'CN=Android Debug' <<< "$certificate"; then
+            echo "::error::The bundle is signed with the Android debug key, which Google Play refuses."
+            exit 1
+          fi
+          fingerprint="$(grep -m1 'SHA256:' <<< "$certificate" | sed 's/^[[:space:]]*//')"
+          echo "Upload certificate $fingerprint (Play Console shows the upload key's; they must match)." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Name the app bundle
+        env:
+          SIGNED: ${{ steps.verify.outcome == 'success' }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          suffix=UNSIGNED
+          if [ "$SIGNED" = true ]; then suffix=signed; fi
+          aab="$RUNNER_TEMP/photo-time-machine-${VERSION_NAME}-${VERSION_CODE}-android-${suffix}.aab"
+          cp mobile/android/app/build/outputs/bundle/release/app-release.aab "$aab"
+          echo "RELEASE_AAB=$aab" >> "$GITHUB_ENV"
+          echo "ARTIFACT=photo-time-machine-android-aab-$suffix" >> "$GITHUB_ENV"
+
+      # Kept before any upload, so that a failed upload loses nothing.
+      - name: Keep the app bundle
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: ${{ env.RELEASE_AAB }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+      - name: Upload to Google Play internal testing
+        id: play
+        if: inputs.mode == 'upload' && steps.signing.outputs.upload == 'true'
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ inputs.mode == 'upload' && secrets.PLAY_SERVICE_ACCOUNT_JSON || '' }}
+          PLAY_RELEASE_STATUS: ${{ inputs.play_release_status }}
+        run: node scripts/ci/upload-play-internal.mjs "$RELEASE_AAB"
+
+      - name: Summarize
+        if: always()
+        env:
+          JOB: ${{ job.status }}
+          VERIFIED: ${{ steps.verify.outcome }}
+          SENT: ${{ steps.play.outcome }}
+        run: |
+          {
+            echo "- Job so far: $JOB"
+            echo "- Signed with the upload key and verified: ${VERIFIED:-skipped}"
+            echo "- Sent to Google Play internal testing: ${SENT:-skipped}. Production rollout stays manual."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -7,7 +7,11 @@ name: Deploy (Cloudflare)
 # repo whose checks run on local hardware.
 #
 #   gh workflow run deploy-cloudflare.yml --repo companionintelligence/CI-Spatial-Photo \
-#     --ref main -f environment=production
+#     --ref main -f environment=production -f deploy=true
+#
+# A run is a dry run unless it is dispatched with deploy=true: it builds the viewer, checks the
+# links and bundles the Worker with `wrangler deploy --dry-run`, reads no Cloudflare secret and
+# publishes nothing.
 #
 # The equivalent from a laptop, no Actions minutes involved: scripts/deploy-cloudflare.sh
 on:
@@ -25,18 +29,27 @@ on:
           default design is that each browser names its own server instead.
         type: string
         required: false
+      deploy:
+        description: "Publish the Worker. Off builds and bundles it without publishing."
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 concurrency:
   # Never two deploys to the same Worker at once; queue rather than cancel, because
-  # cancelling mid-publish is how you get a half-uploaded asset manifest.
-  group: deploy-cloudflare-${{ inputs.environment }}
+  # cancelling mid-publish is how you get a half-uploaded asset manifest. Dry runs queue
+  # apart, so they never hold a deploy back.
+  group: deploy-cloudflare-${{ inputs.environment }}${{ !inputs.deploy && '-dry-run' || '' }}
   cancel-in-progress: false
 
 jobs:
   deploy:
     name: Build the viewer and deploy the Worker
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
+    # Dry runs get their own environment, so they never see a deployment's secrets.
+    environment: ${{ inputs.deploy && inputs.environment || 'dry-run' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -51,12 +64,14 @@ jobs:
       # Presence only. The values are never echoed, and `-n` on a masked secret does not
       # reveal it.
       - name: Check the deploy credentials reached this job
+        if: inputs.deploy
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           # Consumed only by .github/scripts/diagnose-missing-secret.py, and only when
           # something is missing. Keys only; values are never read.
           VISIBLE_SECRETS: ${{ toJSON(secrets) }}
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
         run: |
           set -u
           missing=0
@@ -71,7 +86,7 @@ jobs:
             echo "on THIS repository (companionintelligence/CI-Spatial-Photo, renamed from CI-Photo-Time-Machine)."
             echo "  * The Dependabot and Codespaces tabs on that page are separate stores; Actions cannot read them."
             echo "  * The Variables tab is also separate - those are vars.X, not secrets.X."
-            echo "  * Environment secrets only reach the environment the job declares, which here is '${{ inputs.environment }}'."
+            echo "  * Environment secrets only reach the environment the job declares, which here is '$DEPLOY_ENVIRONMENT'."
             echo "::error::A Cloudflare credential did not reach this job - see the lines above."
             exit 1
           fi
@@ -108,7 +123,28 @@ jobs:
         working-directory: web-server/client
         run: npm run check:links
 
+      # A dry run bundles what a deploy would upload, with the repo's own wrangler
+      # (package.json), without contacting Cloudflare.
+      - name: Bundle the Worker without deploying
+        id: dryrun
+        if: ${{ !inputs.deploy }}
+        env:
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          ORIGIN_API_BASE: ${{ inputs.origin_api_base }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          # `--env ""` is the top-level config, the production Worker.
+          target=""
+          if [ "$DEPLOY_ENVIRONMENT" = staging ]; then target=staging; fi
+          args=(deploy --dry-run --outdir "$RUNNER_TEMP/worker" --env "$target")
+          if [ -n "$ORIGIN_API_BASE" ]; then args+=(--var "ORIGIN_API_BASE:$ORIGIN_API_BASE"); fi
+          npx --no-install wrangler "${args[@]}"
+
       - name: Deploy
+        id: deploy
+        if: inputs.deploy
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -136,7 +172,7 @@ jobs:
             ${{ inputs.origin_api_base != '' && format('--var ORIGIN_API_BASE:{0}', inputs.origin_api_base) || '' }}
 
       - name: Smoke test
-        if: inputs.environment == 'production'
+        if: inputs.deploy && inputs.environment == 'production'
         run: |
           set -euo pipefail
           echo "Waiting for the new version to be live..."
@@ -165,3 +201,17 @@ jobs:
           live=$(curl -sS "https://photo.ci.computer/version.txt" | tr -d '[:space:]')
           echo "version.txt -> $live (want ${GITHUB_SHA})"
           [ "$live" = "${GITHUB_SHA}" ] || { echo "::error::version.txt is $live, not ${GITHUB_SHA}"; exit 1; }
+
+      - name: Summarize
+        if: always()
+        env:
+          DEPLOY: ${{ inputs.deploy }}
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          BUNDLED: ${{ steps.dryrun.outcome }}
+          DEPLOYED: ${{ steps.deploy.outcome }}
+        run: |
+          if [ "$DEPLOY" = true ]; then
+            echo "- Deploy to $DEPLOY_ENVIRONMENT: ${DEPLOYED:-skipped}." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Dry run for $DEPLOY_ENVIRONMENT, bundle: ${BUNDLED:-skipped}. Nothing was deployed." >> "$GITHUB_STEP_SUMMARY"
+          fi

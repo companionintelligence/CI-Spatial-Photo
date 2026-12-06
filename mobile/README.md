@@ -6,7 +6,8 @@ photo.ci.computer serves, and the app adds nothing to them. It has no processing
 own and no server address compiled in: on first start it asks for yours. iOS is not part of this
 shell.
 
-**A pre-release, not a store build.** The APK is sideloaded, not listed on Google Play. See
+**A pre-release, not a store build.** The app is not listed on Google Play: the APK is sideloaded,
+and the [app bundle](#google-play-app-bundle) is for Play's internal testing. See
 [Signing](#signing).
 
 | | |
@@ -108,12 +109,13 @@ Release builds are not debuggable, and are signed only when all four of
 Without them `assembleRelease` writes an unsigned APK. Nothing about a key is ever written into
 this directory, and `.gitignore` refuses keystores.
 
-The release workflow (`.github/workflows/native-release.yml`, input `android_signing`):
+The release workflow (`.github/workflows/native-release.yml`) builds the APK unsigned and signs
+it afterwards with the key its `android_signing` input picks:
 
 | Mode | Key |
 | --- | --- |
-| `auto` (default) | the keystore secrets when they are set, `throwaway` when none are. Only some of them set fails the run, naming the missing ones |
-| `keystore` | `ANDROID_KEYSTORE_BASE64` (decoded into the runner's temp directory), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (defaults to the store password) |
+| `auto` (default) | with `sign` on: the keystore secrets when they are set, `throwaway` when none are; only some of them set fails the run, naming the missing ones. With `sign` off: `throwaway` |
+| `keystore` | needs `sign`. `ANDROID_KEYSTORE_BASE64` (decoded into the runner's temp directory), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (defaults to the store password) |
 | `throwaway` | a key made with `keytool` for that run and deleted after it |
 | `skip` | no APK |
 
@@ -122,6 +124,32 @@ The APK is named for its key: `...-android-release-signed.apk` or
 same key, so a throwaway-signed APK can never be updated in place: people uninstall it first,
 which also clears the server address it remembers. Create the release keystore and its secrets
 before any build people should keep.
+
+## Google Play app bundle
+
+`.github/workflows/mobile-release.yml` builds the release app bundle (AAB) and checks its
+package, version, target API (36 or later) and 16 KB page support. It is dispatch-only:
+
+```sh
+gh workflow run mobile-release.yml --ref main                    # dry run, unsigned
+gh workflow run mobile-release.yml --ref main -f mode=upload     # sign and send to internal testing
+```
+
+| `mode` | Does |
+| --- | --- |
+| `dry-run` (default) | builds and checks the bundle, reads no signing secret and keeps it on the run, named `UNSIGNED` |
+| `sign` | signs it with the upload key (the keystore secrets above) and keeps it on the run |
+| `upload` | signs it and sends it to the internal testing track, as a draft release unless `play_release_status` is `completed`; it needs `PLAY_SERVICE_ACCOUNT_JSON` too |
+
+Nothing here releases to Play production.
+
+- Create the app in Play Console and upload its first bundle there by hand; after that,
+  `mode=upload` sends builds to internal testing.
+- Raise `versionCode` in `android/app/build.gradle` (and in `tests/native-config.test.mjs`, which
+  pins it) before every upload: Play takes each one once.
+- Release builds run without R8 (`minifyEnabled false`). The run warns when the bundle holds more
+  than 10 MB of DEX code; from February 2027 Google Play asks apps that large for a minimum of
+  R8 optimization.
 
 ## Icons and launch screens
 
@@ -161,7 +189,8 @@ physical device, the camera prompt and head tracking, an HTTPS server, Android v
 ## Before a store build
 
 - Choose the permanent application id; an Android id cannot change once uploaded.
-- Create the release keystore and store it as the four Actions secrets.
+- Create the upload keystore and store it as the four Actions secrets, and add the Play service
+  account for uploads ([Google Play app bundle](#google-play-app-bundle)).
 - A privacy policy and Play's data-safety answers: photos go to the user's own server.
 - Decide whether plain HTTP stays allowed for a store build, and whether Android's coming local
   network permission needs declaring for the target SDK in use.

@@ -1,9 +1,10 @@
 apply plugin: 'com.android.application'
 
-// Release signing comes from the environment and applies only when all four variables are set:
-// the release workflow sets them from the keystore secrets or from a key it makes for one run
-// (.github/workflows/native-release.yml). Without them assembleRelease still builds, and the
-// APK is unsigned. Nothing about a key is ever written into this project.
+// Release signing comes from the environment and applies only when all four variables are set,
+// for a signed build on your own machine (mobile/README.md). Without them assembleRelease still
+// builds, and the APK is unsigned. The release workflows set none of them: they build unsigned
+// and sign afterwards, in a step of their own. Nothing about a key is ever written into this
+// project.
 def releaseSigning = [
     storeFile    : System.getenv('ANDROID_KEYSTORE_FILE'),
     storePassword: System.getenv('ANDROID_KEYSTORE_PASSWORD'),
