@@ -226,16 +226,28 @@ jobs:
             build-args: --target universal-apple-darwin --bundles app,dmg
             target-dir: universal-apple-darwin/release
           - name: Linux
-            os: ubuntu-22.04
+            os: ubuntu-24.04
             build-args: --bundles deb,rpm
             target-dir: release
     runs-on: ${{ matrix.os }}
+    # The Linux leg builds in an ubuntu:22.04 container on the 24.04 runner (glibc floor 2.35).
+    container: ${{ startsWith(matrix.os, 'ubuntu-') && 'ubuntu:22.04' || null }}
     defaults:
       run:
         shell: bash
     env:
+      DEBIAN_FRONTEND: noninteractive
       TARGET_DIR: desktop/src-tauri/target/${{ matrix.target-dir }}
     steps:
+      # ubuntu:22.04 has none of git, curl, sudo or a C toolchain, and the steps below need them.
+      - name: Prepare the ubuntu:22.04 container
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git sudo build-essential pkg-config libssl-dev python3 file rpm procps
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
