@@ -1,6 +1,7 @@
 // API client for the CI Photo Time Machine processing server.
 
 import { apiUrl, canUseManualCredentials, getApiBase, getApiTarget, localFetchOptions } from "./utils/apiTarget";
+import { portalAccessToken } from "./utils/portalSession";
 
 /**
  * Which server this browser talks to is a runtime choice, not a build-time one — the
@@ -211,7 +212,12 @@ export interface MemoryMedia {
 }
 
 function authHeaders(): Record<string, string> {
-  if (!canUseManualCredentials()) return {};
+  const target = getApiTarget();
+  if (target === null) return {};
+  if (!canUseManualCredentials()) {
+    const token = portalAccessToken(target);
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  }
   try {
     const token = localStorage.getItem("ci_token");
     return token ? { Authorization: `Bearer ${token}` } : {};
@@ -222,11 +228,22 @@ function authHeaders(): Record<string, string> {
   }
 }
 
-/** Direct HTTPS access lets Android Scene Viewer fetch without app credentials. */
-export function sceneViewerAssetUrl(id: string): string | undefined {
-  if (authHeaders().Authorization) return undefined;
-  const url = apiUrl(`/api/v1/assets/${encodeURIComponent(id)}/file?format=glb`);
-  return url.startsWith("https://") ? url : undefined;
+/** Scene Viewer cannot send a Portal bearer. Give it a temporary GLB-only URL. */
+export function sceneViewerAsset(id: string, allowLegacy: boolean): (() => Promise<string>) | undefined {
+  const origin = getApiBase() || window.location.origin;
+  if (!origin.startsWith("https://")) return undefined;
+  const path = `/api/v1/assets/${encodeURIComponent(id)}`;
+  return async () => {
+    const url = new URL(`${path}/ar-model`, origin);
+    const response = await fetch(url, requestInit({ method: "POST" }));
+    if (response.status === 404 && allowLegacy && !authHeaders().Authorization) {
+      return new URL(`${path}/file?format=glb`, origin).href;
+    }
+    const { key } = await j<{ key: string }>(response);
+    if (!key) throw new Error("The server did not prepare a placement link.");
+    url.searchParams.set("key", key);
+    return url.href;
+  };
 }
 
 /**
@@ -411,4 +428,11 @@ export async function fetchAssetAsFile(asset: Asset, format: string, signal?: Ab
   if (!res.ok) throw new Error(await res.text());
   const blob = await res.blob();
   return new File([blob], `model.${format}`, { type: blob.type });
+}
+
+/** An image element cannot attach a bearer; fetch its bytes and hand it a blob URL. */
+export async function fetchAssetThumbnail(id: string, signal?: AbortSignal): Promise<Blob> {
+  const res = await fetch(api.thumbnailUrl(id), requestInit({ signal }));
+  if (!res.ok) throw new Error(await res.text());
+  return res.blob();
 }

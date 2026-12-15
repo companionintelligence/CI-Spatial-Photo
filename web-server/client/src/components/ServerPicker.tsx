@@ -309,7 +309,7 @@ export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boole
         {hasPortal
           ? 'Find your paired Companion Hub with CI Portal or enter a server address.'
           : 'Enter the address of the machine that processes your photos and video.'}{' '}
-        This {shell ? 'app' : 'browser'} remembers the connection.
+        The server address is remembered in this {shell ? 'app' : 'browser'} only.
       </p>
 
       <ServerConnection

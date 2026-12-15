@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api, Asset } from "../api";
+import AssetThumbnail from './AssetThumbnail';
 
 /**
  * What this 3D memory is *of*.
@@ -69,8 +70,8 @@ const Gallery: React.FC<GalleryProps> = ({ onSelect, refreshKey }) => {
         >
           <div className="aspect-video bg-ground overflow-hidden">
             {a.thumbnail ? (
-              <img
-                src={api.thumbnailUrl(a.asset_id)}
+              <AssetThumbnail
+                id={a.asset_id}
                 alt={`Preview of ${assetTitle(a)}`}
                 className="w-full h-full object-cover group-hover:scale-105 transition"
               />

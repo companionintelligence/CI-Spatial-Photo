@@ -5,12 +5,14 @@ import {
   api,
   bestFormat,
   fetchAssetAsFile,
+  fetchAssetThumbnail,
   normalizeEngine,
   normalizeEngines,
   viewerSplatFormat,
   waitForJob,
 } from './api';
-import { resetApiTargetCache, setApiTarget } from './utils/apiTarget';
+import { getApiTarget, resetApiTargetCache, setApiTarget } from './utils/apiTarget';
+import { clearPortalSession, setPortalSession } from './utils/portalSession';
 
 /**
  * Everything here drives the real `api` object through a faked `global.fetch`
@@ -55,6 +57,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearPortalSession();
   jest.restoreAllMocks();
   localStorage.clear();
   resetApiTargetCache();
@@ -91,18 +94,46 @@ describe('authentication headers', () => {
     expect(JSON.stringify(headersOf(calls[0]))).not.toMatch(/null|undefined/);
   });
 
-  it('keeps a previous manual bearer away from a Portal-discovered server across reloads', async () => {
+  it('requires a new Portal approval after reload and never reuses a manual bearer', async () => {
     localStorage.setItem('ci_token', 'previous-manual-token');
-    setApiTarget('https://photo.example.test', 'portal');
+    localStorage.setItem('ci_api_base', JSON.stringify({ target: 'https://photo.example.test', source: 'portal' }));
     resetApiTargetCache();
 
     await api.listAssets();
 
-    expect(calls[0].url).toBe('https://photo.example.test/api/v1/assets');
+    expect(getApiTarget()).toBeNull();
+    expect(calls[0].url).toBe('/api/v1/assets');
     expect(headersOf(calls[0])).not.toHaveProperty('Authorization');
   });
 
+  it('sends a Portal bearer only to the server chosen during that sign-in', async () => {
+    setPortalSession('https://photo.example.test', 'portal-token', Date.now() + 60000);
+    expect(setApiTarget('https://photo.example.test', 'portal')).toBe(true);
+    respond = () => ok({ assets: [] });
+    await api.listAssets();
+    expect(headersOf(calls[0]).Authorization).toBe('Bearer portal-token');
+    expect(localStorage.getItem('ci_api_base')).toBeNull();
+
+    setApiTarget('https://other.example.test');
+    await api.listAssets();
+    expect(headersOf(calls[1])).not.toHaveProperty('Authorization');
+  });
+
+  it('uses the Portal bearer for protected thumbnails and model files', async () => {
+    setPortalSession('https://photo.example.test', 'portal-token', Date.now() + 60000);
+    setApiTarget('https://photo.example.test', 'portal');
+    respond = () => ({ ok: true, blob: () => Promise.resolve(new Blob(['private'])) });
+
+    await fetchAssetThumbnail('a1');
+    await fetchAssetAsFile(asset({ formats: { glb: 'model.glb' } }), 'glb');
+
+    expect(calls.map((call) => headersOf(call).Authorization)).toEqual([
+      'Bearer portal-token', 'Bearer portal-token',
+    ]);
+  });
+
   it('sends the stored token on every authenticated call, including downloads', async () => {
+    setApiTarget('same-origin');
     localStorage.setItem('ci_token', 'tok-123');
     respond = (url) =>
       url.includes('/file')
@@ -133,6 +164,7 @@ describe('createJob multipart assembly', () => {
   };
 
   it('never sets Content-Type, so the browser can supply the multipart boundary', async () => {
+    setApiTarget('same-origin');
     // Setting "multipart/form-data" by hand omits the boundary parameter and
     // FastAPI answers 422 for every upload. The only header this request may
     // carry is Authorization.

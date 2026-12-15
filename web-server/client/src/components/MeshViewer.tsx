@@ -12,7 +12,7 @@ interface MeshViewerProps {
   src: string;
   className?: string;
   poster?: string;
-  sceneViewerUrl?: string;
+  sceneViewerAsset?: () => Promise<string>;
   relief?: boolean;
   /** What a screen reader says for the model. */
   alt?: string;
@@ -45,7 +45,7 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
   src,
   className,
   poster,
-  sceneViewerUrl,
+  sceneViewerAsset,
   relief,
   alt = "Interactive 3D memory. Drag to rotate, scroll or pinch to zoom.",
   opening,
@@ -57,7 +57,6 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
   const shell = nativeShell();
   const nativeIOS = shell === "ios";
   const nativeAndroid = shell === "android";
-  const sceneViewerSource = nativeAndroid && sceneViewerUrl?.startsWith("https://") ? sceneViewerUrl : undefined;
   const [arBusy, setArBusy] = useState(false);
   const [arError, setArError] = useState("");
   const canAdjustFacing = relief && (nativeIOS || isIOSLike());
@@ -114,8 +113,8 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
     try {
       if (!bridge?.nativePromise) throw new Error("The native AR viewer is unavailable in this app build.");
       if (nativeAndroid) {
-        if (!sceneViewerSource) throw new Error("Scene Viewer needs an HTTPS mesh that it can reach directly.");
-        await bridge.nativePromise("PhotoSceneViewer", "open", { url: sceneViewerSource });
+        if (!sceneViewerAsset) throw new Error("Scene Viewer needs an HTTPS mesh that it can reach directly.");
+        await bridge.nativePromise("PhotoSceneViewer", "open", { url: await sceneViewerAsset() });
         return;
       }
       if (!element?.prepareUSDZ) throw new Error("The mesh is not ready for Quick Look.");
@@ -172,7 +171,7 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
   return (
     <>
       {viewer}
-      {(nativeIOS || (nativeAndroid && sceneViewerSource)) && (
+      {(nativeIOS || (nativeAndroid && sceneViewerAsset)) && (
         <button
           type="button"
           onClick={openNativeAR}

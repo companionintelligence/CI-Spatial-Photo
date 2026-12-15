@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Add an Explore library with guest 360° scenes, saved opening angles, and expiring postcard links.
+- Keep reconstruction jobs in Activity and support private drafts from Companion Memory.
+- Bind Portal sign-in and Companion Memory access to the signed-in account. Give Android Scene
+  Viewer a temporary link scoped to the GLB instead of handing it the Portal session.
 - Add the iOS Capacitor app with native Quick Look. Update the Android app to open eligible
   HTTPS meshes in Scene Viewer, and share the viewer with the desktop shell.
 - Keep camera status and the live preview visible in Magic Window. Recover from GPU tracking

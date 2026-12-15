@@ -1,0 +1,78 @@
+"""The viewer's same-origin Portal relay has a fixed destination and fixed routes."""
+
+import httpx
+from fastapi.testclient import TestClient
+
+from app.config import Settings, get_settings
+from app.main import create_app
+from app import routes
+
+
+def test_portal_relay_forwards_only_photo_grant_and_discovery(monkeypatch):
+    calls = []
+
+    class Upstream:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def post(self, url, *, json, headers):
+            calls.append(("POST", url, json, headers))
+            return httpx.Response(200, json={"access_token": "signed"}, request=httpx.Request("POST", url))
+
+        async def get(self, url, *, headers):
+            calls.append(("GET", url, None, headers))
+            return httpx.Response(200, json={"apps": []}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(routes.httpx, "AsyncClient", lambda **_: Upstream())
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        auth_disabled=False, companion_oidc_issuer="https://hub.example.test",
+        companion_oidc_audience="ci-photo-time-machine",
+    )
+    try:
+        with TestClient(app) as client:
+            assert client.get("/api/v1/portal/config").json() == {"issuer": "https://hub.example.test"}
+            assert client.post("/api/v1/portal/device/code", json={
+                "client_id": "attacker", "scope": "admin", "device_platform": "Web browser",
+            }).status_code == 200
+            assert client.post("/api/v1/portal/device/token", json={
+                "client_id": "attacker", "grant_type": "bad", "device_code": "opaque-code",
+            }).status_code == 200
+            assert client.get("/api/v1/portal/apps").status_code == 401
+            assert client.get("/api/v1/portal/apps", headers={"Authorization": "Bearer signed"}).status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+
+    assert calls == [
+        ("POST", "https://hub.example.test/api/auth/device/code", {
+            "client_id": "ci-photo-time-machine", "scope": "openid",
+            "device_name": "Photo Time Machine", "device_platform": "Web browser",
+        }, {}),
+        ("POST", "https://hub.example.test/api/auth/device/token", {
+            "client_id": "ci-photo-time-machine",
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            "device_code": "opaque-code",
+        }, {}),
+        ("GET", "https://hub.example.test/api/users/me/apps?slug=ci-photo-time-machine",
+         None, {"Authorization": "Bearer signed"}),
+    ]
+
+
+def test_portal_relay_rejects_an_invalid_issuer_before_network(monkeypatch):
+    def no_client(**_):
+        raise AssertionError("Must not call an upstream")
+
+    monkeypatch.setattr(routes.httpx, "AsyncClient", no_client)
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        companion_oidc_issuer="http://remote.example.test/path",
+    )
+    try:
+        with TestClient(app) as client:
+            assert client.get("/api/v1/portal/config").status_code == 503
+            assert client.post("/api/v1/portal/device/code", json={}).status_code == 503
+    finally:
+        app.dependency_overrides.clear()

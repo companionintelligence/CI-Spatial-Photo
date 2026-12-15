@@ -27,28 +27,43 @@ class Principal(BaseModel):
 
     @property
     def owner_key(self) -> str:
-        return self.email or self.subject
+        # The same person may grant only `openid` in the viewer and `email` to an
+        # agent. Email can also change; the issuer's subject is the stable key.
+        return self.subject
 
 
 @lru_cache
 def _jwk_client(issuer: str):
     import jwt
 
-    disc = httpx.get(
-        f"{issuer.rstrip('/')}/.well-known/openid-configuration", timeout=10
-    ).json()
-    return jwt.PyJWKClient(disc["jwks_uri"])
+    # Companion Portal publishes discovery below /api/auth, while the JWT's
+    # issuer claim is the bare Hub origin. Also accept a standard OIDC provider.
+    for path in ("/api/auth/.well-known/openid-configuration", "/.well-known/openid-configuration"):
+        response = httpx.get(f"{issuer.rstrip('/')}{path}", timeout=10)
+        if response.status_code == 404:
+            continue
+        response.raise_for_status()
+        disc = response.json()
+        if disc.get("issuer", "").rstrip("/") != issuer.rstrip("/"):
+            raise ValueError("OIDC discovery issuer does not match configured issuer")
+        return jwt.PyJWKClient(disc["jwks_uri"])
+    raise ValueError("OIDC discovery endpoint not found")
 
 
 def _verify(token: str, settings: Settings) -> Principal:
     import jwt
 
+    if not settings.companion_oidc_issuer or not settings.companion_oidc_audience:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="OIDC issuer and audience must be configured when authentication is enabled",
+        )
     try:
         signing_key = _jwk_client(settings.companion_oidc_issuer).get_signing_key_from_jwt(token)
         claims = jwt.decode(
             token,
             signing_key.key,
-            algorithms=["RS256", "ES256"],
+            algorithms=["RS256", "ES256", "EdDSA"],
             audience=settings.companion_oidc_audience or None,
             issuer=settings.companion_oidc_issuer or None,
             options={"verify_aud": bool(settings.companion_oidc_audience)},
@@ -57,17 +72,25 @@ def _verify(token: str, settings: Settings) -> Principal:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Invalid token: {e}"
         ) from e
-    return Principal(subject=str(claims.get("sub", "unknown")), email=claims.get("email"))
+    subject = claims.get("sub")
+    if not isinstance(subject, str) or not subject:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token has no subject")
+    return Principal(subject=subject, email=claims.get("email"))
+
+
+def principal_from_authorization(authorization: Optional[str], settings: Settings) -> Principal:
+    """Resolve one HTTP caller; shared by REST dependencies and the MCP mount."""
+    if settings.auth_disabled:
+        return Principal(subject="dev@local", email="dev@local")
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing bearer token"
+        )
+    return _verify(authorization.split(" ", 1)[1].strip(), settings)
 
 
 def require_principal(
     authorization: Optional[str] = Header(default=None),
     settings: Settings = Depends(get_settings),
 ) -> Principal:
-    if settings.auth_disabled:
-        return Principal(subject="local-dev", email="dev@local")
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing bearer token"
-        )
-    return _verify(authorization.split(" ", 1)[1].strip(), settings)
+    return principal_from_authorization(authorization, settings)

@@ -57,6 +57,33 @@ def test_private_postcard_has_scoped_expiring_and_revocable_access():
         assert client.get(path, headers={"X-Postcard-Key": second["url"].partition("#share=")[2]}).status_code == 404
 
 
+def test_android_ar_ticket_exposes_only_its_glb():
+    from app.models import Asset
+
+    app = create_app()
+    store = app.state.store
+    asset = Asset(asset_id="a_ar", owner="dev@local", kind="mesh", engine="preview", source_type="image",
+                  formats={"glb": "model.glb"})
+    store.save_asset_metadata(asset)
+    mesh = store.asset_dir(asset.asset_id) / "model.glb"
+    mesh.write_bytes(b"binary mesh fixture")
+    path = f"/api/v1/assets/{asset.asset_id}"
+    with TestClient(app) as client:
+        app.dependency_overrides[require_principal] = lambda: Principal(subject="another")
+        assert client.post(path + "/ar-model").status_code == 404
+        app.dependency_overrides.clear()
+        grant = client.post(path + "/ar-model")
+        assert grant.status_code == 200
+        key = grant.json()["key"]
+        response = client.get(path + "/ar-model", params={"key": key})
+        assert response.content == mesh.read_bytes()
+        assert response.headers["content-type"] == "model/gltf-binary"
+        assert client.get(path, headers={"X-Postcard-Key": key}).status_code == 404
+        assert client.get(path + "/shares").json() == {"shares": []}
+        postcard = client.post(path + "/shares").json()["url"].partition("#share=")[2]
+        assert client.get(path + "/ar-model", params={"key": postcard}).status_code == 404
+
+
 def test_panorama_requires_a_2_to_1_image():
     with TestClient(create_app()) as client:
         assert save(client, jpeg(64, 64)).status_code == 422

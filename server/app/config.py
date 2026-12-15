@@ -45,12 +45,14 @@ class Settings(BaseSettings):
     companion_oidc_issuer: str = ""
     companion_oidc_audience: str = ""
 
-    # Companion memory (CI-Server / Hermes memory MCP). Empty = memory writes disabled.
+    # Companion Memory MCP uses a bearer key. Its tools derive the user from that
+    # key; passing an `owner` argument does not select an account there.
     ci_memory_mcp_url: str = ""
-    ci_memory_write_tool: str = "create_memory"
+    ci_memory_mcp_token: str = ""
     ci_memory_graphql_url: str = ""
     ci_memory_token: str = ""
-    ci_memory_owner: str = "dev@local"
+    # Bind the configured Memory credentials to a single Photo principal.
+    ci_memory_owner: str = ""
 
     # Engines
     default_engine: str = "triposplat"
@@ -107,7 +109,12 @@ class Settings(BaseSettings):
 
     @property
     def memory_enabled(self) -> bool:
-        return bool(self.ci_memory_mcp_url or self.ci_memory_graphql_url)
+        configured = self.memory_mcp_enabled or bool(self.ci_memory_graphql_url and self.ci_memory_token)
+        return bool(configured and (self.auth_disabled or self.ci_memory_owner))
+
+    @property
+    def memory_mcp_enabled(self) -> bool:
+        return bool(self.ci_memory_mcp_url and self.ci_memory_mcp_token)
 
     def share_url(self, asset_id: str) -> str:
         return f"{self.public_base_url.rstrip('/')}/view/{asset_id}"

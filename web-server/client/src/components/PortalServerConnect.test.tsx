@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { getApiTarget, resetApiTargetCache, setApiTarget } from '../utils/apiTarget';
 import PortalServerConnect from './PortalServerConnect';
+import { clearPortalSession } from '../utils/portalSession';
 
 const portal = 'https://hub.ci.computer';
 const backend = 'https://my-photo.example.test';
@@ -18,21 +19,22 @@ function mockRequests(
       return { ok, status: ok ? 200 : 400, json: async () => body } as Response;
     }
 
-    const request = new URL(String(input));
-    if (request.origin === portal) {
-      if (request.pathname === '/api/auth/device/code') {
+    const request = new URL(String(input), window.location.origin);
+    if (request.pathname === '/api/v1/portal/config') return json({ issuer: portal });
+    if (request.origin === window.location.origin) {
+      if (request.pathname === '/api/v1/portal/device/code') {
         return json({ device_code: 'device-secret', user_code: 'ABCD-EFGH', interval: 0.01, expires_in: 600 });
       }
-      if (request.pathname === '/api/auth/device/token') {
+      if (request.pathname === '/api/v1/portal/device/token') {
         if (pending) {
           return new Promise<Response>((_, reject) => {
             init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
           });
         }
         if (polls++ === 0) return json({ error: 'authorization_pending' }, false);
-        return json({ access_token: 'portal-token', refresh_token: 'unused-refresh-token' });
+        return json({ access_token: 'portal-token', refresh_token: 'unused-refresh-token', expires_in: 3600 });
       }
-      if (request.pathname === '/api/users/me/apps') return json({ apps });
+      if (request.pathname === '/api/v1/portal/apps') return json({ apps });
     }
     if (request.pathname === '/healthz') return json({ status: 'ok' });
     if (request.pathname === '/api/v1/engines') return json(backendHealthy ? { engines: [] } : { unrelated: true });
@@ -55,12 +57,13 @@ function mountConnection() {
 
 beforeEach(() => { setApiTarget(null); });
 afterEach(() => {
+  clearPortalSession();
   global.fetch = originalFetch;
   localStorage.clear();
   resetApiTargetCache();
 });
 
-it('connects to one verified server while using the Portal token only for discovery', async () => {
+it('connects to one verified server and uses its Portal token for protected API calls', async () => {
   const calls = mockRequests([entry]);
   const onConnected = mountConnection();
   const approvalLink = await screen.findByRole('link', { name: 'Open CI Portal' });
@@ -70,20 +73,22 @@ it('connects to one verified server while using the Portal token only for discov
   await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1));
   expect(getApiTarget()).toBe(backend);
   expect(calls.mock.calls.map(([url]) => String(url))).toEqual([
-    `${portal}/api/auth/device/code`,
-    `${portal}/api/auth/device/token`,
-    `${portal}/api/auth/device/token`,
-    `${portal}/api/users/me/apps?slug=ci-photo-time-machine`,
+    '/api/v1/portal/config',
+    '/api/v1/portal/device/code',
+    '/api/v1/portal/device/token',
+    '/api/v1/portal/device/token',
+    '/api/v1/portal/apps',
     `${backend}/healthz`,
     `${backend}/api/v1/engines`,
   ]);
-  expect(JSON.parse(String(calls.mock.calls[0][1]?.body))).toMatchObject({
+  expect(JSON.parse(String(calls.mock.calls[1][1]?.body))).toMatchObject({
     client_id: 'ci-photo-time-machine', scope: 'openid',
   });
-  expect(calls.mock.calls[3][1]?.headers).toEqual({ Authorization: 'Bearer portal-token' });
+  expect(calls.mock.calls[4][1]?.headers).toEqual({ Authorization: 'Bearer portal-token' });
+  expect(calls.mock.calls[5][1]?.headers).toBeUndefined();
+  expect(calls.mock.calls[6][1]?.headers).toEqual({ Authorization: 'Bearer portal-token' });
   for (const [, init] of calls.mock.calls) expect(init?.credentials).toBe('omit');
-  for (const [, init] of calls.mock.calls.slice(4)) expect(init?.headers).toBeUndefined();
-  expect(localStorage.getItem('ci_api_base')).not.toMatch(/portal-token|device-secret|unused-refresh-token/);
+  expect(localStorage.getItem('ci_api_base')).toBeNull();
 });
 
 it('waits for a choice when multiple Hubs are available', async () => {
@@ -92,7 +97,7 @@ it('waits for a choice when multiple Hubs are available', async () => {
   const onConnected = mountConnection();
   const choose = await screen.findByRole('button', { name: /Studio Hub/ });
   expect(onConnected).not.toHaveBeenCalled();
-  expect(calls.mock.calls).toHaveLength(4);
+  expect(calls.mock.calls).toHaveLength(5);
 
   fireEvent.click(choose);
   await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1));
@@ -109,7 +114,7 @@ it('offers a manual address when discovery returns only local or invalid endpoin
   expect(await screen.findByRole('heading', { name: 'No reachable servers found' })).toBeTruthy();
   expect(screen.getByText(/This machine only/)).toBeTruthy();
   expect(onConnected).not.toHaveBeenCalled();
-  expect(calls.mock.calls).toHaveLength(4);
+  expect(calls.mock.calls).toHaveLength(5);
   fireEvent.click(screen.getByRole('button', { name: 'Enter a server address instead' }));
   expect(screen.getByRole('button', { name: 'Sign in with CI Portal' })).toBeTruthy();
 });
@@ -127,9 +132,9 @@ it('cancels pending sign-in when switching to a manual address', async () => {
   const calls = mockRequests([entry], { pending: true });
   mountConnection();
   await screen.findByRole('link', { name: 'Open CI Portal' });
-  await waitFor(() => expect(calls.mock.calls).toHaveLength(2));
+  await waitFor(() => expect(calls.mock.calls).toHaveLength(3));
   fireEvent.click(screen.getByRole('button', { name: 'Enter a server address instead' }));
-  expect(calls.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  expect(calls.mock.calls[2][1]?.signal?.aborted).toBe(true);
   expect(screen.queryByText('Waiting for approval')).toBeNull();
   expect(getApiTarget()).toBeNull();
 });

@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowDown, ArrowRight, ArrowUpRight, Camera, CircleHelp, Globe, Server } from 'lucide-react';
-import { Asset, api } from '../api';
+import AssetThumbnail from './AssetThumbnail';
+import { Asset } from '../api';
 import { DEMOS, DemoScene, postcardFor, sceneLabel } from '../postcards';
 
 interface Props {
@@ -56,7 +57,7 @@ export default function PostcardExplore({
           {assets.map((asset) => (
             <button key={asset.asset_id} className="postcard-card" onClick={() => onAsset(asset)}>
               {asset.thumbnail ? (
-                <img src={api.thumbnailUrl(asset.asset_id)} alt="" loading="lazy" onError={(event) => { event.currentTarget.hidden = true; }} />
+                <AssetThumbnail id={asset.asset_id} alt="" />
               ) : <span className="postcard-card-placeholder"><Globe size={25} aria-hidden="true" /></span>}
               <span className="postcard-card-copy"><small>{sceneLabel(asset)}</small><strong>{postcardFor(asset).title}</strong></span>
               <ArrowUpRight className="postcard-card-arrow" size={19} aria-hidden="true" />

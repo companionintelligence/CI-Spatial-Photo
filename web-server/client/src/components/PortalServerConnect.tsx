@@ -6,10 +6,12 @@ import {
   findPortalBackends,
   PortalBackend,
   PortalBackends,
+  PortalGrant,
   PortalSignIn,
   startPortalSignIn,
   waitForPortalApproval,
 } from '../utils/portalDiscovery';
+import { clearPortalSession, setPortalSession } from '../utils/portalSession';
 
 type Stage =
   | { type: 'starting' | 'finding' }
@@ -30,8 +32,12 @@ interface Props {
 export default function PortalServerConnect({ active, setActive, onConnected }: Props) {
   const [stage, setStage] = useState<Stage>({ type: 'starting' });
   const attemptRef = useRef<AbortController | null>(null);
+  const grantRef = useRef<PortalGrant | null>(null);
 
-  useEffect(() => () => attemptRef.current?.abort(), []);
+  useEffect(() => () => {
+    attemptRef.current?.abort();
+    grantRef.current = null;
+  }, []);
 
   const connect = async (server: PortalBackend, results: PortalBackends, attempt: AbortController) => {
     setStage({ type: 'servers', results, connecting: server.url });
@@ -40,9 +46,16 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
     attempt.signal.addEventListener('abort', abortProbe, { once: true });
     const timeout = window.setTimeout(abortProbe, 8000);
     try {
-      const result = await probeServer(server.url, { signal: probe.signal, discovery: true });
+      const grant = grantRef.current;
+      if (!grant || grant.expiresAt <= Date.now()) {
+        setStage({ type: 'servers', results, error: 'The Portal sign-in expired. Start a new sign-in.' });
+        return;
+      }
+      const result = await probeServer(server.url, {
+        signal: probe.signal, discovery: true, authorization: grant.accessToken,
+      });
       if (attempt.signal.aborted) return;
-      if (!result.ok || !setApiTarget(server.url, 'portal')) {
+      if (!result.ok) {
         const details = probe.signal.aborted ? 'The server took too long to respond.' : result.error;
         const hint = server.reach === 'tailnet' ? ' Check that you are on its Private VPN.' : '';
         setStage({
@@ -50,6 +63,14 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
           results,
           error: `Could not connect to ${server.name}. ${details ?? ''}${hint}`.trim(),
         });
+        return;
+      }
+      try {
+        setPortalSession(server.url, grant.accessToken, grant.expiresAt);
+        if (!setApiTarget(server.url, 'portal')) throw new Error('The Portal sign-in expired.');
+      } catch {
+        clearPortalSession();
+        setStage({ type: 'servers', results, error: 'The Portal sign-in expired. Start a new sign-in.' });
         return;
       }
       onConnected();
@@ -61,6 +82,7 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
 
   const start = async () => {
     attemptRef.current?.abort();
+    grantRef.current = null;
     const attempt = new AbortController();
     attemptRef.current = attempt;
     setStage({ type: 'starting' });
@@ -69,10 +91,11 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
       const signIn = await startPortalSignIn(attempt.signal);
       if (attempt.signal.aborted) return;
       setStage({ type: 'approval', signIn });
-      const token = await waitForPortalApproval(signIn, attempt.signal);
+      const grant = await waitForPortalApproval(signIn, attempt.signal);
       if (attempt.signal.aborted) return;
+      grantRef.current = grant;
       setStage({ type: 'finding' });
-      const results = await findPortalBackends(token, attempt.signal);
+      const results = await findPortalBackends(grant.accessToken, attempt.signal, signIn.endpoint);
       if (attempt.signal.aborted) return;
       if (results.servers.length === 1) await connect(results.servers[0], results, attempt);
       else setStage({ type: 'servers', results });
@@ -87,6 +110,7 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
 
   const cancel = () => {
     attemptRef.current?.abort();
+    grantRef.current = null;
     setActive(false);
   };
 

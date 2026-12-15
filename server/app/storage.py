@@ -112,12 +112,19 @@ class Store:
         self.save_asset_metadata(asset)
         return asset
 
-    def create_share(self, asset_id: str, days: int) -> tuple[str, str, datetime]:
+    def create_share(self, asset_id: str, lifetime: timedelta, scope: str = "postcard") -> tuple[str, str, datetime]:
+        now = datetime.now(timezone.utc)
+        if scope == "ar":
+            for path in self.shares_dir.glob("*.json"):
+                previous = self._share(path.stem)
+                if previous and previous.get("scope") == "ar" and datetime.fromisoformat(previous["expires_at"]) <= now:
+                    path.unlink(missing_ok=True)
         share_id = secrets.token_hex(16)
         token = secrets.token_urlsafe(32)
-        expires = datetime.now(timezone.utc) + timedelta(days=days)
+        expires = now + lifetime
         self._write(self.shares_dir / f"{share_id}.json", json.dumps({
             "asset_id": asset_id,
+            "scope": scope,
             "digest": hashlib.sha256(token.encode()).hexdigest(),
             "expires_at": expires.isoformat(),
         }))
@@ -131,11 +138,11 @@ class Store:
         except (FileNotFoundError, ValueError):
             return None
 
-    def accepts_share(self, asset_id: str, capability: str) -> bool:
+    def accepts_share(self, asset_id: str, capability: str, scope: str = "postcard") -> bool:
         share_id, separator, token = capability.partition(".")
         share = self._share(share_id) if separator and len(token) == 43 else None
         return bool(
-            share and share["asset_id"] == asset_id
+            share and share["asset_id"] == asset_id and share.get("scope", "postcard") == scope
             and datetime.fromisoformat(share["expires_at"]) > datetime.now(timezone.utc)
             and secrets.compare_digest(share["digest"], hashlib.sha256(token.encode()).hexdigest())
         )
@@ -144,7 +151,7 @@ class Store:
         result = []
         for path in self.shares_dir.glob("*.json"):
             entry = self._share(path.stem)
-            if entry and entry["asset_id"] == asset_id:
+            if entry and entry["asset_id"] == asset_id and entry.get("scope", "postcard") == "postcard":
                 result.append({"share_id": path.stem, "expires_at": entry["expires_at"]})
         return sorted(result, key=lambda item: item["expires_at"], reverse=True)
 

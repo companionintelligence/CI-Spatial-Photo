@@ -197,14 +197,14 @@ describe('ServerSetup inside the desktop and Android apps', () => {
   it('talks about the app, not the browser, in either app', () => {
     inDesktopApp();
     const { unmount } = render(<ServerSetup onConnected={jest.fn()} />);
-    expect(screen.getByText(/app remembers the connection/i)).toBeInTheDocument();
+    expect(screen.getByText(/server address is remembered in this app only/i)).toBeInTheDocument();
     expect(screen.queryByText(/this page is static/i)).not.toBeInTheDocument();
     unmount();
 
     delete shellGlobals.__TAURI_INTERNALS__;
     inAndroidApp();
     render(<ServerSetup onConnected={jest.fn()} />);
-    expect(screen.getByText(/app remembers the connection/i)).toBeInTheDocument();
+    expect(screen.getByText(/server address is remembered in this app only/i)).toBeInTheDocument();
   });
 
   it('warns in the Android app that a typed localhost is the phone itself', () => {
@@ -233,7 +233,7 @@ describe('ServerSetup inside the desktop and Android apps', () => {
     render(<ServerSetup onConnected={jest.fn()} />);
     expect(screen.getByRole('button', { name: /this machine/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /same host as this page/i })).toBeInTheDocument();
-    expect(screen.getByText(/browser remembers the connection/i)).toBeInTheDocument();
+    expect(screen.getByText(/server address is remembered in this browser only/i)).toBeInTheDocument();
   });
 });
 

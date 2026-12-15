@@ -5,18 +5,91 @@ from __future__ import annotations
 import json
 import re
 import secrets
+from datetime import timedelta
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
+import httpx
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from .auth import Principal, require_principal
 from .config import Settings, get_settings
 from .models import Asset, EngineResult, Job, JobInput, Postcard, SourceType
 
 router = APIRouter(prefix="/api/v1")
+
+PHOTO_PORTAL_CLIENT = "ci-photo-time-machine"
+DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+
+
+def _portal_origin(settings: Settings) -> str:
+    """Accept only a configured bare origin, never a caller-selected proxy destination."""
+    raw = settings.companion_oidc_issuer.rstrip("/")
+    parsed = urlsplit(raw)
+    if (parsed.scheme not in ("https", "http") or not parsed.netloc or parsed.username or
+            parsed.password or parsed.path or parsed.query or parsed.fragment):
+        raise HTTPException(503, "Portal issuer is not configured")
+    if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise HTTPException(503, "Portal issuer must use HTTPS")
+    return raw
+
+
+class PortalDeviceCode(BaseModel):
+    device_platform: str = Field(default="Web browser", max_length=64)
+
+
+class PortalDeviceToken(BaseModel):
+    device_code: str = Field(min_length=1, max_length=512)
+
+
+async def _portal_relay(settings: Settings, path: str, *, body: dict | None = None,
+                        authorization: str | None = None) -> JSONResponse:
+    url = f"{_portal_origin(settings)}{path}"
+    headers = {"Authorization": authorization} if authorization else {}
+    try:
+        async with httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
+            response = (await client.post(url, json=body, headers=headers) if body is not None
+                        else await client.get(url, headers=headers))
+        if response.is_redirect:
+            raise HTTPException(502, "Portal returned a redirect")
+        return JSONResponse(response.json(), status_code=response.status_code,
+                            headers={"Cache-Control": "no-store"})
+    except (httpx.RequestError, ValueError) as error:
+        raise HTTPException(502, "Could not reach Portal") from error
+
+
+@router.get("/portal/config")
+def portal_config(settings: Settings = Depends(get_settings)):
+    return {"issuer": _portal_origin(settings)}
+
+
+@router.post("/portal/device/code")
+async def portal_device_code(body: PortalDeviceCode, settings: Settings = Depends(get_settings)):
+    return await _portal_relay(settings, "/api/auth/device/code", body={
+        "client_id": PHOTO_PORTAL_CLIENT, "scope": "openid",
+        "device_name": "Photo Time Machine", "device_platform": body.device_platform,
+    })
+
+
+@router.post("/portal/device/token")
+async def portal_device_token(body: PortalDeviceToken, settings: Settings = Depends(get_settings)):
+    return await _portal_relay(settings, "/api/auth/device/token", body={
+        "client_id": PHOTO_PORTAL_CLIENT, "grant_type": DEVICE_GRANT,
+        "device_code": body.device_code,
+    })
+
+
+@router.get("/portal/apps")
+async def portal_photo_apps(authorization: Optional[str] = Header(default=None),
+                            settings: Settings = Depends(get_settings)):
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "Missing Portal bearer token")
+    return await _portal_relay(settings,
+                               "/api/users/me/apps?slug=ci-photo-time-machine",
+                               authorization=authorization)
 
 VIDEO_EXT = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff"}
@@ -188,7 +261,7 @@ def _readable_asset(
             return asset, True
         raise HTTPException(404, "This postcard link is expired or revoked.")
     principal = require_principal(authorization, settings)
-    if asset.private and asset.owner != principal.owner_key:
+    if asset.owner != principal.owner_key:
         raise HTTPException(404, "Asset not found")
     return asset, False
 
@@ -255,11 +328,34 @@ def create_share(
     _owner_asset(asset_id, request, principal)
     if days not in (1, 7, 30):
         raise HTTPException(400, "Choose a one, seven, or thirty day link.")
-    share_id, token, expires = _store(request).create_share(asset_id, days)
+    share_id, token, expires = _store(request).create_share(asset_id, timedelta(days=days))
     return {
         "share_id": share_id, "expires_at": expires,
         "url": f"{settings.share_url(asset_id)}#share={share_id}.{token}",
     }
+
+
+@router.post("/assets/{asset_id}/ar-model")
+def create_ar_model_access(
+    asset_id: str, request: Request, principal: Principal = Depends(require_principal),
+):
+    asset = _owner_asset(asset_id, request, principal)
+    if "glb" not in asset.formats or not _store(request).asset_file(asset_id, "glb"):
+        raise HTTPException(404, "This scene has no AR model.")
+    share_id, token, _ = _store(request).create_share(asset_id, timedelta(minutes=5), scope="ar")
+    return JSONResponse({"key": f"{share_id}.{token}"}, headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/assets/{asset_id}/ar-model")
+def get_ar_model(asset_id: str, request: Request, key: str):
+    store = _store(request)
+    if not store.accepts_share(asset_id, key, scope="ar"):
+        raise HTTPException(404, "This AR handoff has expired. Open it again from Photo Time Machine.")
+    path = store.asset_file(asset_id, "glb")
+    if not path:
+        raise HTTPException(404, "This scene has no AR model.")
+    return FileResponse(path, filename=f"{asset_id}.glb", media_type="model/gltf-binary",
+                        headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
 
 
 @router.delete("/assets/{asset_id}/shares/{share_id}", status_code=204)

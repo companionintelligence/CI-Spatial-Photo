@@ -9,7 +9,7 @@ import PostcardDialog from './components/PostcardDialog';
 import { EditPostcard, SharePostcard } from './components/PostcardActions';
 import { ServerSetup } from './components/ServerPicker';
 import { useHeadTracking } from './hooks/useHeadTracking';
-import { Asset, Intent, Job, Postcard, api, fetchAssetAsFile, sceneViewerAssetUrl } from './api';
+import { Asset, Intent, Job, Postcard, api, fetchAssetAsFile, sceneViewerAsset } from './api';
 import { getApiTarget, probeServer, SAME_ORIGIN, setApiTarget, subscribeApiTarget } from './utils/apiTarget';
 import { isIOSLike } from './utils/webxrSession';
 import {
@@ -90,7 +90,7 @@ function App() {
   const viewerKey = scene?.type === 'local' ? scene.file.name : fileKey;
   const title = asset ? postcardFor(asset).title : demo?.title || (scene?.type === 'local' ? humanTitle(scene.file.name) : 'Opening scene');
   const story = asset?.postcard?.story || demo?.story || '';
-  const cover = demo?.cover || (asset?.thumbnail && !grant ? api.thumbnailUrl(asset.asset_id) : undefined);
+  const cover = demo?.cover;
   const sameWebOrigin = /^https?:$/.test(window.location.protocol);
 
   useEffect(() => {
@@ -246,6 +246,8 @@ function App() {
   };
 
   const onConnected = () => {
+    setRefresh((value) => value + 1);
+    if (assetId && !grant) setReopen((value) => value + 1);
     if (pendingAction === 'save') setDialog('save');
     else {
       setDialog(null);
@@ -367,7 +369,7 @@ function App() {
             {isMesh && activeUrl && <MeshViewer key={viewerKey} className="h-full w-full" src={activeUrl}
               alt={`${title}. Drag to rotate, scroll or pinch to zoom.`} poster={cover}
               opening={savedCard?.opening} sceneControlsRef={controls}
-              sceneViewerUrl={!grant && !asset?.private && assetId ? sceneViewerAssetUrl(assetId) : undefined}
+              sceneViewerAsset={!grant && canMesh && assetId ? sceneViewerAsset(assetId, !asset?.private) : undefined}
               relief={asset?.kind === 'splat'} />}
             {!isPanorama && !isMesh && activeFile && <SplatViewer key={viewerKey} className="h-full w-full" file={activeFile}
               opening={savedCard?.opening} sceneControlsRef={controls} frontFacing={canMesh}

@@ -17,6 +17,9 @@ link need access to that network. For a GLB scene use **Send AR to phone** on de
 **Place in your room** on a compatible phone. Hosted installations require account authentication
 for private libraries shared between multiple users.
 
+Android Scene Viewer needs an HTTPS viewer address. Photo Time Machine gives it a five-minute
+link to the selected GLB so it can open a private model without carrying the Portal session.
+
 **From Memory** shows the connection state and filters the available items by date, title,
 place, or participant. Select a photo, photo set, or video and review the sources before starting
 the private job. Configure `CI_MEMORY_GRAPHQL_URL`, `CI_MEMORY_TOKEN`, and `CI_MEMORY_OWNER`
@@ -97,8 +100,10 @@ install requires access to that VPN. Use **Enter a server address instead** for 
 server or an install CI Portal cannot reach from your device.
 
 To look up a different server later, open **More → Processing server → Change server**.
-The viewer remembers its selected address and uses CI Portal sign-in only to find installs on
-your paired Companion Hubs.
+The Portal bearer also authorizes the viewer's API, model, and thumbnail requests to the
+selected server. It is held in memory and sent only to that server. A reload or token expiry
+returns to sign-in. With authentication enabled, share links open only for someone signed in
+to the account that owns the asset.
 
 ### Controls card
 

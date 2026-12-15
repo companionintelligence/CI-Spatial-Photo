@@ -8,7 +8,8 @@ name: Publish images
 #     --ref main -f tag=2.0.0
 #
 # A run is a dry run unless it is dispatched with publish=true: both images are built and
-# nothing is pushed. With publish=true each one is pushed as :<tag> and as :latest:
+# nothing is pushed. With publish=true each one is pushed as :<tag>; latest is
+# also moved unless publish_latest=false (for a candidate from a PR branch):
 #
 #   gh workflow run publish-images.yml --repo companionintelligence/CI-Spatial-Photo \
 #     --ref main -f tag=<version> -f publish=true
@@ -24,6 +25,10 @@ on:
         description: "Push the images to GHCR. Off builds them only."
         type: boolean
         default: false
+      publish_latest:
+        description: "Also move the latest tags (turn off for candidate images)."
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -59,7 +64,7 @@ jobs:
           push: ${{ inputs.publish }}
           tags: |
             ghcr.io/companionintelligence/ci-spatial-photo-${{ matrix.name }}:${{ inputs.tag }}
-            ghcr.io/companionintelligence/ci-spatial-photo-${{ matrix.name }}:latest
+            ${{ inputs.publish_latest && format('ghcr.io/companionintelligence/ci-spatial-photo-{0}:latest', matrix.name) || '' }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.licenses=PolyForm-Noncommercial-1.0.0
@@ -74,7 +79,7 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           if [ "$PUBLISH" = true ]; then
-            echo "- $IMAGE:$TAG and :latest, build and push: ${RESULT:-skipped}." >> "$GITHUB_STEP_SUMMARY"
+            echo "- $IMAGE:$TAG, build and push: ${RESULT:-skipped}." >> "$GITHUB_STEP_SUMMARY"
             if [ -n "$DIGEST" ]; then
               echo "- Marketplace image $IMAGE:$TAG@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
             fi

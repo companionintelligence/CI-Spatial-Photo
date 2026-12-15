@@ -20,11 +20,15 @@ public class PhotoSceneViewerPlugin extends Plugin {
         }
 
         Uri file = Uri.parse(source);
+        String path = file.getPath();
+        String key = file.getQueryParameter("key");
+        boolean legacyModel = path != null && path.matches("/api/v1/assets/[A-Za-z0-9_]+/file")
+                && "glb".equals(file.getQueryParameter("format"));
+        boolean ticketedModel = path != null && path.matches("/api/v1/assets/[A-Za-z0-9_]+/ar-model")
+                && key != null && key.matches("[0-9a-f]{32}[.][A-Za-z0-9_-]{43}");
         if (!"https".equals(file.getScheme()) || file.getHost() == null || file.getUserInfo() != null
-                || file.getQueryParameterNames().size() != 1
-                || !"glb".equals(file.getQueryParameter("format"))
-                || file.getPath() == null
-                || !file.getPath().matches("/api/v1/assets/[A-Za-z0-9_]+/file")) {
+                || file.getFragment() != null || file.getQueryParameterNames().size() != 1
+                || (!legacyModel && !ticketedModel)) {
             call.reject("Open a memory with an HTTPS mesh to use Scene Viewer.");
             return;
         }
