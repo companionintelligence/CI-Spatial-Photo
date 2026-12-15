@@ -356,6 +356,7 @@ function App() {
               className="w-full h-full"
               headPosition={headTrackingActive ? headPosition : null}
               frontFacing={hasArMesh}
+              hasArAlternative={hasArMesh}
             />
           ) : (
           /* Backdrop for the empty state only: the flat canon ground. A splat or mesh still renders against true #000, which

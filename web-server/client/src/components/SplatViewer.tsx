@@ -304,6 +304,8 @@ interface SplatViewerProps {
   headPosition?: HeadTracking | null;
   /** A generated photo relief reads best from the original viewing side. */
   frontFacing?: boolean;
+  /** The parent offers Quick Look through a mesh on devices without WebXR. */
+  hasArAlternative?: boolean;
   headTracking?: HeadTracking | null;
 }
 
@@ -313,6 +315,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
   className,
   headPosition,
   frontFacing = false,
+  hasArAlternative = false,
   headTracking,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -1580,7 +1583,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
     head-tracked window, which does work on iOS.
   */
   const iosNote =
-    assetReady && arPhase === 'off' && caps && caps.ar.reason === 'ios-no-webxr'
+    !hasArAlternative && assetReady && arPhase === 'off' && caps && caps.ar.reason === 'ios-no-webxr'
       ? caps.ar.message
       : null;
 
