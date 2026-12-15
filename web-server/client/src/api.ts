@@ -1,6 +1,6 @@
 // API client for the CI Photo Time Machine processing server.
 
-import { apiUrl, getApiBase, localFetchOptions } from "./utils/apiTarget";
+import { apiUrl, canUseManualCredentials, getApiBase, getApiTarget, localFetchOptions } from "./utils/apiTarget";
 
 /**
  * Which server this browser talks to is a runtime choice, not a build-time one — the
@@ -201,6 +201,7 @@ export interface MemoryMedia {
 }
 
 function authHeaders(): Record<string, string> {
+  if (!canUseManualCredentials()) return {};
   try {
     const token = localStorage.getItem("ci_token");
     return token ? { Authorization: `Bearer ${token}` } : {};
@@ -312,9 +313,12 @@ export async function waitForJob(
   timeoutMs = 20 * 60 * 1000
 ): Promise<Job> {
   const start = Date.now();
+  const target = getApiTarget();
   // eslint-disable-next-line no-constant-condition
   while (true) {
+    if (getApiTarget() !== target) throw new Error("The processing server changed.");
     const job = await api.getJob(id);
+    if (getApiTarget() !== target) throw new Error("The processing server changed.");
     onUpdate?.(job);
     if (job.status === "done" || job.status === "error") return job;
     if (Date.now() - start > timeoutMs) throw new Error("Timed out waiting for job.");

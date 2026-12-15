@@ -1,0 +1,135 @@
+import React, { useState } from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { getApiTarget, resetApiTargetCache, setApiTarget } from '../utils/apiTarget';
+import PortalServerConnect from './PortalServerConnect';
+
+const portal = 'https://hub.ci.computer';
+const backend = 'https://my-photo.example.test';
+const entry = { deviceName: 'Living room Hub', url: backend, reach: 'public' };
+const originalFetch = global.fetch;
+
+function mockRequests(
+  apps: unknown[],
+  { backendHealthy = true, pending = false } = {},
+) {
+  let polls = 0;
+  const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    function json(body: unknown, ok = true) {
+      return { ok, status: ok ? 200 : 400, json: async () => body } as Response;
+    }
+
+    const request = new URL(String(input));
+    if (request.origin === portal) {
+      if (request.pathname === '/api/auth/device/code') {
+        return json({ device_code: 'device-secret', user_code: 'ABCD-EFGH', interval: 0.01, expires_in: 600 });
+      }
+      if (request.pathname === '/api/auth/device/token') {
+        if (pending) {
+          return new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+          });
+        }
+        if (polls++ === 0) return json({ error: 'authorization_pending' }, false);
+        return json({ access_token: 'portal-token', refresh_token: 'unused-refresh-token' });
+      }
+      if (request.pathname === '/api/users/me/apps') return json({ apps });
+    }
+    if (request.pathname === '/healthz') return json({ status: 'ok' });
+    if (request.pathname === '/api/v1/engines') return json(backendHealthy ? { engines: [] } : { unrelated: true });
+    throw new Error(`Unexpected request: ${request}`);
+  }) as jest.MockedFunction<typeof fetch>;
+  global.fetch = fetchMock;
+  return fetchMock;
+}
+
+function mountConnection() {
+  const onConnected = jest.fn();
+  function Connection() {
+    const [active, setActive] = useState(false);
+    return <PortalServerConnect active={active} setActive={setActive} onConnected={onConnected} />;
+  }
+  render(<Connection />);
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in with CI Portal' }));
+  return onConnected;
+}
+
+beforeEach(() => { setApiTarget(null); });
+afterEach(() => {
+  global.fetch = originalFetch;
+  localStorage.clear();
+  resetApiTargetCache();
+});
+
+it('connects to one verified server while using the Portal token only for discovery', async () => {
+  const calls = mockRequests([entry]);
+  const onConnected = mountConnection();
+  const approvalLink = await screen.findByRole('link', { name: 'Open CI Portal' });
+  expect(approvalLink.getAttribute('href')).toBe(`${portal}/device?user_code=ABCD-EFGH`);
+  expect(screen.getByText('ABCD-EFGH')).toBeTruthy();
+
+  await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1));
+  expect(getApiTarget()).toBe(backend);
+  expect(calls.mock.calls.map(([url]) => String(url))).toEqual([
+    `${portal}/api/auth/device/code`,
+    `${portal}/api/auth/device/token`,
+    `${portal}/api/auth/device/token`,
+    `${portal}/api/users/me/apps?slug=ci-photo-time-machine`,
+    `${backend}/healthz`,
+    `${backend}/api/v1/engines`,
+  ]);
+  expect(JSON.parse(String(calls.mock.calls[0][1]?.body))).toMatchObject({
+    client_id: 'ci-photo-time-machine', scope: 'openid',
+  });
+  expect(calls.mock.calls[3][1]?.headers).toEqual({ Authorization: 'Bearer portal-token' });
+  for (const [, init] of calls.mock.calls) expect(init?.credentials).toBe('omit');
+  for (const [, init] of calls.mock.calls.slice(4)) expect(init?.headers).toBeUndefined();
+  expect(localStorage.getItem('ci_api_base')).not.toMatch(/portal-token|device-secret|unused-refresh-token/);
+});
+
+it('waits for a choice when multiple Hubs are available', async () => {
+  const other = 'https://studio-photo.example.test';
+  const calls = mockRequests([entry, { url: other, deviceName: 'Studio Hub', reach: 'public' }]);
+  const onConnected = mountConnection();
+  const choose = await screen.findByRole('button', { name: /Studio Hub/ });
+  expect(onConnected).not.toHaveBeenCalled();
+  expect(calls.mock.calls).toHaveLength(4);
+
+  fireEvent.click(choose);
+  await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1));
+  expect(getApiTarget()).toBe(other);
+});
+
+it('offers a manual address when discovery returns only local or invalid endpoints', async () => {
+  const calls = mockRequests([
+    { ...entry, reach: 'this-machine' },
+    { ...entry, url: 'http://photo.example.test' },
+    { ...entry, url: 'https://name:password@my-photo.example.test' },
+  ]);
+  const onConnected = mountConnection();
+  expect(await screen.findByRole('heading', { name: 'No reachable servers found' })).toBeTruthy();
+  expect(screen.getByText(/This machine only/)).toBeTruthy();
+  expect(onConnected).not.toHaveBeenCalled();
+  expect(calls.mock.calls).toHaveLength(4);
+  fireEvent.click(screen.getByRole('button', { name: 'Enter a server address instead' }));
+  expect(screen.getByRole('button', { name: 'Sign in with CI Portal' })).toBeTruthy();
+});
+
+it('does not replace the current address when a discovered address fails the probe', async () => {
+  setApiTarget('https://current.example.test');
+  mockRequests([entry], { backendHealthy: false });
+  const onConnected = mountConnection();
+  expect((await screen.findByRole('alert')).textContent).toMatch(/Could not connect to Living room Hub/);
+  expect(getApiTarget()).toBe('https://current.example.test');
+  expect(onConnected).not.toHaveBeenCalled();
+});
+
+it('cancels pending sign-in when switching to a manual address', async () => {
+  const calls = mockRequests([entry], { pending: true });
+  mountConnection();
+  await screen.findByRole('link', { name: 'Open CI Portal' });
+  await waitFor(() => expect(calls.mock.calls).toHaveLength(2));
+  fireEvent.click(screen.getByRole('button', { name: 'Enter a server address instead' }));
+  expect(calls.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  expect(screen.queryByText('Waiting for approval')).toBeNull();
+  expect(getApiTarget()).toBeNull();
+});

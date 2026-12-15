@@ -10,6 +10,7 @@ import {
   viewerSplatFormat,
   waitForJob,
 } from './api';
+import { resetApiTargetCache, setApiTarget } from './utils/apiTarget';
 
 /**
  * Everything here drives the real `api` object through a faked `global.fetch`
@@ -56,6 +57,7 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   localStorage.clear();
+  resetApiTargetCache();
 });
 
 const headersOf = (call: Recorded): Record<string, string> =>
@@ -87,6 +89,17 @@ describe('authentication headers', () => {
     await api.listAssets();
     expect(headersOf(calls[0])).toEqual({});
     expect(JSON.stringify(headersOf(calls[0]))).not.toMatch(/null|undefined/);
+  });
+
+  it('keeps a previous manual bearer away from a Portal-discovered server across reloads', async () => {
+    localStorage.setItem('ci_token', 'previous-manual-token');
+    setApiTarget('https://photo.example.test', 'portal');
+    resetApiTargetCache();
+
+    await api.listAssets();
+
+    expect(calls[0].url).toBe('https://photo.example.test/api/v1/assets');
+    expect(headersOf(calls[0])).not.toHaveProperty('Authorization');
   });
 
   it('sends the stored token on every authenticated call, including downloads', async () => {

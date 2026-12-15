@@ -70,13 +70,17 @@ function App() {
   */
   const serverTarget = useSyncExternalStore(subscribeApiTarget, getApiTarget, getApiTarget);
   const configured = serverTarget !== null;
+  const previousServerTarget = useRef(serverTarget);
+  const pendingSharedAsset = useRef(parseViewId());
 
   const loadAsset = useCallback(async (assetId: string) => {
+    const target = getApiTarget();
     const request = ++assetRequest.current;
     setLoadError(null);
     try {
       const a = await api.getAsset(assetId);
-      if (request !== assetRequest.current) return;
+      if (request !== assetRequest.current || getApiTarget() !== target) return;
+      pendingSharedAsset.current = null;
       setAsset(a);
       setShowArMesh(Boolean(a.formats.glb) && isIOSLike());
       // Puts the share link in the address bar without a reload. If Google Analytics is on
@@ -84,7 +88,9 @@ function App() {
       // the GA4 note in docs/DEPLOY-CLOUDFLARE.md (the property's setting must be off).
       window.history.replaceState({}, '', `/view/${assetId}`);
     } catch (e: any) {
-      if (request === assetRequest.current) setLoadError(e.message || 'Failed to load asset');
+      if (request === assetRequest.current && getApiTarget() === target) {
+        setLoadError(e.message || 'Failed to load asset');
+      }
     }
   }, []);
 
@@ -121,22 +127,29 @@ function App() {
     };
   }, [asset, meshActive]);
 
-  /*
-    Deep-link: /view/:assetId opens straight into the shared asset.
-
-    Gated on `configured`, and re-run when it changes. A share link is the most likely
-    way someone arrives at this app for the first time, which is exactly the moment no
-    server is set — so this used to fire immediately and paint "Failed to load asset"
-    over the setup card. Now the link survives the detour: choose a server, and the
-    asset it names loads.
-  */
   useEffect(() => {
-    if (!configured) return;
-    const id = parseViewId();
-    if (id) loadAsset(id);
-  }, [loadAsset, configured]);
+    const previous = previousServerTarget.current;
+    previousServerTarget.current = serverTarget;
+
+    if (previous !== null && previous !== serverTarget) {
+      assetRequest.current += 1;
+      setAsset(null);
+      setSplat(null);
+      setMesh(null);
+      setLoadError(null);
+      setIsXREnabled(false);
+      setShowArMesh(false);
+      setShowControls(true);
+      if (!pendingSharedAsset.current) window.history.replaceState({}, '', '/');
+    }
+
+    if (serverTarget !== null && pendingSharedAsset.current) {
+      void loadAsset(pendingSharedAsset.current);
+    }
+  }, [loadAsset, serverTarget]);
 
   const handleCreated = (assetId: string) => {
+    if (getApiTarget() !== serverTarget) return;
     setRefreshKey((k) => k + 1);
     setTab('explore');
     loadAsset(assetId);
@@ -286,6 +299,7 @@ function App() {
       )}
 
       <div
+        key={serverTarget}
         role="tabpanel"
         id="tabpanel-main"
         aria-labelledby={`tab-${tab}`}
