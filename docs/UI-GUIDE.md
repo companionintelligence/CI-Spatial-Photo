@@ -102,8 +102,13 @@ server or an install CI Portal cannot reach from your device.
 To look up a different server later, open **More → Processing server → Change server**.
 The Portal bearer also authorizes the viewer's API, model, and thumbnail requests to the
 selected server. It is held in memory and sent only to that server. A reload or token expiry
-returns to sign-in. With authentication enabled, share links open only for someone signed in
-to the account that owns the asset.
+returns to sign-in. A bare viewer URL requires the owner's session. **Share** issues a separate
+postcard link for guests.
+
+If your Hub's login screen intercepts a discovered address, the browser cannot use it as an API.
+On an authenticated Photo Time Machine release, the Hub administrator can allow the app's
+`/healthz` and `/api/v1` paths through the Hub login. Photo Time Machine still checks Portal
+tokens on account routes. Keep the Hub login in front of older packages that lack account auth.
 
 ### Controls card
 

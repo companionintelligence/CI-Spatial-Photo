@@ -85,7 +85,7 @@ it('connects to one verified server and uses its Portal token for protected API 
     client_id: 'ci-photo-time-machine', scope: 'openid',
   });
   expect(calls.mock.calls[4][1]?.headers).toEqual({ Authorization: 'Bearer portal-token' });
-  expect(calls.mock.calls[5][1]?.headers).toBeUndefined();
+  expect(calls.mock.calls[5][1]?.headers).toEqual({ Authorization: 'Bearer portal-token' });
   expect(calls.mock.calls[6][1]?.headers).toEqual({ Authorization: 'Bearer portal-token' });
   for (const [, init] of calls.mock.calls) expect(init?.credentials).toBe('omit');
   expect(localStorage.getItem('ci_api_base')).toBeNull();
