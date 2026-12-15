@@ -96,7 +96,7 @@ describe('TopBar', () => {
   it('keeps the selectors the product-video capture addresses it by', () => {
     renderBar();
     expect(document.querySelector('button[title="Toggle Controls"]')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Magic Window' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Magic Window head tracking' })).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('collapses to one control and keeps the site links in More', () => {

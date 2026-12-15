@@ -28,6 +28,8 @@ os.environ["ASSET_DIR"] = tempfile.mkdtemp(prefix="ptm-test-")
 # FastAPI dependency overrides, rather than by whatever the host happens to have.
 os.environ["AUTH_DISABLED"] = "1"
 os.environ["CI_MEMORY_MCP_URL"] = ""
+os.environ["CI_MEMORY_GRAPHQL_URL"] = ""
+os.environ["CI_MEMORY_TOKEN"] = ""
 # CORS extras: test_cors.py asserts the exact origin list, so an exported value must not leak in.
 os.environ["ALLOWED_ORIGINS"] = ""
 

@@ -17,6 +17,8 @@ import {
 
 interface CreatePanelProps {
   onCreated: (assetId: string) => void;
+  onJobQueued?: (job: Job) => void;
+  initialIntent?: Intent;
 }
 
 /**
@@ -40,7 +42,7 @@ function loadErrorMessage(e: unknown): string {
   return text.length > 140 ? `${text.slice(0, 140)}…` : text;
 }
 
-const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
+const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initialIntent = "auto" }) => {
   const [files, setFiles] = useState<File[]>([]);
   const [load, setLoad] = useState<EngineLoad>({ state: "loading" });
   const [reloadKey, setReloadKey] = useState(0);
@@ -56,7 +58,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
     engine has never heard of.
   */
   const [model, setModel] = useState<string>("");
-  const [intent, setIntent] = useState<Intent>("auto");
+  const [intent, setIntent] = useState<Intent>(initialIntent);
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -102,7 +104,12 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
   const source = useMemo(() => classifySource(files), [files]);
   const estimate = chooseAutoEngine(engines, source, intent);
   const serverRoute = load.state === "ready" && source ? load.autoRoutes?.[source.type]?.[intent] : undefined;
-  const routedEngine = engines.find((candidate) => candidate.name === serverRoute);
+  const preferred = onJobQueued && source
+    ? engines.find((candidate) => candidate.available && candidate.inputs.includes(source.type)
+      && (intent === "scene" ? candidate.name === (source.type === "video" ? "depth-video" : "depth-image")
+        : intent === "object" && candidate.output_kind === "mesh" && candidate.output_formats.includes("glb")))
+    : undefined;
+  const routedEngine = preferred ?? engines.find((candidate) => candidate.name === serverRoute);
   const auto = routedEngine
     ? { ...estimate, engine: routedEngine, reason: "Chosen by the processing server for this input." }
     : serverRoute === null && estimate.engine
@@ -177,6 +184,9 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
             : explicitEngineBlocker(chosen, source))
         : engine
           ? `The server no longer lists an engine called "${engine}".`
+          : files.length && onJobQueued && intent === "object"
+            && (!auto.engine || auto.engine.output_kind !== "mesh" || !auto.engine.output_formats.includes("glb"))
+            ? "This Hub needs a GLB object engine for AR objects. Choose a depth photo or configure an object engine."
           : files.length && !auto.engine
             ? auto.reason
             : null
@@ -191,14 +201,19 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
     try {
       const created = await api.createJob({
         files,
-        engine: engine || undefined,
+        engine: engine || preferred?.name || undefined,
         intent,
+        privateDraft: Boolean(onJobQueued),
         // Only ever sent alongside an explicit engine — a checkpoint id is
         // meaningless without the engine that owns it, and `model` is cleared
         // whenever the engine changes, so this cannot carry a stale id.
         model: engine ? model || undefined : undefined,
       });
       if (getApiTarget() !== target) return;
+      if (onJobQueued) {
+        onJobQueued(created);
+        return;
+      }
       const done = await waitForJob(created.job_id, setJob);
       if (done.status === "error") throw new Error(done.error || "Job failed");
       if (done.asset_id) onCreated(done.asset_id);
@@ -210,6 +225,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
   };
 
   const retry = useCallback(() => setReloadKey((k) => k + 1), []);
+  const Advanced = onJobQueued ? "details" : "div";
 
   return (
     <div className="p-4 space-y-2 text-sm sm:space-y-3">
@@ -254,7 +270,17 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
         — which is a real instruction, "install COLMAP + Brush" — had no way to
         reach the screen. Picking one now explains itself and blocks the submit.
       */}
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      {onJobQueued && files.length > 0 && (
+        <p className="postcard-muted">
+          {source?.type === "video" ? "Creates a still 3D scene from the clip."
+            : intent === "object" ? "Creates a GLB object you can place in AR."
+            : source?.type === "images" ? "Combines overlapping photos into one reconstruction when an engine supports photo sets."
+            : "Creates a depth scene to look around and review before sharing."}
+        </p>
+      )}
+      <Advanced className={onJobQueued ? "postcard-advanced" : undefined}>
+      {onJobQueued && <summary>Advanced settings</summary>}
+      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
         <label className="flex min-w-0 flex-col gap-1">
           <span className="text-gray-400">Engine</span>
           <select
@@ -356,6 +382,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
           </select>
         </label>
       )}
+      </Advanced>
 
       {selectedModel ? (
         <LicenseNotice warning={modelLicenseWarning(selectedModel)} url={selectedModel.license_url} />

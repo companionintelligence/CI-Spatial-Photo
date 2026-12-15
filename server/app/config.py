@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     # Companion memory (CI-Server / Hermes memory MCP). Empty = memory writes disabled.
     ci_memory_mcp_url: str = ""
     ci_memory_write_tool: str = "create_memory"
+    ci_memory_graphql_url: str = ""
+    ci_memory_token: str = ""
+    ci_memory_owner: str = "dev@local"
 
     # Engines
     default_engine: str = "triposplat"
@@ -104,7 +107,7 @@ class Settings(BaseSettings):
 
     @property
     def memory_enabled(self) -> bool:
-        return bool(self.ci_memory_mcp_url)
+        return bool(self.ci_memory_mcp_url or self.ci_memory_graphql_url)
 
     def share_url(self, asset_id: str) -> str:
         return f"{self.public_base_url.rstrip('/')}/view/{asset_id}"

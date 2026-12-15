@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { SceneView } from '../api';
+import { captureSceneCover, SceneControls } from '../postcards';
 import * as THREE from 'three';
 import { Boxes, Hand, Scan, X } from 'lucide-react';
 // @ts-ignore
@@ -307,6 +309,8 @@ interface SplatViewerProps {
   /** The parent offers Quick Look through a mesh on devices without WebXR. */
   hasArAlternative?: boolean;
   headTracking?: HeadTracking | null;
+  opening?: SceneView;
+  sceneControlsRef?: React.MutableRefObject<SceneControls | null>;
 }
 
 const SplatViewer: React.FC<SplatViewerProps> = ({
@@ -317,7 +321,11 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
   frontFacing = false,
   hasArAlternative = false,
   headTracking,
+  opening,
+  sceneControlsRef,
 }) => {
+  const initialView = useRef(opening);
+  const initialFrontFacing = useRef(frontFacing);
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -476,7 +484,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
+    controls.enableDamping = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     controls.dampingFactor = 0.08;
     controls.rotateSpeed = 0.75;
     controls.zoomSpeed = 0.6;
@@ -557,7 +565,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       lastFrameMs = now;
 
       const tracker = trackerRef.current;
-      if (!arPresentingRef.current) grid.visible = !magicWindowRef.current;
+      if (!arPresentingRef.current) grid.visible = !initialFrontFacing.current && !magicWindowRef.current;
       if (arPresentingRef.current) {
         updateReticle(frame);
       } else if (tracker) {
@@ -1115,7 +1123,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
                 [dir.x, dir.y, dir.z],
                 cameraRef.current.fov,
                 cameraRef.current.aspect,
-                1.12,
+                frontFacing ? 1.04 : 1.12,
               ),
               radius * 0.5,
             );
@@ -1140,6 +1148,43 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
         // target. If XR is on, the window was cut from the PREVIOUS asset's
         // framing and is now pointing at nothing; dropping the anchor makes the
         // frame loop re-cut it from the new pose on its next tick.
+        const camera = cameraRef.current;
+        const orbit = controlsRef.current;
+        if (camera && orbit) {
+          const initial = new THREE.Spherical().setFromVector3(camera.position.clone().sub(orbit.target));
+          if (frontFacing) {
+            orbit.enablePan = false;
+            orbit.minAzimuthAngle = initial.theta - 0.65;
+            orbit.maxAzimuthAngle = initial.theta + 0.65;
+            orbit.minPolarAngle = Math.max(0.15, initial.phi - 0.45);
+            orbit.maxPolarAngle = Math.min(Math.PI - 0.15, initial.phi + 0.45);
+          }
+          const target = orbit.target.clone();
+          const apply = (view?: SceneView) => {
+            orbit.target.copy(target);
+            camera.position.copy(orbit.target).add(new THREE.Vector3().setFromSpherical(view
+              ? new THREE.Spherical(initial.radius / view.zoom, Math.PI / 2 - view.pitch, view.yaw)
+              : initial));
+            orbit.update();
+            anchorRef.current = null;
+          };
+          const start = initialView.current;
+          if (start) apply(start);
+          if (sceneControlsRef) sceneControlsRef.current = {
+            readView: () => {
+              const state = new THREE.Spherical().setFromVector3(camera.position.clone().sub(orbit.target));
+              return { yaw: state.theta, pitch: Math.PI / 2 - state.phi, zoom: THREE.MathUtils.clamp(initial.radius / Math.max(state.radius, 0.01), 0.2, 5) };
+            },
+            reset: () => apply(start),
+            cover: () => {
+              const renderer = rendererRef.current;
+              const scene = sceneRef.current;
+              if (!renderer || !scene) return Promise.reject(new Error('Wait for the scene to finish loading.'));
+              renderer.render(scene, camera);
+              return captureSceneCover(renderer.domElement);
+            },
+          };
+        }
         anchorRef.current = null;
 
         sparkRef.current.update({ scene: sceneRef.current });
@@ -1155,7 +1200,8 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
     };
 
     load();
-  }, [fileUrl, file, setArPhase, frontFacing]);
+    return () => { if (sceneControlsRef) sceneControlsRef.current = null; };
+  }, [fileUrl, file, setArPhase, frontFacing, sceneControlsRef]);
 
   /* ──────────────────────────────────────────────────────────────────────────
      AR: enter, place, gesture, leave.

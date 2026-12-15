@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import ValidationError
 
 from .auth import Principal, require_principal
 from .config import Settings, get_settings
-from .models import Job, JobInput, SourceType
+from .models import Asset, EngineResult, Job, JobInput, Postcard, SourceType
 
 router = APIRouter(prefix="/api/v1")
 
@@ -61,6 +63,7 @@ async def create_job(
     format: Optional[str] = Form(default=None),
     memory_refs: Optional[str] = Form(default=None),
     source_type: Optional[str] = Form(default=None),
+    private_draft: bool = Form(default=False),
     principal: Principal = Depends(require_principal),
     settings: Settings = Depends(get_settings),
 ):
@@ -108,6 +111,8 @@ async def create_job(
             names.append(name)
 
     origin = "memory" if (refs and not files) else "upload"
+    if origin == "memory" and settings.ci_memory_graphql_url and any(not ref.startswith("memory-event:") for ref in refs):
+        raise HTTPException(400, "Select media from the connected Companion Memory library.")
     st: SourceType = source_type if source_type in ("image", "images", "video") else _classify(names or refs)  # type: ignore[assignment]
 
     job_input = JobInput(
@@ -121,6 +126,7 @@ async def create_job(
         requested_engine=engine or None,
         requested_format=format or None,
         requested_model=model or None,
+        private_draft=private_draft,
     )
     return _jobs(request).create_job(job_input)
 
@@ -133,17 +139,205 @@ def get_job(job_id: str, request: Request, principal: Principal = Depends(requir
     return job
 
 
+@router.get("/jobs")
+def list_jobs(request: Request, principal: Principal = Depends(require_principal)):
+    return {"jobs": _store(request).list_jobs(principal.owner_key)[:60]}
+
+
+@router.post("/jobs/{job_id}/cancel", response_model=Job)
+def cancel_job(job_id: str, request: Request, principal: Principal = Depends(require_principal)):
+    return _jobs(request).cancel(get_job(job_id, request, principal))
+
+
+@router.post("/jobs/{job_id}/retry", response_model=Job)
+async def retry_job(job_id: str, request: Request, principal: Principal = Depends(require_principal)):
+    job = get_job(job_id, request, principal)
+    if job.status not in ("error", "cancelled"):
+        raise HTTPException(409, "Only failed or cancelled jobs can be retried.")
+    try:
+        return _jobs(request).retry(job)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+
+
 @router.get("/assets")
 def list_assets(request: Request, principal: Principal = Depends(require_principal)):
     return {"assets": [a.model_dump(mode="json") for a in _store(request).list_assets(principal.owner_key)]}
 
 
-@router.get("/assets/{asset_id}")
-def get_asset(asset_id: str, request: Request, principal: Principal = Depends(require_principal)):
+def _owner_asset(asset_id: str, request: Request, principal: Principal) -> Asset:
     asset = _store(request).get_asset(asset_id)
+    if not asset or asset.owner != principal.owner_key:
+        raise HTTPException(404, "Asset not found")
+    return asset
+
+
+def _readable_asset(
+    asset_id: str,
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    authorization: Optional[str] = Header(default=None),
+    x_postcard_key: Optional[str] = Header(default=None),
+) -> tuple[Asset, bool]:
+    store = _store(request)
+    asset = store.get_asset(asset_id)
     if not asset:
         raise HTTPException(404, "Asset not found")
-    return asset.model_dump(mode="json")
+    if x_postcard_key:
+        if store.accepts_share(asset_id, x_postcard_key):
+            return asset, True
+        raise HTTPException(404, "This postcard link is expired or revoked.")
+    principal = require_principal(authorization, settings)
+    if asset.private and asset.owner != principal.owner_key:
+        raise HTTPException(404, "Asset not found")
+    return asset, False
+
+
+@router.get("/assets/{asset_id}")
+def get_asset(access: tuple[Asset, bool] = Depends(_readable_asset)):
+    asset, guest = access
+    data = asset.model_dump(mode="json")
+    if guest:
+        data.update(owner="", source_filenames=[], source_memory_refs=[], memory_id=None, share_url="")
+    return JSONResponse(data, headers={"Cache-Control": "private, no-store"})
+
+
+@router.put("/assets/{asset_id}/postcard")
+def save_postcard(
+    asset_id: str, postcard: Postcard, request: Request,
+    principal: Principal = Depends(require_principal),
+):
+    asset = _owner_asset(asset_id, request, principal)
+    asset.postcard = postcard
+    _store(request).save_asset_metadata(asset)
+    return asset
+
+
+@router.put("/assets/{asset_id}/postcard-cover")
+async def save_postcard_cover(
+    asset_id: str, request: Request, cover: UploadFile, postcard: str = Form(...),
+    principal: Principal = Depends(require_principal),
+):
+    from io import BytesIO
+    from PIL import Image, UnidentifiedImageError
+
+    asset = _owner_asset(asset_id, request, principal)
+    try:
+        asset.postcard = Postcard.model_validate_json(postcard)
+    except ValidationError as error:
+        raise HTTPException(422, "Enter a valid title and opening view.") from error
+    content = await cover.read(2 * 1024 * 1024 + 1)
+    if len(content) > 2 * 1024 * 1024:
+        raise HTTPException(413, "The cover must be under 2 MB.")
+    try:
+        with Image.open(BytesIO(content), formats=["JPEG", "PNG", "WEBP"]) as poster:
+            if poster.width > 1920 or poster.height > 1080:
+                raise HTTPException(422, "The cover dimensions are too large.")
+            output = BytesIO()
+            poster.convert("RGB").save(output, format="WEBP", quality=84)
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
+        raise HTTPException(422, "The cover could not be opened.") from error
+    return _store(request).save_cover(asset, output.getvalue())
+
+
+@router.get("/assets/{asset_id}/shares")
+def list_shares(asset_id: str, request: Request, principal: Principal = Depends(require_principal)):
+    _owner_asset(asset_id, request, principal)
+    return {"shares": _store(request).list_shares(asset_id)}
+
+
+@router.post("/assets/{asset_id}/shares")
+def create_share(
+    asset_id: str, request: Request, days: int = 7,
+    principal: Principal = Depends(require_principal),
+    settings: Settings = Depends(get_settings),
+):
+    _owner_asset(asset_id, request, principal)
+    if days not in (1, 7, 30):
+        raise HTTPException(400, "Choose a one, seven, or thirty day link.")
+    share_id, token, expires = _store(request).create_share(asset_id, days)
+    return {
+        "share_id": share_id, "expires_at": expires,
+        "url": f"{settings.share_url(asset_id)}#share={share_id}.{token}",
+    }
+
+
+@router.delete("/assets/{asset_id}/shares/{share_id}", status_code=204)
+def revoke_share(
+    asset_id: str, share_id: str, request: Request,
+    principal: Principal = Depends(require_principal),
+):
+    _owner_asset(asset_id, request, principal)
+    _store(request).revoke_share(asset_id, share_id)
+
+
+@router.post("/panoramas")
+async def save_panorama(
+    request: Request, file: UploadFile, cover: UploadFile, postcard: str = Form(...),
+    principal: Principal = Depends(require_principal),
+    settings: Settings = Depends(get_settings),
+):
+    import shutil
+    from io import BytesIO
+    from tempfile import TemporaryDirectory
+
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        card = Postcard.model_validate_json(postcard)
+    except ValidationError as error:
+        raise HTTPException(422, "Enter a valid postcard title and opening view.") from error
+    extension = Path(file.filename or "").suffix.lower().lstrip(".")
+    formats = {"jpg": "JPEG", "jpeg": "JPEG", "png": "PNG", "webp": "WEBP"}
+    if extension not in {*formats, "hdr", "exr"}:
+        raise HTTPException(415, "Choose an EXR, HDR, JPEG, PNG, or WebP panorama.")
+    limit = 128 * 1024 * 1024
+    if file.size is not None and file.size > limit:
+        raise HTTPException(413, "The panorama must be under 128 MB.")
+    cover_bytes = await cover.read(2 * 1024 * 1024 + 1)
+    if len(cover_bytes) > 2 * 1024 * 1024:
+        raise HTTPException(413, "The cover must be under 2 MB.")
+    with TemporaryDirectory(dir=settings.asset_dir) as temporary:
+        source = Path(temporary) / f"source.{extension}"
+        total = 0
+        with source.open("wb") as output:
+            while chunk := await file.read(1024 * 1024):
+                total += len(chunk)
+                if total > limit:
+                    raise HTTPException(413, "The panorama must be under 128 MB.")
+                output.write(chunk)
+        with source.open("rb") as stream:
+            signature = stream.read(16)
+        if (extension == "exr" and not signature.startswith(b"\x76\x2f\x31\x01")
+                or extension == "hdr" and not signature.startswith((b"#?RADIANCE", b"#?RGBE"))):
+            raise HTTPException(422, "The panorama format does not match its file.")
+        thumbnail = Path(temporary) / "cover.webp"
+        try:
+            if extension in formats:
+                with Image.open(source, formats=[formats[extension]]) as image:
+                    if abs(image.width / image.height - 2) > 0.025:
+                        raise HTTPException(422, "Choose a 2:1 equirectangular panorama.")
+                    image.verify()
+            with Image.open(BytesIO(cover_bytes), formats=["JPEG", "PNG", "WEBP"]) as poster:
+                if poster.width > 1920 or poster.height > 1080:
+                    raise HTTPException(422, "The cover dimensions are too large.")
+                poster.convert("RGB").save(thumbnail, quality=84)
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
+            raise HTTPException(422, "The panorama or its cover could not be opened.") from error
+        asset_id = f"a_{secrets.token_hex(8)}"
+        asset = Asset(
+            asset_id=asset_id, owner=principal.owner_key, kind="panorama", engine="panorama",
+            source_type="image", source_filenames=[Path(file.filename or "panorama").name],
+            private=True, postcard=card, share_url=settings.share_url(asset_id), tags=["360"],
+        )
+        store = _store(request)
+        try:
+            return store.persist_asset(asset, EngineResult(
+                kind="panorama", master_path=source, master_format=extension, thumbnail_path=thumbnail,
+            ))
+        except Exception:
+            shutil.rmtree(store.asset_dir(asset_id), ignore_errors=True)
+            raise
 
 
 @router.get("/assets/{asset_id}/file")
@@ -151,29 +345,27 @@ def get_asset_file(
     asset_id: str,
     request: Request,
     format: Optional[str] = None,
-    _: Principal = Depends(require_principal),
+    access: tuple[Asset, bool] = Depends(_readable_asset),
 ):
     store = _store(request)
-    asset = store.get_asset(asset_id)
-    if not asset:
-        raise HTTPException(404, "Asset not found")
+    asset, _ = access
     fmt = format or next(iter(asset.formats), None)
     if not fmt:
         raise HTTPException(404, "Asset has no downloadable formats")
     path = store.asset_file(asset_id, fmt)
     if not path:
         raise HTTPException(404, f"Format '{fmt}' not available")
-    return FileResponse(
-        path, filename=f"{asset_id}.{fmt}", media_type="model/gltf-binary" if fmt == "glb" else None
-    )
+    return FileResponse(path, filename=f"{asset_id}.{fmt}",
+                        media_type="model/gltf-binary" if fmt == "glb" else None,
+                        headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/assets/{asset_id}/thumbnail")
-def get_thumbnail(asset_id: str, request: Request, _: Principal = Depends(require_principal)):
+def get_thumbnail(asset_id: str, request: Request, _: tuple[Asset, bool] = Depends(_readable_asset)):
     path = _store(request).thumbnail_file(asset_id)
     if not path:
         raise HTTPException(404, "No thumbnail")
-    return FileResponse(path, media_type="image/webp")
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/memory/media")
@@ -183,5 +375,7 @@ async def list_memory_media(
     principal: Principal = Depends(require_principal),
 ):
     """List the user's photos/videos in Companion memory, to turn into splats."""
-    media = await _jobs(request).memory.list_media(principal.owner_key, media_type=type)
-    return {"media": [m.model_dump(mode="json") for m in media]}
+    if type not in ("image", "video"):
+        raise HTTPException(400, "Choose Photos or Videos.")
+    status, media = await _jobs(request).memory.library(principal.owner_key, media_type=type)
+    return {"status": status, "media": [m.model_dump(mode="json") for m in media]}

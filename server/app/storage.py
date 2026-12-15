@@ -12,12 +12,16 @@ public methods here are the seam.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import secrets
 import shutil
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from .models import Asset, EngineResult, Job
+from .models import Asset, EngineResult, Job, JobInput
 
 
 class Store:
@@ -25,14 +29,43 @@ class Store:
         self.root = Path(root)
         self.jobs_dir = self.root / "jobs"
         self.assets_dir = self.root / "assets"
+        self.shares_dir = self.root / "shares"
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
         self.assets_dir.mkdir(parents=True, exist_ok=True)
+        self.shares_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
 
     # ── Jobs ──────────────────────────────────────────────────────────────────
     def save_job(self, job: Job) -> None:
         with self._lock:
-            (self.jobs_dir / f"{job.job_id}.json").write_text(job.model_dump_json(indent=2))
+            self._write(self.jobs_dir / f"{job.job_id}.json", job.model_dump_json(indent=2))
+
+    @staticmethod
+    def _write(path: Path, data: str | bytes) -> None:
+        pending = path.with_name(f".{path.name}.{secrets.token_hex(8)}")
+        try:
+            if isinstance(data, bytes):
+                pending.write_bytes(data)
+            else:
+                pending.write_text(data)
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+    def save_job_input(self, job_id: str, job_input: JobInput) -> None:
+        self._write(self.jobs_dir / f"{job_id}.input", job_input.model_dump_json())
+
+    def get_job_input(self, job_id: str) -> Optional[JobInput]:
+        path = self.jobs_dir / f"{job_id}.input"
+        return JobInput.model_validate_json(path.read_text()) if path.exists() else None
+
+    def list_jobs(self, owner: Optional[str] = None) -> list[Job]:
+        jobs = [Job.model_validate_json(path.read_text()) for path in self.jobs_dir.glob("job_*.json")]
+        return sorted(
+            (job for job in jobs if owner is None or job.owner == owner),
+            key=lambda job: job.created_at,
+            reverse=True,
+        )
 
     def get_job(self, job_id: str) -> Optional[Job]:
         path = self.jobs_dir / f"{job_id}.json"
@@ -65,13 +98,60 @@ class Store:
 
         asset.formats = formats
         asset.temporal = result.temporal
-        (adir / "metadata.json").write_text(asset.model_dump_json(indent=2))
+        self.save_asset_metadata(asset)
         return asset
 
     def save_asset_metadata(self, asset: Asset) -> None:
         adir = self.asset_dir(asset.asset_id)
         adir.mkdir(parents=True, exist_ok=True)
-        (adir / "metadata.json").write_text(asset.model_dump_json(indent=2))
+        self._write(adir / "metadata.json", asset.model_dump_json(indent=2))
+
+    def save_cover(self, asset: Asset, content: bytes) -> Asset:
+        self._write(self.asset_dir(asset.asset_id) / "postcard.webp", content)
+        asset.thumbnail = "postcard.webp"
+        self.save_asset_metadata(asset)
+        return asset
+
+    def create_share(self, asset_id: str, days: int) -> tuple[str, str, datetime]:
+        share_id = secrets.token_hex(16)
+        token = secrets.token_urlsafe(32)
+        expires = datetime.now(timezone.utc) + timedelta(days=days)
+        self._write(self.shares_dir / f"{share_id}.json", json.dumps({
+            "asset_id": asset_id,
+            "digest": hashlib.sha256(token.encode()).hexdigest(),
+            "expires_at": expires.isoformat(),
+        }))
+        return share_id, token, expires
+
+    def _share(self, share_id: str) -> Optional[dict]:
+        if len(share_id) != 32 or any(c not in "0123456789abcdef" for c in share_id):
+            return None
+        try:
+            return json.loads((self.shares_dir / f"{share_id}.json").read_text())
+        except (FileNotFoundError, ValueError):
+            return None
+
+    def accepts_share(self, asset_id: str, capability: str) -> bool:
+        share_id, separator, token = capability.partition(".")
+        share = self._share(share_id) if separator and len(token) == 43 else None
+        return bool(
+            share and share["asset_id"] == asset_id
+            and datetime.fromisoformat(share["expires_at"]) > datetime.now(timezone.utc)
+            and secrets.compare_digest(share["digest"], hashlib.sha256(token.encode()).hexdigest())
+        )
+
+    def list_shares(self, asset_id: str) -> list[dict]:
+        result = []
+        for path in self.shares_dir.glob("*.json"):
+            entry = self._share(path.stem)
+            if entry and entry["asset_id"] == asset_id:
+                result.append({"share_id": path.stem, "expires_at": entry["expires_at"]})
+        return sorted(result, key=lambda item: item["expires_at"], reverse=True)
+
+    def revoke_share(self, asset_id: str, share_id: str) -> None:
+        item = self._share(share_id)
+        if item and item["asset_id"] == asset_id:
+            (self.shares_dir / f"{share_id}.json").unlink(missing_ok=True)
 
     def get_asset(self, asset_id: str) -> Optional[Asset]:
         path = self.asset_dir(asset_id) / "metadata.json"

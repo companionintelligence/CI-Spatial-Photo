@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { nativeShell } from "../utils/nativeShell";
 import { isIOSLike } from "../utils/webxrSession";
+import type { SceneView } from "../api";
+import type { SceneControls } from "../postcards";
 
 // Lightweight wrapper around Google's <model-viewer> web component for glTF/GLB meshes.
 // Loaded lazily so the splat path (Spark) has no dependency on it. Gives free mobile AR
@@ -14,6 +16,8 @@ interface MeshViewerProps {
   relief?: boolean;
   /** What a screen reader says for the model. */
   alt?: string;
+  opening?: SceneView;
+  sceneControlsRef?: React.MutableRefObject<SceneControls | null>;
 }
 
 function encodedModel(blob: Blob): Promise<string> {
@@ -44,6 +48,8 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
   sceneViewerUrl,
   relief,
   alt = "Interactive 3D memory. Drag to rotate, scroll or pinch to zoom.",
+  opening,
+  sceneControlsRef,
 }) => {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
@@ -56,6 +62,24 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
   const [arError, setArError] = useState("");
   const canAdjustFacing = relief && (nativeIOS || isIOSLike());
   const model = useRef<HTMLElement | null>(null);
+  const openingOrbit = opening ? `${opening.yaw}rad ${Math.PI / 2 - opening.pitch}rad ${100 / opening.zoom}%`
+    : relief ? "0deg 90deg auto" : "auto auto auto";
+  useEffect(() => {
+    if (!sceneControlsRef || !ready) return;
+    sceneControlsRef.current = {
+      readView: () => {
+        const node = model.current as (HTMLElement & { getCameraOrbit?: () => { theta: number; phi: number } }) | null;
+        const orbit = node?.getCameraOrbit?.();
+        return orbit ? { yaw: orbit.theta, pitch: Math.PI / 2 - orbit.phi, zoom: 1 }
+          : (opening ?? { yaw: 0, pitch: 0, zoom: 1 });
+      },
+      reset: () => {
+        model.current?.setAttribute("camera-orbit", openingOrbit);
+        (model.current as (HTMLElement & { jumpCameraToGoal?: () => void }) | null)?.jumpCameraToGoal?.();
+      },
+    };
+    return () => { sceneControlsRef.current = null; };
+  }, [opening, openingOrbit, ready, sceneControlsRef]);
   const handleError = useCallback(() => setError(true), []);
   const attachModel = useCallback((element: HTMLElement | null) => {
     model.current?.removeEventListener("error", handleError);
@@ -129,7 +153,7 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
     alt,
     "camera-controls": true,
     orientation: canAdjustFacing ? `0deg 0deg ${arFacing}deg` : undefined,
-    "camera-orbit": relief ? "0deg 90deg auto" : undefined,
+    "camera-orbit": openingOrbit,
     "min-camera-orbit": relief ? "-50deg 45deg auto" : undefined,
     "max-camera-orbit": relief ? "50deg 135deg auto" : undefined,
     ar: !nativeIOS && !nativeAndroid,
@@ -140,27 +164,27 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
   }, !nativeIOS && !nativeAndroid && <button
     type="button"
     slot="ar-button"
-    className="absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] rounded bg-primary-600 px-4 py-2 text-sm text-white hover:bg-primary-500"
+    className="postcard-ar-place absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] rounded bg-primary-600 px-4 py-2 text-sm text-white hover:bg-primary-500"
   >
-    View in AR
+    Place in your room
   </button>);
 
   return (
     <>
       {viewer}
-      {(nativeIOS || nativeAndroid) && (
+      {(nativeIOS || (nativeAndroid && sceneViewerSource)) && (
         <button
           type="button"
           onClick={openNativeAR}
           disabled={arBusy}
-          className="absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] rounded bg-primary-600 px-4 py-2 text-sm text-white hover:bg-primary-500 disabled:opacity-60"
+          className="postcard-ar-place absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] rounded bg-primary-600 px-4 py-2 text-sm text-white hover:bg-primary-500 disabled:opacity-60"
         >
-          {arBusy ? "Preparing AR…" : "View in AR"}
+          {arBusy ? "Preparing AR…" : "Place in your room"}
         </button>
       )}
       {arError && <p role="alert" className="absolute bottom-20 right-4 max-w-xs rounded bg-ground px-3 py-2 text-sm text-red-300">{arError}</p>}
       {canAdjustFacing && (
-        <label className="absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] left-[max(1rem,env(safe-area-inset-left,0px))] flex items-center gap-2 rounded border border-gray-600 bg-ground px-2 py-1.5 text-xs text-white">
+        <label className="postcard-ar-facing absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] left-[max(1rem,env(safe-area-inset-left,0px))] flex items-center gap-2 rounded border border-gray-600 bg-ground px-2 py-1.5 text-xs text-white">
           AR facing
           <select
             value={arFacing}

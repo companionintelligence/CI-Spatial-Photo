@@ -11,8 +11,8 @@ from pydantic import BaseModel, Field
 SourceType = Literal["image", "images", "video"]
 SourceOrigin = Literal["upload", "memory"]
 Intent = Literal["auto", "object", "scene"]
-AssetKind = Literal["splat", "mesh"]
-JobStatus = Literal["queued", "running", "done", "error"]
+AssetKind = Literal["splat", "mesh", "panorama"]
+JobStatus = Literal["queued", "running", "done", "error", "cancelled"]
 
 
 def _utcnow() -> datetime:
@@ -39,6 +39,7 @@ class JobInput(BaseModel):
     # Optional and ignored by engines that expose a single model, so every pre-existing caller
     # — including the MCP tools, which have no model argument — keeps working untouched.
     requested_model: Optional[str] = None
+    private_draft: bool = False
 
 
 class EngineModelInfo(BaseModel):
@@ -96,6 +97,18 @@ class EngineResult(BaseModel):
     temporal: bool = False
 
 
+class SceneView(BaseModel):
+    yaw: float = Field(0, ge=-6.284, le=6.284)
+    pitch: float = Field(0, ge=-1.571, le=1.571)
+    zoom: float = Field(1, ge=0.2, le=5)
+
+
+class Postcard(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+    story: str = Field(default="", max_length=1200)
+    opening: SceneView = Field(default_factory=SceneView)
+
+
 class Asset(BaseModel):
     asset_id: str
     owner: str
@@ -116,6 +129,8 @@ class Asset(BaseModel):
     created_at: datetime = Field(default_factory=_utcnow)
     tags: list[str] = Field(default_factory=list)
     memory_id: Optional[str] = None  # id returned by Companion memory, if written back
+    postcard: Optional[Postcard] = None
+    private: bool = False  # Keep previously issued bare links working for older assets.
 
 
 class Job(BaseModel):
@@ -128,6 +143,7 @@ class Job(BaseModel):
     asset_id: Optional[str] = None
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)
+    retry_job_id: Optional[str] = None
 
 
 class MemoryMedia(BaseModel):
@@ -138,3 +154,5 @@ class MemoryMedia(BaseModel):
     title: Optional[str] = None
     thumbnail_url: Optional[str] = None
     created_at: Optional[datetime] = None
+    place: Optional[str] = None
+    people: list[str] = Field(default_factory=list)

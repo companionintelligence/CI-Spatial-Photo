@@ -1,5 +1,30 @@
 # UI Guide — every screen, button, and element
 
+## Explore and spatial postcards
+
+**Explore** opens with two bundled 360° scenes that work before a Hub is connected. Open one,
+look around, and use **Next scene** to continue. **Create** offers a depth photo, a local 360°
+photo, and an AR object where the Hub has a GLB-producing object engine. Engine and model
+controls are in **Advanced settings**. **Activity** keeps processing jobs visible after you leave
+Create and offers cancellation, retry, and review. Cancelled engine work winds down at a safe
+stage, and jobs interrupted by a server restart can be retried with their original inputs.
+
+**Save postcard** saves a title, story, opening angle, and cover in the Hub library. For a
+panorama it also saves the original 2:1 image, so the scene can reopen on another device. **Share**
+creates a one-, seven-, or thirty-day link. **Manage links** revokes access through that link.
+Set the Hub's public base URL to its reachable viewer address. People opening a LAN or Private VPN
+link need access to that network. For a GLB scene use **Send AR to phone** on desktop or
+**Place in your room** on a compatible phone. Hosted installations require account authentication
+for private libraries shared between multiple users.
+
+**From Memory** shows the connection state and filters the available items by date, title,
+place, or participant. Select a photo, photo set, or video and review the sources before starting
+the private job. Configure `CI_MEMORY_GRAPHQL_URL`, `CI_MEMORY_TOKEN`, and `CI_MEMORY_OWNER`
+on the Hub to use the authenticated media query and writeback. The legacy MCP adapter remains
+available through `CI_MEMORY_MCP_URL`.
+
+The screenshots and capture references below document the earlier controls-card layout.
+
 A complete functional + technical tour of the CI Photo Time Machine web app. Screenshots are
 captured from the real app driving the real server (Preview engine, no GPU). For the API
 behind each interaction see [`API.md`](API.md); for system design see
@@ -49,11 +74,19 @@ right chevron to open it again.
   or **Keep windowed** when the browser offers fullscreen. Use **Recentre** while looking at
   the middle of the canvas, and **Adjust parallax and screen size** to tune the effect.
 - **Controls** opens the Create, Explore and From Memory panel.
-- **More** has fullscreen, processing-server settings and the Companion links.
+- **More** has **Open 360° photo**, fullscreen, processing-server settings and the Companion links.
 
 Magic Window moves the viewpoint with your head and fits the projection to the viewer
 as the visible area changes. On an insecure HTTP origin, use HTTPS or localhost to
 enable the front camera.
+
+### Open a 360° photo
+
+Choose **More → Open 360° photo** and select a 2:1 equirectangular EXR, HDR, JPEG, PNG, or WebP.
+The photo opens locally. Drag left, right, up, or down to explore it, or focus the scene and use the
+arrow keys. **Reset view** returns to the starting direction. Select **Magic Window** to let the
+front camera adjust your view as you lean. Your viewpoint stays at the panorama’s capture position.
+**More → Close 360° photo** returns to the previous screen.
 
 ### Connect to your processing server
 

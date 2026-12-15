@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Eye, Settings, X, Crosshair, Server, ChevronLeft, ChevronRight, Maximize, Minimize, Ellipsis } from 'lucide-react';
+import { Eye, Settings, X, Crosshair, Server, ChevronLeft, ChevronRight, Maximize, Minimize, Ellipsis, Globe } from 'lucide-react';
 import { ServerPanel } from './ServerPicker';
 import { SiteMenuLinks } from './SiteLinks';
 import {
@@ -49,6 +49,8 @@ interface TopBarProps {
    * a presentational component the tests can drive directly.
    */
   serverTarget?: string | null;
+  onOpenPanorama?: () => void;
+  onClosePanorama?: () => void;
 }
 
 /**
@@ -92,6 +94,8 @@ const TopBar: React.FC<TopBarProps> = ({
   headTracking,
   videoRef,
   serverTarget = null,
+  onOpenPanorama,
+  onClosePanorama,
 }) => {
   const toolbarRef = useRef<HTMLElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -391,13 +395,13 @@ const TopBar: React.FC<TopBarProps> = ({
                 ref={trackingButton}
                 type="button"
                 onClick={toggleTracking}
-                aria-label="Magic Window"
+                aria-label="Magic Window head tracking"
                 aria-pressed={isXREnabled}
                 aria-expanded={activePanel === 'tracking'}
                 aria-describedby={activePanel === 'tracking' ? `${panelId}-camera-state` : undefined}
                 aria-controls={activePanel === 'tracking' ? panelId : undefined}
                 className={`${DOCK_BUTTON} ${isXREnabled && !cameraError ? 'text-primary-300' : ''}`}
-                title={isXREnabled ? 'Magic Window settings' : 'Start Magic Window'}
+                title={isXREnabled ? 'Head tracking settings' : 'Open head tracking'}
               >
                 <Eye size={19} aria-hidden="true" />
                 {isXREnabled && (
@@ -449,8 +453,20 @@ const TopBar: React.FC<TopBarProps> = ({
           {activePanel === 'menu' && (
             <section aria-label="More options">
               <h2 className="mb-2 text-sm font-semibold">More</h2>
-              {(fullscreenAvailable || serverTarget !== null) && (
+              {(onOpenPanorama || fullscreenAvailable || serverTarget !== null) && (
                 <div className="mb-2 flex flex-wrap gap-2">
+                  {onOpenPanorama && (
+                    <button type="button" onClick={() => { closePanel(); onOpenPanorama(); }} className={PANEL_ACTION}>
+                      <Globe size={14} aria-hidden="true" />
+                      Open 360° photo
+                    </button>
+                  )}
+                  {onClosePanorama && (
+                    <button type="button" onClick={() => { closePanel(); onClosePanorama(); }} className={PANEL_ACTION}>
+                      <X size={14} aria-hidden="true" />
+                      Close 360° photo
+                    </button>
+                  )}
                   {fullscreenAvailable && fullscreenAction}
                   {serverTarget !== null && (
                     <button type="button" onClick={() => togglePanel('server')} className={PANEL_ACTION}>
@@ -526,7 +542,9 @@ const TopBar: React.FC<TopBarProps> = ({
 
               {!cameraError && (
                 <details open={adjustmentsOpen} onToggle={(event) => setAdjustmentsOpen(event.currentTarget.open)} className="space-y-2 border-t border-gray-700 pt-2">
-                  <summary className="cursor-pointer font-semibold text-gray-200">Adjust parallax and screen size</summary>
+                  <summary className="cursor-pointer font-semibold text-gray-200">
+                    {onClosePanorama ? 'Adjust look sensitivity' : 'Adjust parallax and screen size'}
+                  </summary>
                   <label className="block">
                     <span className="flex items-baseline justify-between text-gray-400">
                       {/*
@@ -534,8 +552,8 @@ const TopBar: React.FC<TopBarProps> = ({
                         not an arbitrary midpoint — it is the physically faithful
                         projection. Anything above it is a deliberate exaggeration.
                       */}
-                      <span>Parallax</span>
-                      <span className="tabular-nums text-gray-300" title="1.00x is true to life">
+                      <span>{onClosePanorama ? 'Look sensitivity' : 'Parallax'}</span>
+                      <span className="tabular-nums text-gray-300" title={onClosePanorama ? undefined : '1.00x is true to life'}>
                         {sensitivityLabel}
                       </span>
                     </span>
@@ -548,7 +566,7 @@ const TopBar: React.FC<TopBarProps> = ({
                       onChange={(e) => tracker?.setSensitivity(parseFloat(e.target.value))}
                       disabled={!tracker}
                       className="mt-1 w-full accent-primary-500"
-                      aria-label="Head tracking parallax sensitivity"
+                      aria-label={onClosePanorama ? 'Head tracking look sensitivity' : 'Head tracking parallax sensitivity'}
                     />
                   </label>
 
@@ -564,7 +582,7 @@ const TopBar: React.FC<TopBarProps> = ({
                     96/25.4 px, i.e. a fiction), so the one number nobody has to
                     look up is the one we ask for: the diagonal printed on the box.
                   */}
-                  <div className="border-t border-gray-800 pt-2">
+                  {!onClosePanorama && <div className="border-t border-gray-800 pt-2">
                     <label className="block">
                       <span className="flex items-baseline justify-between text-gray-400">
                         <span>Screen size</span>
@@ -607,7 +625,7 @@ const TopBar: React.FC<TopBarProps> = ({
                           : 'Optional. Without it the parallax is proportional rather than life-sized.'}
                       </p>
                     )}
-                  </div>
+                  </div>}
                 </details>
               )}
               <p className="text-[11px] leading-snug text-gray-400">

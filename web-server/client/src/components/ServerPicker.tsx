@@ -242,12 +242,12 @@ function ServerConnection({ footer, autoFocus, ...props }: ServerFormProps & { f
       )}
       {!portalActive && (
         <>
-          {hasPortal && (
-            <p className="flex items-center gap-3 text-xs text-gray-400 before:h-px before:flex-1 before:bg-gray-700 after:h-px after:flex-1 after:bg-gray-700">
-              or enter an address
-            </p>
-          )}
-          <ServerForm {...props} autoFocus={autoFocus && !hasPortal} />
+          {hasPortal ? (
+            <details className="postcard-advanced">
+              <summary>Connect another way</summary>
+              <ServerForm {...props} autoFocus={false} />
+            </details>
+          ) : <ServerForm {...props} autoFocus={autoFocus} />}
           {footer}
         </>
       )}
