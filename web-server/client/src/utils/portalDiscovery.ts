@@ -16,6 +16,17 @@ export interface PortalSignIn {
   verificationUrl: string;
   expiresAt: number;
   intervalMs: number;
+  endpoint: PortalEndpoint;
+}
+
+export interface PortalEndpoint {
+  issuer: string;
+  viaServer: boolean;
+}
+
+export interface PortalGrant {
+  accessToken: string;
+  expiresAt: number;
 }
 
 export interface PortalBackend {
@@ -31,17 +42,43 @@ export interface PortalBackends {
 
 export function canDiscoverPortalBackend(): boolean {
   return typeof window !== 'undefined' &&
-    (nativeShell() !== null || PHOTO_WEB_ORIGINS.has(window.location.origin));
+    (nativeShell() !== null || ['http:', 'https:'].includes(window.location.protocol));
 }
 
-async function portalRequest(path: string, init: RequestInit, signal: AbortSignal) {
+async function portalEndpoint(signal: AbortSignal): Promise<PortalEndpoint> {
+  if (nativeShell() !== null || PHOTO_WEB_ORIGINS.has(window.location.origin)) {
+    return { issuer: PORTAL_ORIGIN, viaServer: false };
+  }
+  const response = await fetch('/api/v1/portal/config', {
+    credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal,
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || typeof body?.issuer !== 'string') {
+    throw new Error('This Photo Time Machine server has no CI Portal issuer configured.');
+  }
+  const issuer = new URL(body.issuer);
+  if (issuer.protocol !== 'https:' || issuer.href !== `${issuer.origin}/`) {
+    throw new Error('This Photo Time Machine server returned an invalid CI Portal issuer.');
+  }
+  return { issuer: issuer.origin, viaServer: true };
+}
+
+function portalPath(endpoint: PortalEndpoint, path: string): string {
+  if (!endpoint.viaServer) return new URL(path, endpoint.issuer).href;
+  if (path === '/api/auth/device/code') return '/api/v1/portal/device/code';
+  if (path === '/api/auth/device/token') return '/api/v1/portal/device/token';
+  if (path === `/api/users/me/apps?slug=${CLIENT_ID}`) return '/api/v1/portal/apps';
+  throw new Error('Unsupported Portal route');
+}
+
+async function portalRequest(endpoint: PortalEndpoint, path: string, init: RequestInit, signal: AbortSignal) {
   const request = new AbortController();
   const abort = () => request.abort();
   signal.addEventListener('abort', abort, { once: true });
   if (signal.aborted) abort();
   const timeout = window.setTimeout(abort, REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(new URL(path, PORTAL_ORIGIN), {
+    const response = await fetch(portalPath(endpoint, path), {
       ...init,
       credentials: 'omit',
       redirect: 'error',
@@ -55,8 +92,8 @@ async function portalRequest(path: string, init: RequestInit, signal: AbortSigna
   }
 }
 
-function devicePost(path: string, values: Record<string, string>, signal: AbortSignal) {
-  return portalRequest(`/api/auth/device/${path}`, {
+function devicePost(endpoint: PortalEndpoint, path: string, values: Record<string, string>, signal: AbortSignal) {
+  return portalRequest(endpoint, `/api/auth/device/${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...values, client_id: CLIENT_ID }),
@@ -67,9 +104,10 @@ const positiveNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
 
 export async function startPortalSignIn(signal: AbortSignal): Promise<PortalSignIn> {
+  const endpoint = await portalEndpoint(signal);
   const shell = nativeShell();
   const platform = shell === 'ios' ? 'iOS' : shell === 'android' ? 'Android' : shell === 'desktop' ? 'Desktop' : 'Web browser';
-  const { ok, body } = await devicePost('code', {
+  const { ok, body } = await devicePost(endpoint, 'code', {
     scope: 'openid',
     device_name: 'Photo Time Machine',
     device_platform: platform,
@@ -85,7 +123,7 @@ export async function startPortalSignIn(signal: AbortSignal): Promise<PortalSign
   }
 
   const code = body.user_code.replace('-', '').replace(/^(....)/, '$1-');
-  const url = new URL('/device', PORTAL_ORIGIN);
+  const url = new URL('/device', endpoint.issuer);
   url.searchParams.set('user_code', body.user_code);
   return {
     code,
@@ -93,6 +131,7 @@ export async function startPortalSignIn(signal: AbortSignal): Promise<PortalSign
     verificationUrl: url.href,
     expiresAt: Date.now() + body.expires_in * 1000,
     intervalMs: positiveNumber(body.interval) ? body.interval * 1000 : 5000,
+    endpoint,
   };
 }
 
@@ -113,7 +152,7 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-export async function waitForPortalApproval(signIn: PortalSignIn, signal: AbortSignal): Promise<string> {
+export async function waitForPortalApproval(signIn: PortalSignIn, signal: AbortSignal): Promise<PortalGrant> {
   let interval = signIn.intervalMs;
   while (Date.now() < signIn.expiresAt) {
     await delay(Math.min(interval, signIn.expiresAt - Date.now()), signal);
@@ -121,7 +160,7 @@ export async function waitForPortalApproval(signIn: PortalSignIn, signal: AbortS
 
     let result;
     try {
-      result = await devicePost('token', {
+      result = await devicePost(signIn.endpoint, 'token', {
         grant_type: DEVICE_GRANT,
         device_code: signIn.deviceCode,
       }, signal);
@@ -133,7 +172,10 @@ export async function waitForPortalApproval(signIn: PortalSignIn, signal: AbortS
     }
 
     const { ok, body } = result;
-    if (ok && typeof body?.access_token === 'string' && body.access_token) return body.access_token;
+    if (ok && typeof body?.access_token === 'string' && body.access_token &&
+        positiveNumber(body.expires_in)) {
+      return { accessToken: body.access_token, expiresAt: Date.now() + body.expires_in * 1000 };
+    }
     if (body?.error === 'authorization_pending') continue;
     if (body?.error === 'slow_down') {
       interval += 5000;
@@ -176,8 +218,8 @@ export function parsePortalBackends(value: unknown): PortalBackends {
   return { servers: Array.from(servers.values()), localOnly };
 }
 
-export async function findPortalBackends(token: string, signal: AbortSignal): Promise<PortalBackends> {
-  const { ok, body } = await portalRequest(`/api/users/me/apps?slug=${CLIENT_ID}`, {
+export async function findPortalBackends(token: string, signal: AbortSignal, endpoint: PortalEndpoint): Promise<PortalBackends> {
+  const { ok, body } = await portalRequest(endpoint, `/api/users/me/apps?slug=${CLIENT_ID}`, {
     headers: { Authorization: `Bearer ${token}` },
   }, signal);
   if (!ok) throw new Error('CI Portal could not list your Photo Time Machine servers. Try signing in again.');

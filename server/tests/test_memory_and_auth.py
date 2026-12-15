@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app import auth as auth_module
@@ -239,13 +240,33 @@ def test_discovery_refuses_another_issuer(monkeypatch):
     finally:
         auth_module._jwk_client.cache_clear()
 
-def test_the_owner_key_prefers_email_and_falls_back_to_subject():
-    """`owner_key` partitions every asset and job, so which field wins is a data-model decision.
 
-    An OIDC provider that stops sending `email` would silently re-key every user to their
-    subject and hide their entire library.
-    """
-    assert Principal(subject="sub-1", email="a@b.c").owner_key == "a@b.c"
+def test_portal_eddsa_access_token_is_accepted_and_audience_is_checked(monkeypatch):
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    key = Ed25519PrivateKey.generate()
+
+    class Jwks:
+        def get_signing_key_from_jwt(self, _token):
+            return type("Key", (), {"key": key.public_key()})()
+
+    monkeypatch.setattr(auth_module, "_jwk_client", lambda _: Jwks())
+    settings = _settings(auth_disabled=False, companion_oidc_issuer="https://hub.example.test",
+                         companion_oidc_audience="ci-photo-time-machine")
+    claims = {"iss": "https://hub.example.test", "aud": "ci-photo-time-machine",
+              "sub": "wearer", "exp": 4102444800}
+    token = jwt.encode(claims, key, algorithm="EdDSA")
+    assert auth_module._verify(token, settings).owner_key == "wearer"
+
+    wrong = jwt.encode({**claims, "aud": "other-app"}, key, algorithm="EdDSA")
+    with pytest.raises(HTTPException) as error:
+        auth_module._verify(wrong, settings)
+    assert error.value.status_code == 401
+
+def test_the_owner_key_is_the_stable_subject_with_or_without_email_scope():
+    """The viewer and an agent must see one library despite different OAuth scopes."""
+    assert Principal(subject="sub-1", email="a@b.c").owner_key == "sub-1"
     assert Principal(subject="sub-1").owner_key == "sub-1"
 
 

@@ -108,10 +108,11 @@ function App() {
   }, [asset, meshActive, splat]);
 
   useEffect(() => {
-    if (!asset || !meshActive || !asset.formats.glb) return;
+    if (!asset || !meshActive) return;
     const controller = new AbortController();
     let url: string | undefined;
-    fetchAssetAsFile(asset, 'glb', controller.signal)
+    const format = asset.formats.glb ? 'glb' : 'gltf';
+    fetchAssetAsFile(asset, format, controller.signal)
       .then((file) => {
         if (controller.signal.aborted) return;
         url = URL.createObjectURL(file);
@@ -352,15 +353,14 @@ function App() {
           capture waits on. Rendering nothing keeps that contract single-valued.
         */}
         <Suspense fallback={null}>
-          {asset && meshActive ? (asset.formats.glb && !meshUrl ? (
+          {asset && meshActive ? (!meshUrl ? (
             !loadError && <div role="status" className="grid h-full place-items-center text-white/60">
               Loading AR mesh…
             </div>
           ) : (
             <MeshViewer
               key={asset.asset_id}
-              src={meshUrl ?? api.assetFileUrl(asset.asset_id, 'gltf')}
-              poster={api.thumbnailUrl(asset.asset_id)}
+              src={meshUrl}
               relief={hasArMesh}
               className="w-full h-full"
             />

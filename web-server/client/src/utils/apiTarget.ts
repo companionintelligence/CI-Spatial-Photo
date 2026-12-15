@@ -24,6 +24,7 @@
  */
 
 import { NativeShell, nativeShell } from './nativeShell';
+import { clearPortalSession, portalAccessToken, subscribePortalSession } from './portalSession';
 
 /*
   `targetAddressSpace` is part of the Local Network Access spec and is not in
@@ -61,9 +62,8 @@ export const SAME_ORIGIN = 'same-origin';
 
 /**
  * Build-time default, still honoured — it is what makes local development need no
- * clicking. `npm start` and the Docker viewer both pass a value, so they come up
- * already pointed at a server. The Cloudflare build deliberately passes nothing, so
- * the deployed bundle is unconfigured and asks.
+ * clicking. `npm start` and local Docker compose pass an empty value for same-origin.
+ * The Hub viewer image passes `prompt` so sign-in runs before authenticated requests.
  *
  * Note `undefined` vs `''`: CRA inlines an unset variable as undefined and an
  * explicitly-empty one as `''`. Empty means same-origin, which is the single-origin
@@ -71,7 +71,7 @@ export const SAME_ORIGIN = 'same-origin';
  */
 const buildTimeTarget: string | null = (() => {
   const raw = process.env.REACT_APP_API_BASE as string | undefined;
-  if (raw === undefined) return null;
+  if (raw === undefined || raw === 'prompt') return null;
   if (raw === '') return SAME_ORIGIN;
   return normalizeTarget(raw);
 })();
@@ -274,12 +274,9 @@ function readStored(): Connection | null {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw === null) return null;
-    if (raw.startsWith('{')) {
-      const saved = JSON.parse(raw) as Partial<Connection>;
-      const target = saved.source === 'portal' && typeof saved.target === 'string'
-        ? normalizeTarget(saved.target) : null;
-      return target === null ? null : { target, source: 'portal' };
-    }
+    // Earlier builds persisted a Portal-discovered address without its bearer.
+    // A reload must return to sign-in instead of opening a broken gallery.
+    if (raw.startsWith('{')) return null;
     const target = normalizeTarget(raw);
     return target === null ? null : { target, source: 'manual' };
   } catch {
@@ -300,6 +297,7 @@ export function getApiTarget(): string | null {
   if (cached === undefined) {
     cached = readStored() ?? (buildTimeTarget === null ? null : { target: buildTimeTarget, source: 'manual' });
   }
+  if (cached?.source === 'portal' && !portalAccessToken(cached.target)) cached = null;
   return cached?.target ?? null;
 }
 
@@ -330,11 +328,14 @@ export function isConfigured(): boolean {
 export function setApiTarget(raw: string | null, source: ConnectionSource = 'manual'): boolean {
   const next = raw === null ? null : normalizeTarget(raw);
   if (raw !== null && next === null) return false;
+  if (source === 'portal' && (!next || !portalAccessToken(next))) return false;
 
+  if (source !== 'portal') clearPortalSession();
   cached = next === null ? null : { target: next, source };
   try {
     if (next === null) window.localStorage.removeItem(STORAGE_KEY);
-    else window.localStorage.setItem(STORAGE_KEY, source === 'portal' ? JSON.stringify(cached) : next);
+    else if (source === 'portal') window.localStorage.removeItem(STORAGE_KEY);
+    else window.localStorage.setItem(STORAGE_KEY, next);
   } catch {
     // Unwritable storage means the choice lasts for this tab only. Better than
     // refusing to accept it at all.
@@ -342,6 +343,13 @@ export function setApiTarget(raw: string | null, source: ConnectionSource = 'man
   listeners.forEach((l) => l());
   return true;
 }
+
+subscribePortalSession(() => {
+  if (cached?.source === 'portal' && !portalAccessToken(cached.target)) {
+    cached = null;
+    listeners.forEach((listener) => listener());
+  }
+});
 
 export function subscribeApiTarget(listener: () => void): () => void {
   listeners.add(listener);
@@ -426,7 +434,7 @@ export interface ProbeResult {
  */
 export async function probeServer(
   rawTarget: string,
-  { signal, discovery = false }: { signal?: AbortSignal; discovery?: boolean } = {},
+  { signal, discovery = false, authorization }: { signal?: AbortSignal; discovery?: boolean; authorization?: string } = {},
 ): Promise<ProbeResult> {
   const target = normalizeTarget(rawTarget);
   if (target === null) return { ok: false, error: 'That is not a valid server address.' };
@@ -472,7 +480,10 @@ export async function probeServer(
     // saying how many it has is more useful than a bare green tick.
     let engineCount: number | undefined;
     try {
-      const engines = await fetch(`${base}/api/v1/engines`, options);
+      const engines = await fetch(`${base}/api/v1/engines`, {
+        ...options,
+        ...(authorization ? { credentials: 'omit', redirect: 'error', headers: { Authorization: `Bearer ${authorization}` } } : {}),
+      });
       if (engines.ok) {
         const parsed = (await engines.json()) as { engines?: unknown[] };
         if (Array.isArray(parsed.engines)) engineCount = parsed.engines.length;

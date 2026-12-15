@@ -57,15 +57,17 @@ enable the front camera.
 
 ### Connect to your processing server
 
-On the hosted viewer and in the iOS, Android and desktop apps, choose **Sign in with CI Portal**.
+On the hosted viewer, Hub viewer, and in the iOS, Android and desktop apps, choose **Sign in with CI Portal**.
 Open CI Portal, check the displayed code, and approve the request. Return to Photo Time Machine
 to connect to the only server found or select one by Hub name if several are listed. A Private VPN
 install requires access to that VPN. Use **Enter a server address instead** for a standalone
 server or an install CI Portal cannot reach from your device.
 
 To look up a different server later, open **More → Processing server → Change server**.
-The viewer remembers its selected address and uses CI Portal sign-in only to find installs on
-your paired Companion Hubs.
+The Portal bearer also authorizes the viewer's API, model, and thumbnail requests to the
+selected server. It is held in memory and sent only to that server. A reload or token expiry
+returns to sign-in. With authentication enabled, share links open only for someone signed in
+to the account that owns the asset.
 
 ### Controls card
 

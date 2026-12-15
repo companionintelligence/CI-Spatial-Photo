@@ -37,15 +37,15 @@ def authenticated_app(monkeypatch, tmp_path):
     monkeypatch.setattr(auth, "_verify", verify)
     app = create_app()
     app.state.store.save_asset_metadata(Asset(
-        asset_id="a_alice", owner="alice@example.test", kind="splat", engine="preview",
+        asset_id="a_alice", owner="alice", kind="splat", engine="preview",
         source_type="image", share_url="https://photo.example.test/view/a_alice",
         formats={"ply": "master.ply"}, thumbnail="thumb.webp",
     ))
     app.state.store.save_asset_metadata(Asset(
-        asset_id="a_bob", owner="bob@example.test", kind="splat", engine="preview",
+        asset_id="a_bob", owner="bob", kind="splat", engine="preview",
         source_type="image", share_url="https://photo.example.test/view/a_bob",
     ))
-    app.state.store.save_job(Job(job_id="job_alice", owner="alice@example.test"))
+    app.state.store.save_job(Job(job_id="job_alice", owner="alice"))
     yield app
     get_settings.cache_clear()
 

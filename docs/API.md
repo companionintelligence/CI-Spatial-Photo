@@ -11,15 +11,18 @@ expose identical capabilities.
 
 ## Authentication
 
-All `/api/v1/*` routes require a **Companion OIDC bearer token** unless `AUTH_DISABLED=1`.
+The asset, job, engine, and Memory `/api/v1/*` routes require a **Companion OIDC bearer token**
+unless `AUTH_DISABLED=1`. The fixed `/api/v1/portal/config` and device-code/token relay routes
+are public so the viewer can sign in; `/api/v1/portal/apps` forwards its Portal bearer to Portal.
 
 ```
 Authorization: Bearer <access token>
 ```
 
-Verification is standard OIDC: the server fetches `<COMPANION_OIDC_ISSUER>/.well-known/openid-configuration`,
-resolves the JWKS, and validates signature + audience (`COMPANION_OIDC_AUDIENCE`). The token's
-`email` (fallback `sub`) becomes the **owner key** that scopes jobs and asset listings. With
+Verification is standard OIDC: the server fetches `<COMPANION_OIDC_ISSUER>/api/auth/.well-known/openid-configuration`,
+resolves the JWKS, and validates signature, issuer, expiry and audience (`COMPANION_OIDC_AUDIENCE`).
+Portal uses EdDSA access tokens. The token's stable `sub` becomes the **owner key** that scopes
+jobs and asset listings, whether or not `email` was granted. With
 `AUTH_DISABLED=1` every request runs as the local principal `dev@local`.
 Implementation: [`server/app/auth.py`](../server/app/auth.py).
 
