@@ -1,6 +1,6 @@
 [project]
 name = "ci-photo-time-machine-server"
-version = "2.0.0"
+version = "2.2.0"
 description = "Containerized, MCP-native image/video -> 3D processing server for the Companion Intelligence suite."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -38,6 +38,10 @@ mcp = ["mcp>=2,<3"]
 # AutoImageProcessor hard-requires it, and its absence surfaces as an unreadable ImportError
 # from inside from_pretrained rather than as a missing dependency.
 depth = ["torch>=2.1", "torchvision>=0.16", "transformers>=4.48", "safetensors>=0.4"]
+depth-pro-2 = [
+  "depth-pro-2 @ git+https://github.com/apple-aiml-research/ml-depth-pro-2.git@aa389cbb0b74341664ed663a0966c859905cd6c0",
+  "safetensors>=0.4",
+]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
 
 [build-system]

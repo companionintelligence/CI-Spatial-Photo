@@ -181,6 +181,8 @@ export function normalizeEngines(raw: unknown): EngineCapabilities[] {
     .filter((e): e is EngineCapabilities => e !== null);
 }
 
+export type AutoRoutes = Partial<Record<SourceType, Partial<Record<Intent, string | null>>>>;
+
 export interface MemoryMedia {
   ref: string;
   kind: "image" | "video";
@@ -222,10 +224,13 @@ async function j<T>(res: Response): Promise<T> {
 }
 
 export const api = {
-  listEngines: (): Promise<{ engines: EngineCapabilities[] }> =>
+  listEngines: (): Promise<{ engines: EngineCapabilities[]; auto_routes?: AutoRoutes }> =>
     fetch(apiUrl("/api/v1/engines"), requestInit())
       .then((r) => j<unknown>(r))
-      .then((raw) => ({ engines: normalizeEngines(raw) })),
+      .then((raw) => ({
+        engines: normalizeEngines(raw),
+        auto_routes: (raw as { auto_routes?: AutoRoutes } | null)?.auto_routes,
+      })),
 
   createJob: (opts: {
     files?: File[];
@@ -314,9 +319,9 @@ export function viewerSplatFormat(asset: Asset): string {
 
 // Download an asset artifact as a named File (so the viewer's extension-based format
 // detection works regardless of the query-string download URL).
-export async function fetchAssetAsFile(asset: Asset, format: string): Promise<File> {
-  const res = await fetch(api.assetFileUrl(asset.asset_id, format), requestInit());
+export async function fetchAssetAsFile(asset: Asset, format: string, signal?: AbortSignal): Promise<File> {
+  const res = await fetch(api.assetFileUrl(asset.asset_id, format), requestInit({ signal }));
   if (!res.ok) throw new Error(await res.text());
   const blob = await res.blob();
-  return new File([blob], `model.${format}`);
+  return new File([blob], `model.${format}`, { type: blob.type });
 }

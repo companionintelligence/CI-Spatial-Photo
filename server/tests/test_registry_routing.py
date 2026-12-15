@@ -126,7 +126,7 @@ def test_multi_image_without_photogrammetry_reports_the_missing_tools():
     """A multi-image job has no Preview fallback, so the error is all the user gets."""
     reg = EngineRegistry()
     job = _job(source_type="images", files=[Path("a.jpg"), Path("b.jpg")])
-    with pytest.raises(EngineError, match="colmap"):
+    with pytest.raises(EngineError, match="(?i)colmap"):
         reg.route(job, _settings())
 
 

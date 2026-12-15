@@ -263,9 +263,12 @@ export function activeModel(engine: EngineCapabilities): EngineModelInfo | null 
 
 /** Hardware, output and licence, in the order that survives truncation best. */
 export function engineMetaLine(engine: EngineCapabilities): string {
-  const output = engine.output_formats.length
-    ? `${engine.output_kind} (${engine.output_formats.join(", ")})`
-    : engine.output_kind;
+  const formats = engine.output_formats;
+  const output = engine.output_kind === "splat" && formats.includes("glb")
+    ? "Splat + AR mesh"
+    : formats.length
+      ? `${engine.output_kind} (${formats.join(", ")})`
+      : engine.output_kind;
   // A multi-model engine's own licence is a pointer — depth_image.py literally
   // says "Per-model — see models[].license" — and printing a pointer where the
   // user is looking for a licence is worse than printing nothing. Same for the

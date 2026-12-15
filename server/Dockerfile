@@ -1,14 +1,15 @@
 # CI Photo Time Machine — processing server (API + MCP).
 #
-# This is the slim API/MCP image; the CPU "preview" engine works out of the box. To enable the
-# GPU engines, build FROM a CUDA base and install their runtimes/weights (TripoSplat, SHARP,
-# COLMAP+Brush) into this image or a sibling worker image — see docs/ARCHITECTURE.md.
+# CPU photo and video depth. GPU reconstruction engines use a separate runtime.
 FROM python:3.11-slim
 
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     ASSET_DIR=/data/assets \
-    MODEL_WEIGHTS_DIR=/models
+    MODEL_WEIGHTS_DIR=/models \
+    DEFAULT_ENGINE=depth-image \
+    DEPTH_AUTO_ROUTE=1 \
+    DEPTH_VIDEO_MAX_FRAMES=8
 
 WORKDIR /app
 
@@ -19,7 +20,8 @@ RUN apt-get update \
 
 COPY pyproject.toml README.md ./
 COPY app ./app
-RUN pip install -e ".[mcp]"
+RUN pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 torchvision==0.29.2 \
+    && pip install ".[mcp,depth]"
 
 VOLUME ["/data", "/models"]
 EXPOSE 8000

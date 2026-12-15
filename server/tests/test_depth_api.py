@@ -42,8 +42,9 @@ def test_new_fields_are_additive_and_default_empty_for_old_engines():
     engines = _engines()
     assert engines["preview"]["models"] == []
     assert engines["preview"]["default_model"] is None
-    assert len(engines["depth-image"]["models"]) == 6
-    assert len(engines["depth-video"]["models"]) == 7
+    for name in ("depth-image", "depth-video"):
+        assert "depth-pro-2-small" in {model["id"] for model in engines[name]["models"]}
+        assert "glb" in engines[name]["output_formats"]
 
 
 def test_model_entries_carry_what_a_picker_needs():

@@ -3,7 +3,7 @@
   "name": "Photo Time Machine",
   "tagline": "Turn any image or video into a shareable 3D memory.",
   "description": "A containerized 3D processing service that converts a single image, a set of images, or a video into a Gaussian splat or mesh, viewable in the browser and in XR. MCP-native so Companion agents can create and share 3D assets, and wired into Companion memory so your digital twin remembers them.",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "category": "spatial",
   "keywords": ["3d", "gaussian-splatting", "photogrammetry", "webxr", "spatial", "time-machine"],
   "icon": "assets/icon.png",
@@ -61,7 +61,7 @@
   },
   "config": [
     { "key": "PUBLIC_BASE_URL", "label": "Public base URL for share links", "type": "string", "default": "http://localhost:3000" },
-    { "key": "DEFAULT_ENGINE", "label": "Default engine", "type": "enum", "options": ["triposplat", "sharp", "photogrammetry"], "default": "triposplat" },
+    { "key": "DEFAULT_ENGINE", "label": "Default image engine", "type": "enum", "options": ["depth-image", "triposplat", "sharp", "preview"], "default": "depth-image" },
     { "key": "SHARP_ENABLE_RESEARCH", "label": "Enable Apple SHARP (non-commercial research weights)", "type": "boolean", "default": false }
   ]
 }

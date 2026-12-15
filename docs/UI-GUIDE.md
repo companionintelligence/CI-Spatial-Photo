@@ -32,6 +32,11 @@ flowchart TB
 
 The top bar is always visible; the controls card can be hidden for an immersive view.
 
+For new depth-generated assets, use **Open AR mesh** to switch from the splat to the textured
+surface. On iPhone and iPad, the shared link opens the mesh directly. **View in AR** appears on
+compatible browsers and opens WebXR or iOS Quick Look. Use **Open splat** to return to the Gaussian
+view, or **Download GLB** to save the mesh. WebXR requires a secure origin.
+
 ### Top bar elements (`components/TopBar.tsx`)
 
 | # | Element | Type | Behavior | Technical notes |

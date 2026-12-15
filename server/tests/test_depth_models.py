@@ -61,7 +61,9 @@ def test_model_ids_are_unique_and_stable():
     assert len(set(ids)) == len(catalog.BY_ID)
     # These strings are the public API of the `model` job field; renaming one breaks callers.
     assert {"depth-anything-v2-small", "depth-anything-v2-base", "depth-anything-v2-large",
-            "midas-dpt-hybrid", "midas-dpt-large", "depth-pro"} == {m.id for m in catalog.IMAGE_MODELS}
+            "midas-dpt-hybrid", "midas-dpt-large", "depth-pro", "depth-pro-2-small"} == {
+        m.id for m in catalog.IMAGE_MODELS
+    }
     assert {"video-depth-anything-small", "video-depth-anything-large"} <= {
         m.id for m in catalog.VIDEO_MODELS
     }
@@ -74,12 +76,12 @@ def test_video_catalog_reuses_the_per_frame_image_checkpoints():
     assert all(m in catalog.IMAGE_MODELS for m in per_frame)
 
 
-def test_every_transformers_model_declares_a_repo_and_every_cli_model_an_encoder():
+def test_every_in_process_model_declares_a_repo_and_every_cli_model_an_encoder():
     for spec in catalog.BY_ID.values():
-        if spec.loader == "transformers":
-            assert spec.hf_repo and "/" in spec.hf_repo
-        else:
+        if spec.loader == "external-cli":
             assert spec.cli_encoder
+        else:
+            assert spec.hf_repo and "/" in spec.hf_repo
 
 
 def test_relative_and_metric_kinds_are_labelled_correctly():
@@ -294,7 +296,22 @@ def test_the_unknown_model_error_enumerates_only_this_engines_catalog(deps_insta
                         deps_installed, engine_name="depth-video")
     message = str(exc.value)
     assert "video-depth-anything-small" in message
-    assert "depth-pro" not in message, "the video engine cannot run depth-pro"
+    listed = message.partition("Available: ")[2].rstrip(".").split(", ")
+    assert "depth-pro" not in listed
+    assert "depth-pro-2-small" in listed
+
+
+def test_depth_pro_2_uses_its_own_research_gate(deps_installed, monkeypatch):
+    spec = catalog.DEPTH_PRO_2_SMALL
+    assert catalog.availability(spec, _settings(depth_allow_noncommercial=True))[0] is False
+    research = _settings(depth_pro_2_enable_research=True)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+    assert "[depth-pro-2]" in catalog.availability(spec, research)[1]
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
+    assert catalog.resolve(spec.id, catalog.IMAGE_MODELS, "depth-anything-v2-small", research,
+                           engine_name="depth-image") == spec
+    assert catalog.resolve(None, catalog.IMAGE_MODELS, "depth-anything-v2-small", research,
+                           engine_name="depth-image") == catalog.DEPTH_ANYTHING_V2_SMALL
 
 
 def test_resolve_skips_an_unusable_default_but_not_an_unusable_request(monkeypatch):

@@ -13,6 +13,7 @@ process-global dict behind a lock, since engines run on worker threads via ``asy
 
 from __future__ import annotations
 
+import logging
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,12 +23,22 @@ import numpy as np
 from PIL import Image
 
 from ..config import Settings
-from ..plywriter import disparity_to_depth, normalize_metric_depth
+from ..depth_mesh import write_depth_glb
+from ..models import EngineResult
+from ..plywriter import depth_image_to_gaussian_ply, disparity_to_depth, normalize_metric_depth
 from .base import EngineError
-from .depth_models import DepthModelSpec, downloads_disabled, missing_python_deps
+from .depth_models import (
+    DEPTH_PRO_2_FOCAL_REPO,
+    DepthModelSpec,
+    availability,
+    downloads_disabled,
+    missing_python_deps,
+)
 
-_MODEL_CACHE: dict[tuple[str, str], tuple[Any, Any]] = {}
+_MODEL_CACHE: dict[tuple[str, str, Optional[str]], tuple[Any, Any]] = {}
+_DEPTH_PRO_2_MODELS: dict[tuple[str, str, Optional[str]], Any] = {}
 _CACHE_LOCK = threading.Lock()
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -82,39 +93,32 @@ def _load(spec: DepthModelSpec, settings: Settings) -> tuple[Any, Any]:
     from transformers import AutoImageProcessor, AutoModelForDepthEstimation
 
     device = select_device()
-    key = (spec.hf_repo, device)
-    with _CACHE_LOCK:
-        cached = _MODEL_CACHE.get(key)
-    if cached is not None:
-        return cached
-
     kwargs: dict[str, Any] = {"local_files_only": downloads_disabled()}
     cache_dir = _cache_dir(settings)
     if cache_dir:
         kwargs["cache_dir"] = cache_dir
 
-    try:
-        processor = AutoImageProcessor.from_pretrained(spec.hf_repo, **kwargs)
-        model = AutoModelForDepthEstimation.from_pretrained(spec.hf_repo, **kwargs)
-    except Exception as e:  # noqa: BLE001 — network, auth, disk and version errors all land here
-        raise EngineError(
-            f"Could not load depth model '{spec.id}' ({spec.hf_repo}, "
-            f"~{spec.approx_download_mb} MB): {e}. Check network access, or pre-fetch the "
-            f"weights into MODEL_WEIGHTS_DIR and set HF_HUB_OFFLINE=1."
-        ) from e
-
-    model = model.to(device)
-    model.eval()
-    # float32 everywhere. fp16 halves VRAM but a depth head's output feeds straight into a
-    # percentile normalisation, and fp16 overflow in the sky region silently flattens the
-    # foreground — not worth the memory on a job that runs once.
+    key = (spec.hf_repo, device, cache_dir)
     with _CACHE_LOCK:
-        _MODEL_CACHE[key] = (processor, model)
-    return processor, model
+        if key not in _MODEL_CACHE:
+            try:
+                processor = AutoImageProcessor.from_pretrained(spec.hf_repo, **kwargs)
+                model = AutoModelForDepthEstimation.from_pretrained(spec.hf_repo, **kwargs).to(device)
+                model.eval()
+                _MODEL_CACHE[key] = (processor, model)
+            except Exception as e:
+                raise EngineError(
+                    f"Could not load depth model '{spec.id}' ({spec.hf_repo}, "
+                    f"~{spec.approx_download_mb} MB): {e}. Check network access, or pre-fetch the "
+                    f"weights into MODEL_WEIGHTS_DIR and set HF_HUB_OFFLINE=1."
+                ) from e
+        return _MODEL_CACHE[key]
 
 
 def predict_depth(image: Image.Image, spec: DepthModelSpec, settings: Settings) -> DepthPrediction:
     """Run one image through ``spec`` and return its raw depth/disparity at full resolution."""
+    if spec.loader == "depth-pro-2":
+        return predict_depth_pro_2([image], spec, settings, video=False)[0]
     if spec.loader != "transformers":
         raise EngineError(f"Model '{spec.id}' is not an in-process transformers checkpoint.")
 
@@ -163,6 +167,67 @@ def predict_depth(image: Image.Image, spec: DepthModelSpec, settings: Settings) 
     return DepthPrediction(values=np.squeeze(values), kind=spec.kind, focal_px=focal_px)
 
 
+def predict_depth_pro_2(
+    images: list[Image.Image], spec: DepthModelSpec, settings: Settings, *, video: bool
+) -> list[DepthPrediction]:
+    """Use Apple's temporal runtime, with a fresh stream for each clip."""
+    available, reason = availability(spec, settings)
+    if not available:
+        raise EngineError(reason or "Apple Depth Pro 2 is unavailable.")
+
+    try:
+        import torch
+        from depth_pro_2 import DepthPro2
+        from depth_pro_2.model import to_normalized_tensor
+        from depth_pro_2.network.fov import FOVEstimator
+        from huggingface_hub import hf_hub_download
+        from safetensors.torch import load_file
+
+        device = torch.device(select_device())
+        cache_dir = _cache_dir(settings)
+        key = (spec.hf_repo, str(device), cache_dir)
+        with _CACHE_LOCK:
+            entry = _DEPTH_PRO_2_MODELS.get(key)
+            if entry is None:
+                options = {"cache_dir": cache_dir, "local_files_only": downloads_disabled()}
+                model = DepthPro2.from_pretrained(spec.hf_repo, precision=torch.float32, strict=True, **options)
+                model.fov = FOVEstimator(torch.float32)
+                focal_weights = hf_hub_download(DEPTH_PRO_2_FOCAL_REPO, "model.safetensors", **options)
+                model.fov.load_state_dict(load_file(focal_weights))
+                entry = model.to(device).eval()
+                _DEPTH_PRO_2_MODELS[key] = entry
+
+        # Bound the working resolution before Apple's temporal attention buffers a clip.
+        sizes: list[tuple[int, int]] = []
+
+        def frames():
+            for image in images:
+                rgb = image.convert("RGB")
+                rgb.thumbnail((768, 768), Image.Resampling.LANCZOS)
+                sizes.append(rgb.size)
+                yield to_normalized_tensor(np.array(rgb), device=device)
+
+        tensors = frames()
+        predictions = entry.infer_video(tensors, window=4, overlap=1) if video else (entry.infer(next(tensors)),)
+        results = []
+        for i, prediction in enumerate(predictions):
+            focal = _as_float(prediction["focallength_px"])
+            if prediction["depth"] is None or focal is None or not np.isfinite(focal) or focal <= 0:
+                raise ValueError("model did not return metric depth and a valid focal length")
+            values = prediction["depth"].detach().to("cpu").float().numpy()
+            w, h = images[i].size
+            if values.shape != (h, w):
+                values = np.asarray(
+                    Image.fromarray(values).resize((w, h), Image.Resampling.NEAREST), dtype=np.float32
+                )
+            results.append(DepthPrediction(values, spec.kind, focal * w / sizes[i][0]))
+        if len(results) != len(images):
+            raise ValueError(f"expected {len(images)} depth maps, got {len(results)}")
+        return results
+    except Exception as e:
+        raise EngineError(f"Depth Pro 2 inference failed: {e}") from e
+
+
 def _as_float(value: Any) -> Optional[float]:
     """Coerce a scalar that may be a python number, a 0-d tensor or a 1-element tensor."""
     if value is None:
@@ -182,7 +247,34 @@ def to_working_depth(prediction: DepthPrediction, settings: Settings) -> np.ndar
     return disparity_to_depth(prediction.values, depth_range=settings.depth_range)
 
 
+def build_depth_asset(
+    source: Path, prediction: DepthPrediction, model_id: str, workdir: Path,
+    settings: Settings, thumbnail: Optional[Path],
+) -> EngineResult:
+    master = workdir / "master.ply"
+    try:
+        depth = to_working_depth(prediction, settings)
+        count = depth_image_to_gaussian_ply(
+            source, depth, master, fov_deg=settings.depth_fov_deg, focal_px=prediction.focal_px,
+            max_points=settings.depth_max_points, edge_drop_percent=settings.depth_edge_drop_percent,
+        )
+        if not count:
+            raise ValueError("no points were produced")
+    except ValueError as e:
+        raise EngineError(f"Depth map from '{model_id}' was unusable: {e}") from e
+
+    result = EngineResult(kind="splat", master_path=master, master_format="ply", thumbnail_path=thumbnail)
+    mesh = workdir / "ar.glb"
+    try:
+        if write_depth_glb(source, depth, mesh, fov_deg=settings.depth_fov_deg, focal_px=prediction.focal_px):
+            result.extra_files["glb"] = mesh
+    except (OSError, ValueError) as e:
+        log.warning("Could not export the companion AR mesh: %s", e)
+    return result
+
+
 def reset_model_cache() -> None:
     """Drop loaded weights. Exists for tests and for a future 'unload models' admin action."""
     with _CACHE_LOCK:
         _MODEL_CACHE.clear()
+        _DEPTH_PRO_2_MODELS.clear()

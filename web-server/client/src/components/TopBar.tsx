@@ -32,6 +32,7 @@ interface TopBarProps {
   isXREnabled: boolean;
   setIsXREnabled: (enabled: boolean) => void;
   showControls: boolean;
+  showHeadTracking?: boolean;
   setShowControls: (show: boolean) => void;
   /**
    * The live head-tracking handle. Both names accept the same object;
@@ -82,6 +83,7 @@ const TopBar: React.FC<TopBarProps> = ({
   isXREnabled,
   setIsXREnabled,
   showControls,
+  showHeadTracking = true,
   setShowControls,
   headPosition,
   headTracking,
@@ -302,7 +304,7 @@ const TopBar: React.FC<TopBarProps> = ({
           XR is on, so the product-video capture — headless Chromium with no
           webcam, XR off — never sees it and never touches getUserMedia. */}
       <div className="relative flex shrink-0 gap-3 pl-3 min-[1000px]:justify-self-end">
-        <button
+        {showHeadTracking && <button
           onClick={() => setIsXREnabled(!isXREnabled)}
           aria-pressed={isXREnabled}
           aria-label="XR head tracking"
@@ -312,7 +314,7 @@ const TopBar: React.FC<TopBarProps> = ({
           title={isXREnabled ? 'Disable XR' : 'Enable XR'}
         >
           {isXREnabled ? <Eye size={20} aria-hidden="true" /> : <EyeOff size={20} aria-hidden="true" />}
-        </button>
+        </button>}
         {/*
           There used to be a sun/moon "Toggle Theme" button here. There is no light theme:
           every surface in the app is the canon dark ground, and the toggle only flipped the

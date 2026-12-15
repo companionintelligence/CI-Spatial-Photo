@@ -16,6 +16,7 @@ from .storage import Store
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("ptm")
+VERSION = "2.2.0"
 
 
 @asynccontextmanager
@@ -49,7 +50,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title="CI Photo Time Machine",
-        version="2.0.0",
+        version=VERSION,
         description="Turn any image, image set, or video into a shareable 3D asset.",
         lifespan=lifespan,
     )
@@ -69,7 +70,7 @@ def create_app() -> FastAPI:
     # answering 405 to every poll and then reported a timeout.
     @app.api_route("/healthz", methods=["GET", "HEAD"])
     def healthz():
-        return {"status": "ok", "version": "2.0.0"}
+        return {"status": "ok", "version": VERSION}
 
     app.include_router(router)
 

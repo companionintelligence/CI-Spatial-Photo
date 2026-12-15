@@ -10,10 +10,11 @@ from ``JobInput.requested_model``. The router also accepts it fused into the eng
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Optional
 
 from ..config import Settings
-from ..models import EngineCapabilities, JobInput
+from ..models import EngineCapabilities, Intent, JobInput, SourceType
 from .base import Engine, EngineError
 from .depth_image import DepthImageEngine
 from .depth_video import DepthVideoEngine
@@ -57,6 +58,22 @@ class EngineRegistry:
 
     def capabilities(self, settings: Settings) -> list[EngineCapabilities]:
         return [e.capabilities(settings) for e in self._engines.values()]
+
+    def auto_routes(self, settings: Settings) -> dict[str, dict[str, str | None]]:
+        """Describe automatic routing without uploading any media."""
+        routes: dict[str, dict[str, str | None]] = {}
+        sources: tuple[SourceType, ...] = ("image", "images", "video")
+        intents: tuple[Intent, ...] = ("auto", "object", "scene")
+        for source in sources:
+            routes[source] = {}
+            for intent in intents:
+                files = [Path("sample")] * (2 if source == "images" else 1)
+                job = JobInput(owner="", source_type=source, intent=intent, files=files)
+                try:
+                    routes[source][intent] = self.route(job, settings).name
+                except EngineError:
+                    routes[source][intent] = None
+        return routes
 
     def _available(self, engine: Engine, settings: Settings) -> bool:
         return engine.is_available(settings)[0]

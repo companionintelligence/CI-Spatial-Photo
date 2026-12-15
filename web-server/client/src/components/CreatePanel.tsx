@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useDropzone } from "react-dropzone";
-import { api, waitForJob, EngineCapabilities, Intent, Job } from "../api";
+import { api, waitForJob, AutoRoutes, EngineCapabilities, Intent, Job } from "../api";
 import { jobStatusLine } from "../jobStatus";
 import {
   chooseAutoEngine,
@@ -25,7 +25,7 @@ interface CreatePanelProps {
  */
 type EngineLoad =
   | { state: "loading" }
-  | { state: "ready"; engines: EngineCapabilities[] }
+  | { state: "ready"; engines: EngineCapabilities[]; autoRoutes?: AutoRoutes }
   | { state: "error"; message: string };
 
 function loadErrorMessage(e: unknown): string {
@@ -65,7 +65,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
     api
       .listEngines()
       .then((r) => {
-        if (!cancelled) setLoad({ state: "ready", engines: r.engines });
+        if (!cancelled) setLoad({ state: "ready", engines: r.engines, autoRoutes: r.auto_routes });
       })
       .catch((e: unknown) => {
         if (!cancelled) setLoad({ state: "error", message: loadErrorMessage(e) });
@@ -98,7 +98,14 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
 
   const engines = load.state === "ready" ? load.engines : [];
   const source = useMemo(() => classifySource(files), [files]);
-  const auto = useMemo(() => chooseAutoEngine(engines, source, intent), [engines, source, intent]);
+  const estimate = chooseAutoEngine(engines, source, intent);
+  const serverRoute = load.state === "ready" && source ? load.autoRoutes?.[source.type]?.[intent] : undefined;
+  const routedEngine = engines.find((candidate) => candidate.name === serverRoute);
+  const auto = routedEngine
+    ? { ...estimate, engine: routedEngine, reason: "Chosen by the processing server for this input." }
+    : serverRoute === null && estimate.engine
+      ? { ...estimate, engine: null, reason: "Select an available engine to process this input." }
+      : estimate;
 
   const chosen = engine ? engines.find((e) => e.name === engine) ?? null : null;
 

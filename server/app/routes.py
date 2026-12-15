@@ -40,7 +40,11 @@ def list_engines(
     _: Principal = Depends(require_principal),
     settings: Settings = Depends(get_settings),
 ):
-    return {"engines": [c.model_dump() for c in _jobs(request).registry.capabilities(settings)]}
+    registry = _jobs(request).registry
+    return {
+        "engines": [c.model_dump() for c in registry.capabilities(settings)],
+        "auto_routes": registry.auto_routes(settings),
+    }
 
 
 @router.post("/jobs", response_model=Job)
@@ -159,7 +163,9 @@ def get_asset_file(
     path = store.asset_file(asset_id, fmt)
     if not path:
         raise HTTPException(404, f"Format '{fmt}' not available")
-    return FileResponse(path, filename=f"{asset_id}.{fmt}")
+    return FileResponse(
+        path, filename=f"{asset_id}.{fmt}", media_type="model/gltf-binary" if fmt == "glb" else None
+    )
 
 
 @router.get("/assets/{asset_id}/thumbnail")

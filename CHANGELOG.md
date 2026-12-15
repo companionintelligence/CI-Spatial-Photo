@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Photo and video depth jobs export a textured GLB alongside the splat when the depth map
+  supports a mesh. The same share link opens both views, with the mesh selected on iPhone and iPad.
+- Apple Depth Pro 2 Small can be selected on a separate research server with the optional runtime
+  and a research-only opt-in. Video jobs use Apple's temporal inference.
 - **Desktop and Android apps, as pre-releases.** The viewer as a Tauri 2 app for Windows, macOS
   and Linux (`desktop/`: NSIS and MSI installers, a universal DMG, deb and rpm, never an
   AppImage) and as a Capacitor 8 app for Android 7 and later (`mobile/`: a sideloaded APK). Both
@@ -46,6 +50,8 @@ All notable changes to this project are documented here. The format follows
   internal testing track in `upload` mode.
 
 ### Changed
+- The Docker server includes CPU depth inference for photos and video clips. The automatic
+  route uses Apache-2.0 Depth Anything V2 Small and samples up to eight video frames.
 - **Release, deploy and image runs are dry runs unless asked.** `native-release.yml` builds
   everything and keeps it on the run; `sign` adds Windows Artifact Signing, Developer ID signing
   with notarization and the Android release keystore, and `publish` creates the tag and the
