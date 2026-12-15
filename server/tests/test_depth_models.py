@@ -61,6 +61,7 @@ def test_model_ids_are_unique_and_stable():
     assert len(set(ids)) == len(catalog.BY_ID)
     # These strings are the public API of the `model` job field; renaming one breaks callers.
     assert {"depth-anything-v2-small", "depth-anything-v2-base", "depth-anything-v2-large",
+            "depth-anything-v2-metric-indoor-small", "depth-anything-v2-metric-outdoor-small",
             "midas-dpt-hybrid", "midas-dpt-large", "depth-pro", "depth-pro-2-small"} == {
         m.id for m in catalog.IMAGE_MODELS
     }
@@ -89,6 +90,19 @@ def test_relative_and_metric_kinds_are_labelled_correctly():
     assert catalog.DEPTH_PRO.kind == "metric"
     assert catalog.DEPTH_ANYTHING_V2_SMALL.kind == "relative"
     assert catalog.MIDAS_DPT_LARGE.kind == "relative"
+    assert catalog.DEPTH_ANYTHING_V2_METRIC_INDOOR_SMALL.kind == "metric"
+    assert catalog.DEPTH_ANYTHING_V2_METRIC_OUTDOOR_SMALL.kind == "metric"
+
+
+def test_restricted_models_advertise_terms_even_when_enabled(deps_installed):
+    enabled = deps_installed.model_copy(update={"depth_allow_noncommercial": True})
+    info = catalog.describe(catalog.DEPTH_ANYTHING_V2_LARGE, enabled)
+    assert info.available
+    assert "non-commercial" in info.license_warning
+    assert info.license_url == catalog.CC_BY_NC_4_URL
+    for spec in catalog.BY_ID.values():
+        if not spec.commercial:
+            assert spec.license_warning and spec.license_url
 
 
 # ── gate 1: python deps ───────────────────────────────────────────────────────────────────

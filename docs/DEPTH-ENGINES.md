@@ -45,12 +45,14 @@ accept a `model` field on `POST /api/v1/jobs`.
 
 | `model` | Weights | Licence | Download | Notes |
 | --- | --- | --- | --- | --- |
-| `depth-anything-v2-small` **(default)** | ViT-S, 24M | Apache-2.0 | ~100 MB | Seconds on CPU. The only permissively licensed Depth Anything V2 checkpoint. |
+| `depth-anything-v2-small` **(default)** | ViT-S, 24M | Apache-2.0 | ~100 MB | General-purpose relative depth on CPU. |
+| `depth-anything-v2-metric-indoor-small` | [Hypersim Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Hypersim-Small) | Apache-2.0 | ~100 MB | Metric depth for rooms and indoor scenes, up to 20 m. |
+| `depth-anything-v2-metric-outdoor-small` | [Virtual KITTI Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-VKITTI-Small) | Apache-2.0 | ~100 MB | Metric depth tuned for streets and outdoor scenes, up to 80 m. |
 | `depth-anything-v2-base` | ViT-B, 97M | CC-BY-NC-4.0 | ~390 MB | Cleaner object boundaries. |
 | `depth-anything-v2-large` | ViT-L, 335M | CC-BY-NC-4.0 | ~1.3 GB | Best relative detail; wants a GPU. |
 | `midas-dpt-hybrid` | Intel DPT-Hybrid | Apache-2.0 | ~490 MB | Older, softer; a useful second opinion. |
 | `midas-dpt-large` | Intel DPT-Large | Apache-2.0 | ~1.4 GB | Same family, more capacity. |
-| `depth-pro` | Apple Depth Pro | Apple ML Research | ~1.9 GB | Metric depth and a predicted focal length. |
+| `depth-pro` | [Apple Depth Pro](https://huggingface.co/apple/DepthPro-hf) | **Terms require verification** | ~1.9 GB | Metric depth and a predicted focal length. The Hub metadata and model card give different license labels. |
 | `depth-pro-2-small` | Apple Depth Pro 2 Small | Apple ML Research (research only) | ~192 MB | Metric depth and a separate focal-length estimator. |
 
 ### `depth-video`
@@ -63,11 +65,15 @@ accept a `model` field on `POST /api/v1/jobs`.
 | `video-depth-anything-large` | external CLI | CC-BY-NC-4.0 | GPU only. |
 | `depth-pro-2-small` | Apple temporal depth | Apple ML Research (research only) | Shares one focal length across the clip. |
 
-**Non-commercial weights are refused by default.** Depth Anything V2 Base/Large, Video Depth
-Anything Large and Depth Pro all ship CC-BY-NC or Apple-research weights, and this server takes
-the same posture with them as it does with SHARP: set `DEPTH_ALLOW_NONCOMMERCIAL=1` to enable
-them for research use. Until you do, `models[].available` is `false` for those entries with the
-env var named in `unavailable_reason`.
+**Restricted weights are disabled by default.** Depth Anything V2 Base/Large and Video Depth
+Anything Large use CC BY-NC 4.0. Apple Depth Pro presents conflicting license labels on its
+model card. The `DEPTH_ALLOW_NONCOMMERCIAL` setting controls access to those checkpoints.
+Operators can enable it for uses permitted by the applicable weight terms. A disabled entry
+reports its reason in `unavailable_reason`.
+
+The model picker shows the license warning and links to the terms even after an operator
+enables a restricted checkpoint. The metric Small models estimate metres before export. The
+viewer scales the exported scene for placement, so the GLB is suited to viewing a memory.
 
 Apple's [Depth Pro 2 weights license](https://github.com/apple-aiml-research/ml-depth-pro-2/blob/main/LICENSE_MODEL)
 limits the weights to non-commercial scientific research and academic development. On a
@@ -75,6 +81,16 @@ separate server for qualifying research, use Python 3.11 or later, run
 `pip install -e './server[depth-pro-2]'`, and start with `DEPTH_PRO_2_ENABLE_RESEARCH=1`.
 Select `model=depth-pro-2-small` with either depth engine. The runtime caches the depth and focal
 checkpoints from Hugging Face. The standard Docker build uses Depth Anything V2 Small.
+
+### Additional photo models to evaluate
+
+| Checkpoint | License | Photo reconstruction |
+| --- | --- | --- |
+| [Depth Anything 3 Small and Base](https://github.com/ByteDance-Seed/Depth-Anything-3#-model-cards) | Apache-2.0 | Single-image depth or estimated camera poses across a photo set. |
+| [Depth Anything 3 Metric Large](https://huggingface.co/depth-anything/DA3METRIC-LARGE) | Apache-2.0 | Single-image metric depth. The upstream API needs the camera's focal length to recover metres. |
+| [ZoeDepth NYU–KITTI](https://huggingface.co/Intel/zoedepth-nyu-kitti) | MIT | Metric single-image depth for indoor and outdoor scenes. |
+| [Depth Anything 3 Large 1.1 and Nested 1.1](https://github.com/ByteDance-Seed/Depth-Anything-3#-model-cards) | **CC BY-NC 4.0** | Non-commercial use. Larger models offer depth and camera poses, with Gaussian reconstruction on the Nested model. |
+| [MoGe-2 and MoGe-3](https://github.com/microsoft/MoGe#license) | **CC BY-NC-SA 4.0 weights** | Non-commercial use. Share-alike applies when sharing adapted weights. These models estimate single-image metric geometry, depth and camera field of view. |
 
 ## Using it
 

@@ -54,6 +54,8 @@ class EngineModelInfo(BaseModel):
     label: str
     description: str = ""
     license: str = ""
+    license_warning: Optional[str] = None
+    license_url: Optional[str] = None
     commercial: bool = True
     requires_gpu: bool = False
     temporal: bool = False           # the checkpoint itself is temporally consistent
@@ -73,6 +75,8 @@ class EngineCapabilities(BaseModel):
     commercial: bool
     requires_gpu: bool
     license: str
+    license_warning: Optional[str] = None
+    license_url: Optional[str] = None
     available: bool = True
     unavailable_reason: Optional[str] = None
     # Additive and defaulted: single-model engines emit an empty list and a null default, so

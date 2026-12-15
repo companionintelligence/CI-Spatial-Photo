@@ -45,7 +45,9 @@ class SharpEngine(Engine):
             output_formats=["ply"],
             commercial=False,
             requires_gpu=False,  # CPU/MPS/CUDA; CUDA only needed for video render
-            license="Apple ML Research Model License (non-commercial)",
+            license="Apple ML Research Model License (research only)",
+            license_warning="Apple limits these weights to non-commercial scientific research and academic development.",
+            license_url="https://github.com/apple-aiml-research/ml-sharp/blob/main/LICENSE_MODEL",
             available=available,
             unavailable_reason=reason,
         )

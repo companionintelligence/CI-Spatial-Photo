@@ -61,6 +61,8 @@ export interface EngineModelInfo {
   label: string;
   description: string;
   license: string;
+  license_warning?: string | null;
+  license_url?: string | null;
   commercial: boolean;
   requires_gpu: boolean;
   temporal: boolean;
@@ -86,6 +88,8 @@ export interface EngineCapabilities {
   commercial: boolean;
   requires_gpu: boolean;
   license: string;
+  license_warning?: string | null;
+  license_url?: string | null;
   available: boolean;
   unavailable_reason?: string | null;
   /** Empty for a single-model engine; models.py defaults it to []. */
@@ -121,6 +125,8 @@ export function normalizeEngine(raw: unknown): EngineCapabilities | null {
   // everything by arriving as an empty list.
   const stringList = (v: unknown): string[] =>
     Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  const licenseUrl = (v: unknown): string | null =>
+    typeof v === "string" && /^https:\/\//i.test(v) ? v : null;
 
   const models = (Array.isArray(e.models) ? e.models : [])
     .map((raw): EngineModelInfo | null => {
@@ -135,6 +141,8 @@ export function normalizeEngine(raw: unknown): EngineCapabilities | null {
         label: typeof m.label === "string" && m.label ? m.label : id,
         description: typeof m.description === "string" ? m.description : "",
         license: typeof m.license === "string" ? m.license : "",
+        license_warning: typeof m.license_warning === "string" ? m.license_warning : null,
+        license_url: licenseUrl(m.license_url),
         commercial: m.commercial === true,
         requires_gpu: m.requires_gpu === true,
         temporal: m.temporal === true,
@@ -160,6 +168,8 @@ export function normalizeEngine(raw: unknown): EngineCapabilities | null {
     commercial: e.commercial === true,
     requires_gpu: e.requires_gpu === true,
     license: typeof e.license === "string" ? e.license : "",
+    license_warning: typeof e.license_warning === "string" ? e.license_warning : null,
+    license_url: licenseUrl(e.license_url),
     // models.py defaults `available` to True, so only an explicit false is a no.
     // Treating "absent" as unavailable would grey out every engine on a server
     // that trims default-valued fields from its JSON.

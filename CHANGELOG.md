@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Depth Anything V2 Indoor Metric Small and Outdoor Metric Small can process photos on CPU.
+- The model picker links to the license terms for restricted weights and shows the warning
+  even when an operator enables the model.
 - Photo and video depth jobs export a textured GLB alongside the splat when the depth map
   supports a mesh. The same share link opens both views, with the mesh selected on iPhone and iPad.
 - Apple Depth Pro 2 Small can be selected on a separate research server with the optional runtime
