@@ -1,0 +1,169 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ExternalLink, Loader2, LogIn, Server } from 'lucide-react';
+import { probeServer, setApiTarget } from '../utils/apiTarget';
+import { nativeShell } from '../utils/nativeShell';
+import {
+  findPortalBackends,
+  PortalBackend,
+  PortalBackends,
+  PortalSignIn,
+  startPortalSignIn,
+  waitForPortalApproval,
+} from '../utils/portalDiscovery';
+
+type Stage =
+  | { type: 'starting' | 'finding' }
+  | { type: 'approval'; signIn: PortalSignIn }
+  | { type: 'servers'; results: PortalBackends; error?: string; connecting?: string }
+  | { type: 'error'; message: string };
+
+const PRIMARY_BUTTON =
+  'flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-primary-600 px-3 py-2 text-sm font-semibold text-white hover:bg-primary-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400';
+const TEXT_BUTTON = 'rounded px-1 py-1.5 text-xs font-medium text-primary-200 hover:text-white';
+
+interface Props {
+  active: boolean;
+  setActive: (active: boolean) => void;
+  onConnected: () => void;
+}
+
+export default function PortalServerConnect({ active, setActive, onConnected }: Props) {
+  const [stage, setStage] = useState<Stage>({ type: 'starting' });
+  const attemptRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => attemptRef.current?.abort(), []);
+
+  const connect = async (server: PortalBackend, results: PortalBackends, attempt: AbortController) => {
+    setStage({ type: 'servers', results, connecting: server.url });
+    const probe = new AbortController();
+    const abortProbe = () => probe.abort();
+    attempt.signal.addEventListener('abort', abortProbe, { once: true });
+    const timeout = window.setTimeout(abortProbe, 8000);
+    try {
+      const result = await probeServer(server.url, { signal: probe.signal, discovery: true });
+      if (attempt.signal.aborted) return;
+      if (!result.ok || !setApiTarget(server.url, 'portal')) {
+        const details = probe.signal.aborted ? 'The server took too long to respond.' : result.error;
+        const hint = server.reach === 'tailnet' ? ' Check that you are on its Private VPN.' : '';
+        setStage({
+          type: 'servers',
+          results,
+          error: `Could not connect to ${server.name}. ${details ?? ''}${hint}`.trim(),
+        });
+        return;
+      }
+      onConnected();
+    } finally {
+      window.clearTimeout(timeout);
+      attempt.signal.removeEventListener('abort', abortProbe);
+    }
+  };
+
+  const start = async () => {
+    attemptRef.current?.abort();
+    const attempt = new AbortController();
+    attemptRef.current = attempt;
+    setStage({ type: 'starting' });
+    setActive(true);
+    try {
+      const signIn = await startPortalSignIn(attempt.signal);
+      if (attempt.signal.aborted) return;
+      setStage({ type: 'approval', signIn });
+      const token = await waitForPortalApproval(signIn, attempt.signal);
+      if (attempt.signal.aborted) return;
+      setStage({ type: 'finding' });
+      const results = await findPortalBackends(token, attempt.signal);
+      if (attempt.signal.aborted) return;
+      if (results.servers.length === 1) await connect(results.servers[0], results, attempt);
+      else setStage({ type: 'servers', results });
+    } catch (error) {
+      if (!attempt.signal.aborted) {
+        setStage({ type: 'error', message: error instanceof TypeError
+          ? 'Could not reach CI Portal. Check your connection and try again.'
+          : error instanceof Error ? error.message : 'CI Portal sign-in failed.' });
+      }
+    }
+  };
+
+  const cancel = () => {
+    attemptRef.current?.abort();
+    setActive(false);
+  };
+
+  if (!active) {
+    return (
+      <button type="button" onClick={start} className={PRIMARY_BUTTON}>
+        <LogIn size={18} aria-hidden="true" /> Sign in with CI Portal
+      </button>
+    );
+  }
+
+  return (
+    <section aria-label="CI Portal sign-in" className="space-y-3 rounded-lg border border-gray-700 px-3 py-3">
+      {stage.type === 'approval' && (
+        <>
+          <div className="space-y-1.5">
+            <p className="text-sm font-semibold text-white">Confirm this code in CI Portal</p>
+            <p className="select-all font-mono text-lg font-semibold tracking-wider text-primary-200">{stage.signIn.code}</p>
+          </div>
+          <a
+            className={PRIMARY_BUTTON}
+            href={stage.signIn.verificationUrl}
+            target={nativeShell() === 'android' ? '_self' : '_blank'}
+            rel="noopener noreferrer"
+          >
+            Open CI Portal <ExternalLink size={15} aria-hidden="true" />
+          </a>
+          <p role="status" className="text-xs text-gray-400">Waiting for approval</p>
+        </>
+      )}
+      {(stage.type === 'starting' || stage.type === 'finding') && (
+        <p role="status" className="flex items-center gap-2 text-sm text-gray-200">
+          <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+          {stage.type === 'starting' ? 'Getting a sign-in code…' : 'Finding your processing servers…'}
+        </p>
+      )}
+      {stage.type === 'error' && (
+        <>
+          <p role="alert" className="text-sm text-amber-200">{stage.message}</p>
+          <button type="button" onClick={start} className={PRIMARY_BUTTON}>Try again</button>
+        </>
+      )}
+      {stage.type === 'servers' && (
+        <>
+          <h3 className="text-sm font-semibold text-white">
+            {stage.connecting
+              ? 'Connecting to your processing server'
+              : stage.results.servers.length ? 'Choose a processing server' : 'No reachable servers found'}
+          </h3>
+          {stage.results.localOnly > 0 && (
+            <p className="text-xs text-gray-300">Some installs are set to This machine only. Enter an address you can reach from here.</p>
+          )}
+          {stage.results.servers.length === 0 && !stage.results.localOnly && (
+            <p className="text-xs text-gray-300">CI Portal found no Photo Time Machine installs on your paired Hubs.</p>
+          )}
+          {stage.error && <p role="alert" className="text-sm text-amber-200">{stage.error}</p>}
+          {stage.connecting && <p role="status" className="text-xs text-gray-300">Checking the server…</p>}
+          {stage.results.servers.map((server) => (
+            <button
+              key={server.url}
+              type="button"
+              disabled={Boolean(stage.connecting)}
+              onClick={() => {
+                if (attemptRef.current) void connect(server, stage.results, attemptRef.current);
+              }}
+              className="flex min-h-12 w-full items-center gap-2 rounded-md border border-gray-700 px-2.5 py-2 text-left text-sm text-white hover:bg-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400 disabled:opacity-60"
+            >
+              <Server size={16} className="shrink-0 text-primary-300" aria-hidden="true" />
+              <span className="min-w-0">
+                <span className="block break-words font-medium">{server.name}</span>
+                <span className="block break-all text-xs text-gray-400">{new URL(server.url).host}</span>
+              </span>
+            </button>
+          ))}
+        </>
+      )}
+      <button type="button" onClick={cancel} className={TEXT_BUTTON}>Enter a server address instead</button>
+    </section>
+  );
+}

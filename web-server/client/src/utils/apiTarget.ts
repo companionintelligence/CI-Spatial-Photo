@@ -267,16 +267,27 @@ export function describeTarget(target: string, shell: NativeShell | null = nativ
 // localStorage can throw (private windows, blocked site data) and can come back empty,
 // so every access is guarded and the app renders correctly without it.
 
-function readStored(): string | null {
+type ConnectionSource = 'manual' | 'portal';
+type Connection = { target: string; source: ConnectionSource };
+
+function readStored(): Connection | null {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw === null ? null : normalizeTarget(raw);
+    if (raw === null) return null;
+    if (raw.startsWith('{')) {
+      const saved = JSON.parse(raw) as Partial<Connection>;
+      const target = saved.source === 'portal' && typeof saved.target === 'string'
+        ? normalizeTarget(saved.target) : null;
+      return target === null ? null : { target, source: 'portal' };
+    }
+    const target = normalizeTarget(raw);
+    return target === null ? null : { target, source: 'manual' };
   } catch {
     return null;
   }
 }
 
-let cached: string | null | undefined;
+let cached: Connection | null | undefined;
 const listeners = new Set<() => void>();
 
 /**
@@ -286,8 +297,16 @@ const listeners = new Set<() => void>();
  * referentially stable — `useSyncExternalStore` re-renders in a loop otherwise.
  */
 export function getApiTarget(): string | null {
-  if (cached === undefined) cached = readStored() ?? buildTimeTarget;
-  return cached;
+  if (cached === undefined) {
+    cached = readStored() ?? (buildTimeTarget === null ? null : { target: buildTimeTarget, source: 'manual' });
+  }
+  return cached?.target ?? null;
+}
+
+/** A legacy manually supplied bearer must stay away from discovered servers. */
+export function canUseManualCredentials(): boolean {
+  getApiTarget();
+  return cached?.source !== 'portal';
 }
 
 /** The string to prefix request paths with: '' for same-origin, else scheme://host. */
@@ -308,14 +327,14 @@ export function isConfigured(): boolean {
  * Returns false for a value that is not a usable target, so a caller can report it
  * without having to re-run the validation itself.
  */
-export function setApiTarget(raw: string | null): boolean {
+export function setApiTarget(raw: string | null, source: ConnectionSource = 'manual'): boolean {
   const next = raw === null ? null : normalizeTarget(raw);
   if (raw !== null && next === null) return false;
 
-  cached = next;
+  cached = next === null ? null : { target: next, source };
   try {
     if (next === null) window.localStorage.removeItem(STORAGE_KEY);
-    else window.localStorage.setItem(STORAGE_KEY, next);
+    else window.localStorage.setItem(STORAGE_KEY, source === 'portal' ? JSON.stringify(cached) : next);
   } catch {
     // Unwritable storage means the choice lasts for this tab only. Better than
     // refusing to accept it at all.
@@ -405,12 +424,19 @@ export interface ProbeResult {
  * browser deliberately withholds the reason to avoid leaking whether a host exists.
  * So the message here names the candidates rather than pretending to know.
  */
-export async function probeServer(rawTarget: string): Promise<ProbeResult> {
+export async function probeServer(
+  rawTarget: string,
+  { signal, discovery = false }: { signal?: AbortSignal; discovery?: boolean } = {},
+): Promise<ProbeResult> {
   const target = normalizeTarget(rawTarget);
   if (target === null) return { ok: false, error: 'That is not a valid server address.' };
 
   const base = target === SAME_ORIGIN ? '' : target;
-  const options = localFetchOptions(target);
+  const options: RequestInit = {
+    ...localFetchOptions(target),
+    ...(signal ? { signal } : {}),
+    ...(discovery ? { credentials: 'omit', redirect: 'error' } : {}),
+  };
 
   try {
     const health = await fetch(`${base}/healthz`, { ...options, method: 'GET' });
@@ -455,6 +481,9 @@ export async function probeServer(rawTarget: string): Promise<ProbeResult> {
       // Left undefined; /healthz already proved reachability.
     }
 
+    if (discovery && (body.status !== 'ok' || engineCount === undefined)) {
+      return { ok: false, error: 'The address did not respond as a Photo Time Machine processing server.' };
+    }
     return { ok: true, version: body.version, engineCount };
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);

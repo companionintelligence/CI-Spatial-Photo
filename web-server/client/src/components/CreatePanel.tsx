@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import { api, waitForJob, AutoRoutes, EngineCapabilities, EngineModelInfo, Intent, Job } from "../api";
+import { getApiTarget } from "../utils/apiTarget";
 import { jobStatusLine } from "../jobStatus";
 import {
   chooseAutoEngine,
@@ -183,6 +184,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
 
   const submit = async () => {
     if (!files.length) return;
+    const target = getApiTarget();
     setBusy(true);
     setError(null);
     setJob(null);
@@ -196,6 +198,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
         // whenever the engine changes, so this cannot carry a stale id.
         model: engine ? model || undefined : undefined,
       });
+      if (getApiTarget() !== target) return;
       const done = await waitForJob(created.job_id, setJob);
       if (done.status === "error") throw new Error(done.error || "Job failed");
       if (done.asset_id) onCreated(done.asset_id);

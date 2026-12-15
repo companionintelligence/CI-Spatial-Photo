@@ -2,7 +2,7 @@
  * Which app, if any, this viewer is running inside.
  *
  * The same build is the website and the inside of the desktop app (desktop/, Tauri) and the
- * Android app (mobile/, Capacitor). Two things the server picker says are only true on the
+ * mobile apps (mobile/, Capacitor). Two things the server picker says are only true on the
  * website, and this is how it tells:
  *
  *   - "Same host as this page" means a server behind the page's own origin. An app's page
@@ -16,7 +16,7 @@
  * native API.
  */
 
-export type NativeShell = 'desktop' | 'android';
+export type NativeShell = 'desktop' | 'android' | 'ios';
 
 interface ShellGlobals {
   /** Tauri 2 injects this into every page it loads, release builds included. */
@@ -39,7 +39,10 @@ export function nativeShell(win: Window | undefined = typeof window === 'undefin
 
   const capacitor = globals.Capacitor;
   try {
-    if (capacitor?.isNativePlatform?.() && capacitor.getPlatform?.() === 'android') return 'android';
+    if (capacitor?.isNativePlatform?.()) {
+      const platform = capacitor.getPlatform?.();
+      if (platform === 'android' || platform === 'ios') return platform;
+    }
   } catch {
     // A page that defines its own `Capacitor` is not the app.
   }
