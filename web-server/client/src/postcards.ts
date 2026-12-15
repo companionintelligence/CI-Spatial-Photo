@@ -1,4 +1,5 @@
 import { Asset, Postcard, PostcardAccess, SceneView } from './api';
+import type { XrSessionHandle } from './utils/webxrSession';
 
 export const DEFAULT_VIEW: SceneView = { yaw: 0, pitch: 0, zoom: 1 };
 
@@ -6,6 +7,7 @@ export interface SceneControls {
   readView: () => SceneView;
   reset: () => void;
   cover?: () => Promise<Blob>;
+  enterHeadset?: () => Promise<XrSessionHandle>;
 }
 
 export function captureSceneCover(source: HTMLCanvasElement): Promise<Blob> {

@@ -92,6 +92,10 @@ arrow keys. **Reset view** returns to the starting direction. Select **Magic Win
 front camera adjust your view as you lean. Your viewpoint stays at the panorama’s capture position.
 **More → Close 360° photo** returns to the previous screen.
 
+On a browser with immersive WebXR support, choose **Enter headset view** on a loaded 360° photo.
+Look around from the photo's capture point. Aim at **Exit headset view** and select it, or use
+the headset's system exit. See the [headset and store rollout](STORE-ROLLOUT.md).
+
 ### Connect to your processing server
 
 On the hosted viewer and in the iOS, Android and desktop apps, choose **Sign in with CI Portal**.
