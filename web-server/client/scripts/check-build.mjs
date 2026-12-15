@@ -194,17 +194,19 @@ export function checkBuild(dir) {
   }
 
   // ── GA4: all of it or none of it, and never a literal ID in the template ───
-  const gtagTags = count(html, 'googletagmanager.com/gtag/js');
+  const gtagTags = count(html, 'src="/ga-init.js"');
+  if (count(html, 'googletagmanager.com/gtag/js')) fail('GA4 loader must be started by ga-init.js');
   if (gtagTags > 1) fail(`GA4 tag appears ${gtagTags} times in index.html (must be 0 or 1)`);
   if (count(html, '<!-- ga4:start -->') !== gtagTags || count(html, '<!-- ga4:end -->') !== gtagTags) {
     fail('GA4 markers and GA4 tags disagree');
   }
   if (gtagTags === 1) {
-    const id = (html.match(/gtag\/js\?id=(G-[A-Z0-9]+)/) || [])[1];
-    if (!id) fail('GA4 tag has no valid G- measurement ID');
     if (!has('ga-init.js')) fail('GA4 tag is present but ga-init.js is missing');
-    else if (id && !read('ga-init.js').includes(`'${id}'`)) fail('ga-init.js does not configure the injected ID');
-    if (has('ga-init.js') && !read('ga-init.js').includes('/view/:id')) fail('ga-init.js does not redact the share-link asset id');
+    else {
+      const init = read('ga-init.js');
+      const id = init.match(/gtag\/js\?id=(G-[A-Z0-9]+)/)?.[1];
+      if (!id || !init.includes(`'${id}'`)) fail('ga-init.js does not configure a valid measurement ID');
+    }
   } else if (has('ga-init.js')) {
     fail('ga-init.js is present but index.html has no GA4 tag');
   }

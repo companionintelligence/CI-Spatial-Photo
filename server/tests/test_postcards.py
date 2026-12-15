@@ -1,5 +1,6 @@
 from io import BytesIO
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -82,6 +83,59 @@ def test_android_ar_ticket_exposes_only_its_glb():
         assert client.get(path + "/shares").json() == {"shares": []}
         postcard = client.post(path + "/shares").json()["url"].partition("#share=")[2]
         assert client.get(path + "/ar-model", params={"key": postcard}).status_code == 404
+
+
+def test_hosted_postcard_opens_only_the_shared_photo_without_a_session(monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setenv("AUTH_DISABLED", "0")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://my-hub.example")
+    monkeypatch.setenv("POSTCARD_VIEWER_ORIGIN", "https://photo.example")
+    get_settings.cache_clear()
+    try:
+        app = create_app()
+        app.dependency_overrides[require_principal] = lambda: Principal(subject="owner")
+        photo = jpeg(128, 64)
+        with TestClient(app) as client:
+            owned = save(client, photo).json()
+            other = save(client, photo).json()
+            owner_path = f'/api/v1/assets/{owned["asset_id"]}'
+            guest_path = f'/api/v1/shared/{owned["asset_id"]}'
+            grant = client.post(owner_path + "/shares").json()
+            link = urlsplit(grant["url"])
+            fragment = parse_qs(link.fragment)
+            assert (link.scheme, link.hostname, link.path, link.query) == (
+                "https", "photo.example", f'/view/{owned["asset_id"]}', "",
+            )
+            assert fragment["hub"] == ["https://my-hub.example"]
+            headers = {"X-Postcard-Key": fragment["share"][0], "Origin": "https://photo.example"}
+
+            app.dependency_overrides.clear()
+            assert client.get(owner_path).status_code == 401
+            assert client.get(guest_path).status_code == 404
+            assert client.get(guest_path + "/file?format=jpg").status_code == 404
+            assert (
+                client.get(f'/api/v1/shared/{other["asset_id"]}', headers=headers).status_code == 404
+            )
+            metadata = client.get(guest_path, headers=headers)
+            assert metadata.status_code == 200
+            assert metadata.json()["owner"] == ""
+            assert metadata.json()["source_filenames"] == []
+            assert metadata.json()["postcard"]["title"] == "Fireplace"
+            assert metadata.headers["cache-control"] == "private, no-store"
+            assert client.get(guest_path + "/file?format=jpg", headers=headers).content == photo
+            preflight = client.options(guest_path, headers={
+                "Origin": "https://photo.example", "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "X-Postcard-Key",
+            })
+            assert preflight.status_code == 200
+
+            app.dependency_overrides[require_principal] = lambda: Principal(subject="owner")
+            assert client.delete(owner_path + "/shares/" + grant["share_id"]).status_code == 204
+            assert client.get(guest_path, headers=headers).status_code == 404
+            assert client.get(guest_path + "/file?format=jpg", headers=headers).status_code == 404
+    finally:
+        get_settings.cache_clear()
 
 
 def test_panorama_requires_a_2_to_1_image():

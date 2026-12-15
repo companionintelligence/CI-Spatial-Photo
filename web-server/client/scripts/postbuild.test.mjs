@@ -20,10 +20,9 @@ describe('readMeasurementId', () => {
 });
 
 describe('injectGa', () => {
-  it('adds the loader and the init once, just before </head>', () => {
+  it('adds the first-party initializer once, just before </head>', () => {
     const out = injectGa(PAGE, ID);
-    assert.equal(out.split('googletagmanager.com/gtag/js').length - 1, 1);
-    assert.ok(out.includes(`gtag/js?id=${ID}`));
+    assert.ok(!out.includes('googletagmanager.com'));
     assert.ok(out.includes('<script src="/ga-init.js"></script>'));
     assert.ok(out.indexOf('ga4:start') < out.indexOf('</head>'));
   });
@@ -31,10 +30,8 @@ describe('injectGa', () => {
   it('is idempotent: injecting twice, or over an old tag, leaves one tag', () => {
     const once = injectGa(PAGE, ID);
     assert.equal(injectGa(once, ID), once);
-    const swapped = injectGa(once, 'G-OTHER99999');
-    assert.equal(swapped.split('googletagmanager.com/gtag/js').length - 1, 1);
-    assert.ok(swapped.includes('G-OTHER99999'));
-    assert.ok(!swapped.includes(ID));
+    assert.equal(injectGa(once, 'G-OTHER99999'), once);
+    assert.ok(!once.includes(ID));
   });
 
   it('removes a previous tag when the ID goes away, and leaves a clean page alone', () => {
@@ -51,41 +48,40 @@ describe('injectGa', () => {
     assert.equal(stripGa(broken), broken);
   });
 
-  it('keeps the block out of inline-script territory: both scripts are external', () => {
-    const block = gaBlock(ID);
-    assert.equal((block.match(/<script/g) || []).length, 2);
-    assert.equal((block.match(/<script[^>]*src=/g) || []).length, 2);
+  it('uses a first-party script instead of an inline initializer', () => {
+    const block = gaBlock();
+    assert.equal((block.match(/<script/g) || []).length, 1);
+    assert.equal((block.match(/<script[^>]*src=/g) || []).length, 1);
   });
 });
 
 /** Run ga-init.js the way a browser does: `window` is the global, so a bare `dataLayer` works. */
 function runInit(src, location) {
-  const sandbox = { location };
+  const loaders = [];
+  const sandbox = {
+    location,
+    document: { createElement: () => ({}), head: { append: (loader) => loaders.push(loader) } },
+  };
   sandbox.window = sandbox;
   vm.runInNewContext(src, sandbox);
-  return [...sandbox.dataLayer].map((entry) => [...entry]);
+  return { layer: Array.from(sandbox.dataLayer || [], (entry) => Array.from(entry)), loaders };
 }
 
 describe('gaInitSource', () => {
-  it('configures the ID and redacts the asset id from the reported path', () => {
+  it('does not load analytics on a postcard link', () => {
     const src = gaInitSource(ID);
-    assert.ok(src.includes(`'${ID}'`));
-    const layer = runInit(src, { pathname: '/view/a_7989c36d0900288d', origin: 'https://photo.ci.computer' });
-    const config = layer.find((entry) => entry[0] === 'config');
-    assert.equal(config[1], ID);
-    // Through JSON: the object comes from another realm (the vm context), and strict deep
-    // equality compares prototypes.
-    assert.deepEqual(JSON.parse(JSON.stringify(config[2])), {
-      page_path: '/view/:id',
-      page_location: 'https://photo.ci.computer/view/:id',
+    const result = runInit(src, {
+      pathname: '/view/a_7989c36d0900288d', origin: 'https://photo.ci.computer',
+      hash: '#share=opaque-capability&hub=https%3A%2F%2Fmy-hub.example',
     });
-    // The id must not appear anywhere in what would be sent.
-    assert.ok(!JSON.stringify(layer).includes('7989c36d'));
+    assert.deepEqual(result, { layer: [], loaders: [] });
   });
 
   it('leaves the home page path alone', () => {
-    const layer = runInit(gaInitSource(ID), { pathname: '/', origin: 'https://photo.ci.computer' });
+    const { layer, loaders } = runInit(gaInitSource(ID), { pathname: '/', origin: 'https://photo.ci.computer' });
     const config = layer.find((entry) => entry[0] === 'config');
+    assert.equal(config[1], ID);
+    assert.equal(loaders[0].src, `https://www.googletagmanager.com/gtag/js?id=${ID}`);
     assert.equal(config[2].page_path, '/');
     assert.equal(config[2].page_location, 'https://photo.ci.computer/');
   });

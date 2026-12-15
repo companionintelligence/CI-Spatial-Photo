@@ -1,6 +1,6 @@
 // API client for the CI Photo Time Machine processing server.
 
-import { apiUrl, canUseManualCredentials, getApiBase, getApiTarget, localFetchOptions } from "./utils/apiTarget";
+import { apiUrl, canUseManualCredentials, classifyHost, getApiBase, getApiTarget, localFetchOptions } from "./utils/apiTarget";
 import { portalAccessToken } from "./utils/portalSession";
 
 /**
@@ -330,8 +330,8 @@ export const api = {
       j<{ assets: Asset[] }>(r)
     ),
 
-  getAsset: (id: string, key?: string, signal?: AbortSignal) =>
-    fetch(key ? `/api/v1/assets/${id}` : apiUrl(`/api/v1/assets/${id}`), postcardRequest(key, signal)).then(j<Asset>),
+  getAsset: async (id: string, share?: PostcardAccess, signal?: AbortSignal) =>
+    fetch(share ? postcardPath(id, share) : apiUrl(`/api/v1/assets/${id}`), postcardRequest(share, signal)).then(j<Asset>),
 
   savePostcard: (id: string, postcard: Postcard) =>
     fetch(apiUrl(`/api/v1/assets/${id}/postcard`), requestInit({
@@ -416,15 +416,39 @@ export function viewerSplatFormat(asset: Asset): string {
 
 // Download an asset artifact as a named File (so the viewer's extension-based format
 // detection works regardless of the query-string download URL).
-function postcardRequest(key?: string, signal?: AbortSignal): RequestInit {
-  return key
-    ? { signal, headers: { "X-Postcard-Key": key }, credentials: "omit" }
+export type PostcardAccess = { key: string; hub?: string };
+
+function postcardPath(id: string, share: PostcardAccess): string {
+  if (!/^[0-9a-f]{32}\.[A-Za-z0-9_-]{43}$/.test(share.key)) {
+    throw new Error("This postcard link is incomplete.");
+  }
+  const assetId = encodeURIComponent(id);
+  // Older links opened the viewer on the same Hub and used the asset route.
+  if (share.hub === undefined) return `/api/v1/assets/${assetId}`;
+  try {
+    const hub = new URL(share.hub);
+    if (hub.protocol === "https:" && !hub.username && !hub.password && !hub.search &&
+        !hub.hash && hub.pathname === "/" && classifyHost(hub.hostname) !== "loopback") {
+      return `${hub.origin}/api/v1/shared/${assetId}`;
+    }
+  } catch { /* Fall through to the invalid-address message. */ }
+  throw new Error("This postcard link has an invalid Hub address.");
+}
+
+function postcardRequest(share?: PostcardAccess, signal?: AbortSignal): RequestInit {
+  return share
+    ? {
+        signal, headers: { "X-Postcard-Key": share.key }, credentials: "omit",
+        redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
+      }
     : requestInit({ signal });
 }
 
-export async function fetchAssetAsFile(asset: Asset, format: string, signal?: AbortSignal, key?: string): Promise<File> {
-  const url = key ? `/api/v1/assets/${asset.asset_id}/file?format=${format}` : api.assetFileUrl(asset.asset_id, format);
-  const res = await fetch(url, postcardRequest(key, signal));
+export async function fetchAssetAsFile(asset: Asset, format: string, signal?: AbortSignal, share?: PostcardAccess): Promise<File> {
+  const url = share
+    ? `${postcardPath(asset.asset_id, share)}/file?format=${encodeURIComponent(format)}`
+    : api.assetFileUrl(asset.asset_id, format);
+  const res = await fetch(url, postcardRequest(share, signal));
   if (!res.ok) throw new Error(await res.text());
   const blob = await res.blob();
   return new File([blob], `model.${format}`, { type: blob.type });

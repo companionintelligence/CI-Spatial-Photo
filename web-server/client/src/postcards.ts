@@ -1,4 +1,4 @@
-import { Asset, Postcard, SceneView } from './api';
+import { Asset, Postcard, PostcardAccess, SceneView } from './api';
 
 export const DEFAULT_VIEW: SceneView = { yaw: 0, pitch: 0, zoom: 1 };
 
@@ -44,7 +44,7 @@ export type DemoScene = typeof DEMOS[number];
 export interface Destination {
   assetId?: string;
   demo?: DemoScene;
-  grant?: string;
+  grant?: PostcardAccess;
   ar: boolean;
 }
 
@@ -55,7 +55,9 @@ export function readDestination(): Destination {
   return {
     assetId: /^\/view\/([a-zA-Z0-9_]+)\/?$/.exec(path)?.[1],
     demo: DEMOS.find((item) => item.id === query.get('scene')),
-    grant: fragment.get('share') || undefined,
+    grant: fragment.has('share') || fragment.has('hub')
+      ? { key: fragment.get('share') || '', hub: fragment.get('hub') ?? undefined }
+      : undefined,
     ar: query.get('mode') === 'ar',
   };
 }

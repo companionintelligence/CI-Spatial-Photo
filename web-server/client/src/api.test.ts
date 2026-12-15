@@ -132,6 +132,35 @@ describe('authentication headers', () => {
     ]);
   });
 
+  it('uses only the postcard key to open a hosted photo and fetch its file', async () => {
+    setPortalSession('https://owner.example.test', 'portal-token', Date.now() + 60000);
+    setApiTarget('https://owner.example.test', 'portal');
+    const share = { key: `${'1'.repeat(32)}.${'a'.repeat(43)}`, hub: 'https://hub.example.test' };
+    const photo = asset();
+    respond = () => ({ ...ok(photo), blob: () => Promise.resolve(new Blob(['photo'])) });
+    await api.getAsset(photo.asset_id, share);
+    await fetchAssetAsFile(photo, 'jpg', undefined, share);
+    const route = `https://hub.example.test/api/v1/shared/${photo.asset_id}`;
+    expect(calls.map(({ url }) => url)).toEqual([route, `${route}/file?format=jpg`]);
+    for (const call of calls) {
+      expect(headersOf(call)).toEqual({ 'X-Postcard-Key': share.key });
+      expect(call.init).toMatchObject({
+        credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
+      });
+    }
+    await api.getAsset(photo.asset_id, { key: share.key });
+    expect(calls[2].url).toBe(`/api/v1/assets/${photo.asset_id}`);
+  });
+
+  it('rejects malformed sharing URLs without fetching the Hub or the owner route', async () => {
+    const key = `${'1'.repeat(32)}.${'a'.repeat(43)}`;
+    await expect(api.getAsset('a1', { key: '', hub: 'https://hub.example.test' })).rejects.toThrow('incomplete');
+    for (const hub of ['', 'http://hub.example.test', 'https://localhost', 'https://user@host.test', 'https://host.test/other']) {
+      await expect(api.getAsset('a1', { key, hub })).rejects.toThrow('invalid Hub address');
+    }
+    expect(calls).toEqual([]);
+  });
+
   it('sends the stored token on every authenticated call, including downloads', async () => {
     setApiTarget('same-origin');
     localStorage.setItem('ci_token', 'tok-123');

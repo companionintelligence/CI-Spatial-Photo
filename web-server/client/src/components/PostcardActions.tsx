@@ -56,14 +56,21 @@ export function SharePostcard({ asset, title, cover, demoUrl, arHandoff, onClose
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loadingLinks, setLoadingLinks] = useState(Boolean(asset));
 
   useEffect(() => {
     if (!asset) return;
     const controller = new AbortController();
+    setLoadingLinks(true);
     api.listShares(asset.asset_id, controller.signal)
-      .then((response) => setLinks(response.shares))
+      .then((response) => {
+        if (!controller.signal.aborted) setLinks(response.shares);
+      })
       .catch(() => {
         if (!controller.signal.aborted) setError('Could not fetch existing links.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingLinks(false);
       });
     return () => controller.abort();
   }, [asset]);
@@ -74,7 +81,9 @@ export function SharePostcard({ asset, title, cover, demoUrl, arHandoff, onClose
   const link = sendLink?.href || '';
   let reach = '';
   if (link) {
-    const address = new URL(link);
+    const viewer = new URL(link);
+    const hub = new URLSearchParams(viewer.hash.slice(1)).get('hub');
+    const address = hub ? new URL(hub) : viewer;
     if (!/^https?:$/.test(address.protocol) || classifyHost(address.hostname) === 'loopback') {
       reach = 'This address only opens on this device. Set a reachable public or Private VPN address on the Hub.';
     } else if (classifyHost(address.hostname) === 'private' || address.hostname.endsWith('.ts.net')) {
@@ -89,13 +98,13 @@ export function SharePostcard({ asset, title, cover, demoUrl, arHandoff, onClose
         <p className="postcard-share-title">{title}</p>
         {asset && (
           <>
-            <p className="postcard-muted">{arHandoff && 'Open the link on a compatible phone, then tap Place in your room. '}Anyone with a link can open this postcard until it expires or you revoke it.</p>
+            <p className="postcard-muted">{arHandoff && 'Open the link on a compatible phone, then tap Place in your room. '}Anyone with the link can view this postcard until it expires or you revoke it.</p>
             <label>Link expires in
               <select value={days} onChange={(event) => setDays(Number(event.target.value))}>
                 <option value={1}>1 day</option><option value={7}>7 days</option><option value={30}>30 days</option>
               </select>
             </label>
-            <button className="postcard-primary" disabled={busy} onClick={async () => {
+            <button className="postcard-primary" disabled={busy || loadingLinks} onClick={async () => {
               setBusy(true); setError(''); setNote('');
               try {
                 const next = await api.createShare(asset.asset_id, days);
@@ -121,7 +130,7 @@ export function SharePostcard({ asset, title, cover, demoUrl, arHandoff, onClose
               catch (reason) {
                 if (!(reason instanceof DOMException && reason.name === 'AbortError')) setNote('Use Copy link to share.');
               }
-            }}>Send to a phone</button>}
+            }}>{arHandoff ? 'Send to a phone' : 'Share link'}</button>}
           </div>
         </div>}
         {asset && links.length > 0 && (
