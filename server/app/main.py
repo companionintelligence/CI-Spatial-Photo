@@ -16,7 +16,7 @@ from .storage import Store
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("ptm")
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 
 @asynccontextmanager

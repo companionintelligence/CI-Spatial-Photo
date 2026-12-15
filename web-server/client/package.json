@@ -1,6 +1,6 @@
 {
   "name": "ci-photo-time-machine-client",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "private": true,
   "dependencies": {
     "@google/model-viewer": "^4.1.0",

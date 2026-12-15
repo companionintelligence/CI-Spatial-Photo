@@ -37,7 +37,7 @@ except Exception:  # noqa: BLE001
 STREAMABLE_HTTP_PATH = "/"
 
 # Reported to agents as serverInfo.version. Kept in step with the FastAPI app's version.
-SERVER_VERSION = "2.2.0"
+SERVER_VERSION = "2.3.0"
 
 
 def _request_principal(ctx: Context) -> Principal:
