@@ -11,6 +11,12 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
+from fastapi import HTTPException
+from starlette.datastructures import Headers
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from .auth import Principal, principal_from_authorization
 from .config import Settings
 from .jobs import JobManager
 from .models import JobInput
@@ -19,16 +25,51 @@ from .storage import Store
 
 log = logging.getLogger("ptm")
 
+try:
+    # Optional like MCPServer itself: REST must still start without the [mcp] extra.
+    from mcp.server.mcpserver import Context
+except Exception:  # noqa: BLE001
+    Context = None  # type: ignore[assignment,misc]
+
 # Where the streamable-HTTP app answers *within* its own sub-app. It is mounted at /mcp by
 # main.py, so the route inside it is the root and the surface lands on /mcp/.
 STREAMABLE_HTTP_PATH = "/"
 
 # Reported to agents as serverInfo.version. Kept in step with the FastAPI app's version.
-SERVER_VERSION = "2.0.0"
+SERVER_VERSION = "2.2.0"
 
 
-def _default_owner(settings: Settings) -> str:
-    return "dev@local" if settings.auth_disabled else "agent@companion"
+def _request_principal(ctx: Context) -> Principal:
+    """Use the principal verified on this HTTP message, never a shared agent owner."""
+    principal = getattr(ctx.request_context.request.state, "photo_principal", None)
+    if not isinstance(principal, Principal):
+        raise PermissionError("MCP request has no verified principal")
+    return principal
+
+
+class PrincipalMCPApp:
+    """Authenticate every MCP HTTP verb before it reaches the mounted transport."""
+
+    def __init__(self, app: ASGIApp, settings: Settings):
+        self.app = app
+        self.settings = settings
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            try:
+                principal = principal_from_authorization(
+                    Headers(scope=scope).get("authorization"), self.settings
+                )
+            except HTTPException as exc:
+                response = JSONResponse(
+                    {"detail": exc.detail},
+                    status_code=exc.status_code,
+                    headers={"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None,
+                )
+                await response(scope, receive, send)
+                return
+            scope.setdefault("state", {})["photo_principal"] = principal
+        await self.app(scope, receive, send)
 
 
 def build_mcp(jobs: JobManager, store: Store, settings: Settings):
@@ -50,7 +91,6 @@ def build_mcp(jobs: JobManager, store: Store, settings: Settings):
     # "1.30.0" for this server. 2.x drops that fallback and would report an empty string.
     # Neither is useful — report the app's own version, matching /healthz and the OpenAPI doc.
     mcp = MCPServer("photo-time-machine", version=SERVER_VERSION)
-    owner = _default_owner(settings)
 
     @mcp.tool()
     def list_engines() -> list[dict]:
@@ -58,52 +98,52 @@ def build_mcp(jobs: JobManager, store: Store, settings: Settings):
         return [c.model_dump() for c in jobs.registry.capabilities(settings)]
 
     @mcp.tool()
-    def image_to_3d(source: str, intent: str = "auto", engine: Optional[str] = None) -> dict:
+    def image_to_3d(source: str, ctx: Context, intent: str = "auto", engine: Optional[str] = None) -> dict:
         """Turn a single image into a 3D asset.
 
         `source` is an image URL or a Companion-memory ref. `intent` is 'object' (full 3D
         object), 'scene' (monocular scene/portal), or 'auto'. Returns a job; poll get_job.
         """
         job = jobs.create_job(JobInput(
-            owner=owner, source_type="image", origin="memory", memory_refs=[source],
+            owner=_request_principal(ctx).owner_key, source_type="image", origin="memory", memory_refs=[source],
             intent=intent if intent in ("auto", "object", "scene") else "auto",  # type: ignore[arg-type]
             requested_engine=engine or None,
         ))
         return job.model_dump(mode="json")
 
     @mcp.tool()
-    def media_to_3d(sources: list[str], intent: str = "auto", engine: Optional[str] = None) -> dict:
+    def media_to_3d(sources: list[str], ctx: Context, intent: str = "auto", engine: Optional[str] = None) -> dict:
         """Turn multiple images or a video (URLs or memory refs) into a reconstructed 3D scene."""
         st = _classify(sources)
         job = jobs.create_job(JobInput(
-            owner=owner, source_type=st, origin="memory", memory_refs=sources,
+            owner=_request_principal(ctx).owner_key, source_type=st, origin="memory", memory_refs=sources,
             intent=intent if intent in ("auto", "object", "scene") else "auto",  # type: ignore[arg-type]
             requested_engine=engine or None,
         ))
         return job.model_dump(mode="json")
 
     @mcp.tool()
-    def get_job(job_id: str) -> dict:
+    def get_job(job_id: str, ctx: Context) -> dict:
         """Poll a job's status. When status is 'done', `asset_id` is populated."""
         job = store.get_job(job_id)
-        return job.model_dump(mode="json") if job else {"error": "not found"}
+        return job.model_dump(mode="json") if job and job.owner == _request_principal(ctx).owner_key else {"error": "not found"}
 
     @mcp.tool()
-    def list_assets() -> list[dict]:
+    def list_assets(ctx: Context) -> list[dict]:
         """List created 3D assets with their share URLs."""
-        return [a.model_dump(mode="json") for a in store.list_assets(owner)]
+        return [a.model_dump(mode="json") for a in store.list_assets(_request_principal(ctx).owner_key)]
 
     @mcp.tool()
-    def get_asset(asset_id: str) -> dict:
+    def get_asset(asset_id: str, ctx: Context) -> dict:
         """Get full metadata for one asset, including share_url and available formats."""
         asset = store.get_asset(asset_id)
-        return asset.model_dump(mode="json") if asset else {"error": "not found"}
+        return asset.model_dump(mode="json") if asset and asset.owner == _request_principal(ctx).owner_key else {"error": "not found"}
 
     @mcp.tool()
-    def get_share_url(asset_id: str) -> dict:
+    def get_share_url(asset_id: str, ctx: Context) -> dict:
         """Get the public /view/:assetId share link for an asset."""
         asset = store.get_asset(asset_id)
-        if not asset:
+        if not asset or asset.owner != _request_principal(ctx).owner_key:
             return {"error": "not found"}
         return {"asset_id": asset_id, "share_url": asset.share_url}
 
@@ -128,7 +168,7 @@ def build_mcp_app(mcp, settings: Settings):
     # one from the `host` argument, and behind a reverse proxy — which is every deployment —
     # the inbound Host is the public name, so every agent request gets 421. See
     # Settings.mcp_host_allowlist.
-    return mcp.streamable_http_app(
+    transport = mcp.streamable_http_app(
         streamable_http_path=STREAMABLE_HTTP_PATH,
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
@@ -136,3 +176,4 @@ def build_mcp_app(mcp, settings: Settings):
             allowed_origins=settings.mcp_origin_allowlist,
         ),
     )
+    return PrincipalMCPApp(transport, settings)

@@ -225,9 +225,11 @@ docker-compose.yml      Viewer + server stack
 | --- | --- | --- |
 | `PUBLIC_BASE_URL` | Base URL used to build share links | `http://localhost:3000` |
 | `AUTH_DISABLED` | Disable Companion OIDC (local dev) | `1` in `.env.example` |
-| `COMPANION_OIDC_ISSUER` | OIDC issuer for token verification | — |
+| `COMPANION_OIDC_ISSUER` | Bare JWT issuer for token verification (Portal discovery under `/api/auth`) | — |
 | `COMPANION_OIDC_AUDIENCE` | Expected token audience | — |
-| `CI_MEMORY_MCP_URL` | Companion memory MCP endpoint (CI‑Server/Hermes) | — (memory off) |
+| `CI_MEMORY_MCP_URL` | Companion Memory MCP endpoint | — (memory off) |
+| `CI_MEMORY_MCP_TOKEN` | Full-authority Memory API key for MCP reads and writes | — (memory off) |
+| `CI_MEMORY_OWNER` | Photo principal allowed to use that key when auth is on | — (memory off when auth is on) |
 | `DEFAULT_ENGINE` | Engine when none requested | `triposplat` |
 | `SHARP_ENABLE_RESEARCH` | Enable the non‑commercial SHARP engine | `0` |
 | `DEPTH_MODEL` / `DEPTH_VIDEO_MODEL` | Default checkpoint for the depth engines | `depth-anything-v2-small` |
