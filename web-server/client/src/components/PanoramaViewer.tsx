@@ -5,6 +5,7 @@ import type { SceneView } from '../api';
 import { captureSceneCover, DEFAULT_VIEW, SceneControls } from '../postcards';
 import type { HeadTracking } from '../hooks/useHeadTracking';
 import { computeOffAxisFrustum, makeOffAxisProjection, mapHeadPoseToEye } from '../utils/magicWindow';
+import { createPanoramaHeadset } from '../utils/panoramaHeadset';
 
 interface Props {
   file: File;
@@ -137,7 +138,9 @@ export default function PanoramaViewer({ file, tracking, onReady, opening, contr
     // Look from the capture origin. The panorama covers the whole sky and has no depth samples.
     const sphere = new THREE.SphereGeometry(3, 64, 40).scale(-1, 1, 1).rotateY(-Math.PI / 2);
     const material = new THREE.MeshBasicMaterial();
-    scene.add(new THREE.Mesh(sphere, material));
+    const sky = new THREE.Mesh(sphere, material);
+    scene.add(sky);
+    const headset = createPanoramaHeadset(renderer, scene, camera, sky, () => resize());
 
     let ready = false;
     let disposed = false;
@@ -156,8 +159,9 @@ export default function PanoramaViewer({ file, tracking, onReady, opening, contr
 
     const draw = (time: number) => {
       frame = 0;
-      if (!ready || disposed) return;
+      if (!ready || disposed || headset.isPresenting()) return;
       const { yaw, pitch } = look.current;
+      camera.position.set(0, 0, 0);
       camera.rotation.set(pitch, yaw, 0);
       const head = tracker.current;
       const active = Boolean(head?.pose.tracking);
@@ -185,7 +189,7 @@ export default function PanoramaViewer({ file, tracking, onReady, opening, contr
       aspect = width / height;
       // Keep a 90° diagonal field of view in portrait and landscape.
       halfHeight = WINDOW_DISTANCE / Math.hypot(1, aspect);
-      renderer.setSize(width, height, false);
+      if (!headset.isPresenting()) renderer.setSize(width, height, false);
       requestDraw();
     };
 
@@ -207,8 +211,10 @@ export default function PanoramaViewer({ file, tracking, onReady, opening, contr
     if (controlsRef) controlsRef.current = {
       readView: () => ({ ...look.current, zoom: 1 }),
       reset: () => { look.current = { ...start.current }; requestDraw(); },
+      enterHeadset: () => headset.start(start.current.yaw),
       cover: () => {
         if (!ready || disposed) return Promise.reject(new Error('Wait for the panorama to finish loading.'));
+        if (headset.isPresenting()) return Promise.reject(new Error('Exit headset view before saving a cover.'));
         renderer.render(scene, camera);
         return captureSceneCover(renderer.domElement);
       },
@@ -255,6 +261,7 @@ export default function PanoramaViewer({ file, tracking, onReady, opening, contr
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       if (controlsRef) controlsRef.current = null;
+      headset.dispose();
       material.map?.dispose();
       material.dispose();
       sphere.dispose();

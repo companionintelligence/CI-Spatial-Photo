@@ -231,6 +231,7 @@
 .postcard-download { position: absolute; z-index: 9; right: var(--viewer-right); top: calc(var(--viewer-top) + 52px); }
 .postcard-scene-actions { display: flex; justify-content: flex-end; align-items: flex-end; flex-wrap: wrap; gap: 6px; max-width: 62%; }
 .postcard-scene-actions button { pointer-events: auto; }
+.postcard-headset-error { flex-basis: 100%; text-align: right; color: #ffcfb2; font-size: .875rem; }
 .postcard-scene-media .postcard-ar-place, .postcard-scene-media .postcard-ar-facing { bottom: max(150px, calc(env(safe-area-inset-bottom) + 138px)); }
 .postcard-toast { position: absolute; z-index: 17; top: 70px; left: 50%; transform: translateX(-50%); background: #2e251c; border: 1px solid #836443; border-radius: 8px; padding: 10px 15px; animation: postcard-notice 4.5s linear both; pointer-events: none; }
 @keyframes postcard-notice { 0%, 96% { opacity: 1; } 100% { opacity: 0; } }

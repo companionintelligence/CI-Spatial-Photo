@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeft, ArrowRight, Bookmark, Clock3, Compass, GalleryHorizontalEnd, Plus, RotateCcw, Share2, Smartphone } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bookmark, Clock3, Compass, GalleryHorizontalEnd, Glasses, Plus, RotateCcw, Share2, Smartphone } from 'lucide-react';
 import TopBar from './components/TopBar';
 import CreatePanel from './components/CreatePanel';
 import MemoryPicker from './components/MemoryPicker';
@@ -11,7 +11,7 @@ import { ServerSetup } from './components/ServerPicker';
 import { useHeadTracking } from './hooks/useHeadTracking';
 import { Asset, Intent, Job, Postcard, PostcardAccess, api, fetchAssetAsFile, sceneViewerAsset } from './api';
 import { getApiTarget, probeServer, SAME_ORIGIN, setApiTarget, subscribeApiTarget } from './utils/apiTarget';
-import { isIOSLike } from './utils/webxrSession';
+import { detectXrCapabilities, isIOSLike, XrSessionHandle } from './utils/webxrSession';
 import {
   DEFAULT_VIEW, DEMOS, DemoScene, SceneControls, humanTitle, postcardFor, readDestination, sceneFormat, sceneLabel,
 } from './postcards';
@@ -59,6 +59,10 @@ function App() {
   const [pendingAction, setPendingAction] = useState<'create' | 'memory' | 'activity' | 'save' | null>(null);
   const [tracking, setTracking] = useState(false);
   const [panoramaReady, setPanoramaReady] = useState(false);
+  const [headsetSupported, setHeadsetSupported] = useState(false);
+  const [startingHeadset, setStartingHeadset] = useState(false);
+  const [headset, setHeadset] = useState<XrSessionHandle | null>(null);
+  const [headsetError, setHeadsetError] = useState('');
   const [meshMode, setMeshMode] = useState(false);
   const [notice, setNotice] = useState('');
   const initialPageTitle = useRef(document.title);
@@ -92,6 +96,15 @@ function App() {
   const story = asset?.postcard?.story || demo?.story || '';
   const cover = demo?.cover;
   const sameWebOrigin = /^https?:$/.test(window.location.protocol);
+
+  useEffect(() => {
+    if (!isPanorama) return;
+    let cancelled = false;
+    void detectXrCapabilities().then(({ vr }) => {
+      if (!cancelled) setHeadsetSupported(vr.supported);
+    });
+    return () => { cancelled = true; };
+  }, [isPanorama]);
 
   useEffect(() => {
     if (!assetId || grant || connected || !/^https?:$/.test(window.location.protocol)) return;
@@ -167,9 +180,32 @@ function App() {
     setTracking(false);
     setPanoramaReady(false);
     setMeshMode(false);
+    setStartingHeadset(false);
+    setHeadset(null);
+    setHeadsetError('');
     setNotice('');
     setDialog(null);
   }, []);
+
+  const openHeadset = async () => {
+    const sceneControls = controls.current;
+    if (!panoramaReady || !sceneControls?.enterHeadset) return;
+    setTracking(false);
+    setStartingHeadset(true);
+    setHeadsetError('');
+    try {
+      const session = await sceneControls.enterHeadset();
+      if (controls.current !== sceneControls || !session.active) return;
+      setHeadset(session);
+      session.onEnd(() => setHeadset((active) => active === session ? null : active));
+    } catch (reason) {
+      if (controls.current === sceneControls) {
+        setHeadsetError(errorText(reason, 'Could not start headset view.'));
+      }
+    } finally {
+      if (controls.current === sceneControls) setStartingHeadset(false);
+    }
+  };
 
   const restoreExplore = useCallback(() => {
     window.requestAnimationFrame(() => {
@@ -406,6 +442,16 @@ function App() {
           </div>
           <div className="postcard-scene-actions">
             {activeFile && !sceneError && (asset || demo || isPanorama) && <>
+              {isPanorama && panoramaReady && headsetSupported && (
+                <button className="postcard-secondary" disabled={startingHeadset} onClick={() => {
+                  if (headset) void headset.end();
+                  else void openHeadset();
+                }}>
+                  <Glasses size={17} aria-hidden="true" />
+                  {headset ? 'Exit headset view' : startingHeadset ? 'Opening headset…' : 'Enter headset view'}
+                </button>
+              )}
+              {headsetError && <p className="postcard-headset-error" role="alert">{headsetError}</p>}
               <button className="postcard-secondary" onClick={() => { setTracking(false); controls.current?.reset(); }}><RotateCcw size={16} aria-hidden="true" /> Reset view</button>
               {!grant && <button className="postcard-secondary" onClick={beginSave}><Bookmark size={16} aria-hidden="true" /> {savedCard ? 'Edit postcard' : 'Save postcard'}</button>}
               {!grant && (asset || demoUrl) && <button className="postcard-secondary" onClick={() => setDialog('share')}><Share2 size={16} aria-hidden="true" /> Share</button>}
