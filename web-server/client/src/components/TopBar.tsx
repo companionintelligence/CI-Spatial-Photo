@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Eye, EyeOff, Settings, X, Crosshair, Server } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Eye, Settings, X, Crosshair, Server, ChevronLeft, ChevronRight, Maximize, Minimize, Ellipsis } from 'lucide-react';
 import { ServerPanel } from './ServerPicker';
-import { BrandLink } from './SiteLinks';
+import { SiteMenuLinks } from './SiteLinks';
 import {
   HeadTracking,
   HeadTrackingSnapshot,
@@ -32,6 +32,7 @@ interface TopBarProps {
   isXREnabled: boolean;
   setIsXREnabled: (enabled: boolean) => void;
   showControls: boolean;
+  showHeadTracking?: boolean;
   setShowControls: (show: boolean) => void;
   /**
    * The live head-tracking handle. Both names accept the same object;
@@ -56,18 +57,19 @@ interface TopBarProps {
  * and "you have walked out of frame" were indistinguishable from each other and
  * from "working perfectly".
  */
-const STATUS_UI: Record<HeadTrackingStatus, { label: string; dot: string; frame: string }> = {
-  off: { label: 'Off', dot: 'bg-gray-500', frame: 'border-gray-600' },
-  starting: {
-    label: 'Starting camera…',
-    dot: 'bg-primary-400 animate-pulse',
-    frame: 'border-primary-500/70',
-  },
-  searching: { label: 'Looking for your face', dot: 'bg-amber-400', frame: 'border-amber-500/80' },
-  tracking: { label: 'Tracking', dot: 'bg-emerald-400', frame: 'border-emerald-500' },
-  denied: { label: 'Camera blocked', dot: 'bg-red-400', frame: 'border-red-500' },
-  unavailable: { label: 'Camera unavailable', dot: 'bg-red-400', frame: 'border-red-500' },
+const STATUS_UI: Record<HeadTrackingStatus, { label: string; dot: string }> = {
+  off: { label: 'Off', dot: 'bg-gray-500' },
+  starting: { label: 'Starting camera…', dot: 'bg-primary-400 animate-pulse' },
+  searching: { label: 'Looking for your face', dot: 'bg-amber-400' },
+  tracking: { label: 'Tracking', dot: 'bg-emerald-400' },
+  denied: { label: 'Camera blocked', dot: 'bg-red-400' },
+  unavailable: { label: 'Camera unavailable', dot: 'bg-red-400' },
 };
+
+const DOCK_BUTTON = 'flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-gray-200 hover:bg-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400';
+const PANEL_ACTION = 'inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-gray-600 px-2.5 py-1.5 text-gray-100 hover:bg-gray-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400';
+
+type Panel = 'tracking' | 'menu' | 'server';
 
 const IDLE_SNAPSHOT: HeadTrackingSnapshot = {
   status: 'off',
@@ -82,6 +84,7 @@ const TopBar: React.FC<TopBarProps> = ({
   isXREnabled,
   setIsXREnabled,
   showControls,
+  showHeadTracking = true,
   setShowControls,
   headPosition,
   headTracking,
@@ -89,7 +92,17 @@ const TopBar: React.FC<TopBarProps> = ({
   serverTarget = null,
 }) => {
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
-  const [showServer, setShowServer] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [panel, setPanel] = useState<Panel | null>('tracking');
+  const [fullscreen, setFullscreen] = useState(() => Boolean(document.fullscreenElement));
+  const [offerFullscreen, setOfferFullscreen] = useState(true);
+  const [fullscreenError, setFullscreenError] = useState(false);
+  const [adjustmentsOpen, setAdjustmentsOpen] = useState(false);
+  const fullscreenAvailable = document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function';
+  const panelId = useId();
+  const trackingButton = useRef<HTMLButtonElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const collapseButton = useRef<HTMLButtonElement>(null);
   const tracker = headTracking ?? headPosition ?? null;
 
   /*
@@ -116,13 +129,63 @@ const TopBar: React.FC<TopBarProps> = ({
       ? 'starting'
       : snapshot.status;
   const statusUi = STATUS_UI[status];
+  const cameraError = status === 'denied' || status === 'unavailable';
+  const activePanel = collapsed || (panel === 'tracking' && !isXREnabled) ||
+    (panel === 'server' && serverTarget === null) ? null : panel;
+  const showPreview = adjustmentsOpen && activePanel === 'tracking' && (status === 'searching' || status === 'tracking');
+
+  useEffect(() => {
+    const onChange = () => setFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    setFullscreenError(false);
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+        setOfferFullscreen(false);
+        setShowControls(false);
+        setCollapsed(true);
+        collapseButton.current?.focus();
+      }
+    } catch {
+      setFullscreenError(true);
+    }
+  };
+
+  const togglePanel = (next: Panel) => {
+    setFullscreenError(false);
+    setPanel(activePanel === next ? null : next);
+  };
+
+  const toggleTracking = () => {
+    if (!isXREnabled) {
+      setIsXREnabled(true);
+      setOfferFullscreen(true);
+      setFullscreenError(false);
+      setShowControls(false);
+      setPanel('tracking');
+    } else {
+      togglePanel('tracking');
+    }
+  };
+
+  const closePanel = () => {
+    const trigger = activePanel === 'tracking' ? trackingButton : menuButton;
+    setPanel(null);
+    trigger.current?.focus();
+  };
 
   const pose = tracker?.pose;
 
   /*
     Draw the mirrored webcam preview.
 
-    Started unconditionally while XR is on, and every source it needs is
+    Started when the preview can show a camera feed, and every source it needs is
     re-checked inside the loop. The previous version bailed out at
     `if (!videoRef.current) return` — and at the instant XR is switched on the
     video element does not exist yet, because the hook is still awaiting camera
@@ -131,7 +194,7 @@ const TopBar: React.FC<TopBarProps> = ({
     storm this rewrite removes.
   */
   useEffect(() => {
-    if (!isXREnabled) return;
+    if (!showPreview) return;
     const canvas = previewCanvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
@@ -141,17 +204,22 @@ const TopBar: React.FC<TopBarProps> = ({
       animationId = requestAnimationFrame(draw);
       const video = videoRef.current;
 
-      if (!video || video.readyState < video.HAVE_CURRENT_DATA) {
+      if (!video || video.readyState < video.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) {
         ctx.fillStyle = '#0c1018';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         return;
       }
 
-      // Mirrored, because an unmirrored self-view is disorienting: you move
-      // left and your image moves right.
+      const scale = Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
+      const width = video.videoWidth * scale;
+      const height = video.videoHeight * scale;
+      const left = (canvas.width - width) / 2;
+      const top = (canvas.height - height) / 2;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.save();
+      ctx.translate(canvas.width, 0);
       ctx.scale(-1, 1);
-      ctx.drawImage(video, -canvas.width, 0, canvas.width, canvas.height);
+      ctx.drawImage(video, left, top, width, height);
       ctx.restore();
 
       // The reticle marks the point the maths actually uses — the midpoint of
@@ -161,8 +229,8 @@ const TopBar: React.FC<TopBarProps> = ({
       // from the already-derived x/y and could look correct while the pose was
       // not. `1 - imageX` undoes the mirror above.
       if (pose && pose.tracking) {
-        const x = (1 - pose.imageX) * canvas.width;
-        const y = pose.imageY * canvas.height;
+        const x = left + (1 - pose.imageX) * width;
+        const y = top + pose.imageY * height;
         ctx.strokeStyle = '#34d399';
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -177,7 +245,7 @@ const TopBar: React.FC<TopBarProps> = ({
 
     draw();
     return () => cancelAnimationFrame(animationId);
-  }, [isXREnabled, videoRef, pose]);
+  }, [showPreview, videoRef, pose]);
 
   const sensitivityLabel = useMemo(() => `${snapshot.sensitivity.toFixed(2)}x`, [snapshot.sensitivity]);
 
@@ -266,236 +334,250 @@ const TopBar: React.FC<TopBarProps> = ({
     setDisplayDiagonalInches(Number.parseFloat(raw));
   };
 
+  const fullscreenAction = (
+    <button type="button" onClick={toggleFullscreen} className={PANEL_ACTION}>
+      {fullscreen ? <Minimize size={14} aria-hidden="true" /> : <Maximize size={14} aria-hidden="true" />}
+      {fullscreen ? 'Exit fullscreen' : 'Go fullscreen'}
+    </button>
+  );
+
   return (
-    <header className="flex items-center justify-between p-4 pointer-events-auto bg-ground border-b border-gray-700 min-[1000px]:grid min-[1000px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-      {/* Product name, not the repo name — this string is on camera in every
-          product-video frame (video/storyboard.json, CI-Common video-kit
-          MESSAGING.md "Naming").
-
-          Which is exactly why it must not be `truncate` at every width. On the
-          360px capture phone the three control buttons and their gap take
-          ~150px of a 328px content box, leaving ~176px for a 24px bold string
-          that wants ~230px — so `truncate` rendered the product name, in the
-          frame it is guaranteed to appear in, as "Photo Time Ma…".
-
-          That was never visible before because the committed shots predate it:
-          PR #33 re-shot them "after #32" but captured a stale bundle, so the
-          shots still showed the pre-#32 two-line wrap. The re-capture on this
-          branch is the first one to actually render #32's TopBar.
-
-          `min-w-0` alone is what stops the h1 pushing the buttons off-screen —
-          that part was doing the real work. Below `sm` the name is allowed to
-          wrap to two lines (and set smaller) instead of losing its second half;
-          from `sm` up it fits on one line and `truncate` stays as the guard
-          against a future longer name. */}
-      <div className="flex min-w-0 flex-col gap-1 min-[1000px]:contents">
-        {/* The way back to ci.computer. Above the product name rather than beside it: the
-            name keeps every pixel of the width it was already fighting for on a 360px
-            phone, and the logo — a fixed 24px box — costs one extra row, not a column. */}
-        <BrandLink />
-        <h1 className="min-w-0 whitespace-normal text-[13px] font-semibold uppercase tracking-[0.12em] text-white min-[1000px]:text-center sm:truncate">
+    <header
+      className="viewer-dock pointer-events-none relative z-20 w-fit max-w-full shrink-0"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && activePanel) {
+          event.stopPropagation();
+          closePanel();
+        }
+      }}
+    >
+      <div className="pointer-events-auto flex w-fit max-w-full items-center rounded-lg border border-gray-600 bg-ground/95 shadow-lg">
+        <button
+          ref={collapseButton}
+          type="button"
+          onClick={() => {
+            if (!collapsed) setShowControls(false);
+            setCollapsed(!collapsed);
+          }}
+          aria-label={collapsed ? 'Expand viewer toolbar' : 'Collapse viewer toolbar'}
+          aria-expanded={!collapsed}
+          title={collapsed ? 'Expand viewer toolbar' : 'Collapse viewer toolbar'}
+          className={DOCK_BUTTON}
+        >
+          {collapsed ? <ChevronRight size={19} aria-hidden="true" /> : <ChevronLeft size={19} aria-hidden="true" />}
+        </button>
+        <h1 className={collapsed ? 'sr-only' : 'min-w-0 truncate px-2 text-[12px] font-semibold text-white sm:text-sm'}>
           Photo Time Machine
         </h1>
+        {!collapsed && (
+          <div className="ml-1 flex shrink-0 items-center border-l border-gray-700 pl-1">
+            {showHeadTracking && (
+              <button
+                ref={trackingButton}
+                type="button"
+                onClick={toggleTracking}
+                aria-label="Magic Window"
+                aria-pressed={isXREnabled}
+                aria-expanded={activePanel === 'tracking'}
+                aria-controls={activePanel === 'tracking' ? panelId : undefined}
+                className={`${DOCK_BUTTON} ${isXREnabled && !cameraError ? 'text-primary-300' : ''}`}
+                title={isXREnabled ? 'Magic Window settings' : 'Start Magic Window'}
+              >
+                <Eye size={19} aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => { setPanel(null); setShowControls(!showControls); }}
+              aria-label="Controls"
+              aria-expanded={showControls}
+              className={DOCK_BUTTON}
+              title="Toggle Controls"
+            >
+              {showControls ? <X size={18} aria-hidden="true" /> : <Settings size={18} aria-hidden="true" />}
+            </button>
+            <button
+              ref={menuButton}
+              type="button"
+              onClick={() => { if (activePanel === 'server') closePanel(); else togglePanel('menu'); }}
+              aria-label="More"
+              aria-expanded={activePanel === 'menu' || activePanel === 'server'}
+              aria-controls={activePanel === 'menu' || activePanel === 'server' ? panelId : undefined}
+              title="More"
+              className={DOCK_BUTTON}
+            >
+              <Ellipsis size={20} aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* `relative` anchors the XR panel below. It is only ever rendered while
-          XR is on, so the product-video capture — headless Chromium with no
-          webcam, XR off — never sees it and never touches getUserMedia. */}
-      <div className="relative flex shrink-0 gap-3 pl-3 min-[1000px]:justify-self-end">
-        <button
-          onClick={() => setIsXREnabled(!isXREnabled)}
-          aria-pressed={isXREnabled}
-          aria-label="XR head tracking"
-          className={`p-2 rounded transition-colors ${
-            isXREnabled ? 'bg-primary-600 hover:bg-primary-500' : 'bg-gray-700 hover:bg-gray-600'
-          } text-white`}
-          title={isXREnabled ? 'Disable XR' : 'Enable XR'}
-        >
-          {isXREnabled ? <Eye size={20} aria-hidden="true" /> : <EyeOff size={20} aria-hidden="true" />}
-        </button>
-        {/*
-          There used to be a sun/moon "Toggle Theme" button here. There is no light theme:
-          every surface in the app is the canon dark ground, and the toggle only flipped the
-          root text colour to gray-900 — after one click the hero headline and the dropzone
-          label were 1.1:1 against #041620, effectively invisible. A control that can only
-          break the page is removed, not fixed up; a real light theme would need its own
-          ground, surface and text tokens and a contrast pass, which is a feature.
-        */}
-        <button
-          onClick={() => setShowControls(!showControls)}
-          aria-label="Controls"
-          aria-expanded={showControls}
-          className="p-2 text-white transition-colors bg-primary-600 rounded hover:bg-primary-500"
-          title="Toggle Controls"
-        >
-          {showControls ? <X size={20} aria-hidden="true" /> : <Settings size={20} aria-hidden="true" />}
-        </button>
-
-        {/*
-            Which server, and a way to change it. Hidden until one is configured: the
-            first-run card already owns that job, and offering a second entry point to
-            the same setting while it is on screen would just be two things to get out
-            of sync.
-          */}
-        {serverTarget !== null && (
-          <button
-            onClick={() => setShowServer((v) => !v)}
-            aria-pressed={showServer}
-            aria-label="Processing server"
-            className="p-2 text-white transition-colors bg-gray-700 rounded hover:bg-gray-600"
-            title={`Processing server: ${serverTarget === 'same-origin' ? 'this host' : serverTarget}`}
-          >
-            <Server size={20} aria-hidden="true" />
-          </button>
-        )}
-
-        {showServer && serverTarget !== null && (
-          <ServerPanel target={serverTarget} onClose={() => setShowServer(false)} />
-        )}
-
-        {isXREnabled && (
-          <div className="absolute right-0 top-full z-20 mt-2 w-64 overflow-hidden rounded-lg border border-gray-700 bg-gray-900 text-xs">
-            <div className={`flex justify-center border-b-2 ${statusUi.frame} bg-ground`}>
-              {/*
-                Deliberately given no CSS size, so it renders at its intrinsic
-                160x120 — the 4:3 of the 640x480 stream the hook asks for. A
-                canvas stretched to the panel width would show a horizontally
-                squashed face and, worse, put the reticle somewhere other than
-                where the geometry says the eyes are, which is the one thing
-                this preview exists to let you check.
-              */}
-              <canvas ref={previewCanvasRef} width={160} height={120} className="block" aria-hidden="true" />
-            </div>
-
-            <div className="space-y-2.5 p-3">
-              <p className="flex items-center gap-2 text-gray-200" role="status" aria-live="polite">
+      {activePanel && (
+        <div id={panelId} className="viewer-popover pointer-events-auto absolute left-0 top-full mt-1.5 overflow-y-auto rounded-lg border border-gray-600 bg-ground p-3 text-xs shadow-xl">
+          {activePanel === 'server' && serverTarget !== null && (
+            <ServerPanel target={serverTarget} onClose={closePanel} />
+          )}
+          {activePanel === 'menu' && (
+            <>
+              {(fullscreenAvailable || serverTarget !== null) && (
+                <div className="mb-2 flex flex-wrap gap-2">
+                  {fullscreenAvailable && fullscreenAction}
+                  {serverTarget !== null && (
+                    <button type="button" onClick={() => togglePanel('server')} className={PANEL_ACTION}>
+                      <Server size={14} aria-hidden="true" />
+                      Processing server
+                    </button>
+                  )}
+                </div>
+              )}
+              <SiteMenuLinks />
+            </>
+          )}
+          {activePanel === 'tracking' && (
+            <section aria-label="Magic Window settings" className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">Magic Window</h2>
+                <button type="button" onClick={() => { setIsXREnabled(false); closePanel(); }} className={PANEL_ACTION}>
+                  Turn off
+                </button>
+              </div>
+              <p className="flex items-center gap-2 text-gray-200" role="status">
                 <span className={`h-2 w-2 shrink-0 rounded-full ${statusUi.dot}`} aria-hidden="true" />
-                <span className="min-w-0 truncate">{statusUi.label}</span>
+                {statusUi.label}
               </p>
-
-              {/*
-                The failure the old code could not express at all: permission
-                denied was a `console.error`, so the user clicked the button,
-                the browser blocked the camera, the button went green and
-                nothing else ever happened.
-              */}
               {snapshot.message && (
-                <p
-                  className={status === 'denied' || status === 'unavailable' ? 'text-red-300' : 'text-gray-400'}
-                  role={status === 'denied' || status === 'unavailable' ? 'alert' : undefined}
-                >
+                <p className={cameraError ? 'text-red-300' : 'text-gray-300'} role={cameraError ? 'alert' : undefined}>
                   {snapshot.message}
                 </p>
               )}
 
+              {fullscreenAvailable && !fullscreen && offerFullscreen && !cameraError && (
+                <div className="space-y-2 rounded-md border border-gray-700 p-2">
+                  <p className="text-gray-300">Use the full display for the clearest window effect.</p>
+                  <div className="flex flex-wrap gap-2">
+                    {fullscreenAction}
+                    <button type="button" onClick={() => setOfferFullscreen(false)} className={PANEL_ACTION}>
+                      Keep windowed
+                    </button>
+                  </div>
+                </div>
+              )}
+              {fullscreen && fullscreenAvailable && <div>{fullscreenAction}</div>}
+              {!fullscreenAvailable && !cameraError && (
+                <p className="text-gray-300">This browser uses the available display area.</p>
+              )}
               <button
+                type="button"
                 onClick={() => tracker?.recenter()}
                 disabled={!tracker || status !== 'tracking'}
-                className="flex w-full items-center justify-center gap-2 rounded bg-gray-700 py-1.5 text-gray-100 transition-colors hover:bg-gray-600 disabled:cursor-not-allowed disabled:bg-gray-800 disabled:text-gray-500"
+                className={`${PANEL_ACTION} disabled:cursor-not-allowed disabled:opacity-50`}
                 title="Treat your current head position as the centre of the window"
               >
                 <Crosshair size={14} aria-hidden="true" />
                 Recentre
               </button>
 
-              <label className="block">
-                <span className="flex items-baseline justify-between text-gray-400">
-                  {/*
-                    Named, and the neutral value called out, because 1.00x is
-                    not an arbitrary midpoint — it is the physically faithful
-                    projection. Anything above it is a deliberate exaggeration.
-                  */}
-                  <span>Parallax</span>
-                  <span className="tabular-nums text-gray-300" title="1.00x is true to life">
-                    {sensitivityLabel}
-                  </span>
-                </span>
-                <input
-                  type="range"
-                  min={MIN_SENSITIVITY}
-                  max={MAX_SENSITIVITY}
-                  step={0.05}
-                  value={snapshot.sensitivity}
-                  onChange={(e) => tracker?.setSensitivity(parseFloat(e.target.value))}
-                  disabled={!tracker}
-                  className="mt-1 w-full accent-primary-500"
-                  aria-label="Head tracking parallax sensitivity"
-                />
-              </label>
-
-              {/*
-                Display calibration.
-
-                Without it the window is self-consistent but not physical: the
-                parallax assumes the screen subtends exactly the virtual
-                camera's field of view, so a 13" laptop and a 27" monitor move
-                the scene by the same amount for the same head movement — wrong
-                by a factor of two between those two. There is no browser API
-                for physical display size (the CSS `mm` unit is defined as
-                96/25.4 px, i.e. a fiction), so the one number nobody has to
-                look up is the one we ask for: the diagonal printed on the box.
-              */}
-              <div className="border-t border-gray-800 pt-2">
-                <label className="block">
-                  <span className="flex items-baseline justify-between text-gray-400">
-                    <span>Screen size</span>
-                    <span
-                      className={calibrationBadge.tone}
-                      title={calibrationBadge.title}
-                    >
-                      {calibrationBadge.text}
+              {!cameraError && (
+                <details open={adjustmentsOpen} onToggle={(event) => setAdjustmentsOpen(event.currentTarget.open)} className="space-y-2 border-t border-gray-700 pt-2">
+                  <summary className="cursor-pointer font-semibold text-gray-200">Adjust parallax and screen size</summary>
+                  {showPreview && (
+                    <canvas ref={previewCanvasRef} width={160} height={120} className="mx-auto block rounded-md bg-gray-800" aria-hidden="true" />
+                  )}
+                  <label className="block">
+                    <span className="flex items-baseline justify-between text-gray-400">
+                      {/*
+                        Named, and the neutral value called out, because 1.00x is
+                        not an arbitrary midpoint — it is the physically faithful
+                        projection. Anything above it is a deliberate exaggeration.
+                      */}
+                      <span>Parallax</span>
+                      <span className="tabular-nums text-gray-300" title="1.00x is true to life">
+                        {sensitivityLabel}
+                      </span>
                     </span>
-                  </span>
-                  <span className="mt-1 flex items-center gap-2">
                     <input
-                      type="number"
-                      inputMode="decimal"
-                      min={MIN_DIAGONAL_INCHES}
-                      max={MAX_DIAGONAL_INCHES}
-                      step={0.5}
-                      value={diagonalDraft}
-                      onChange={(e) => commitDiagonal(e.target.value)}
-                      placeholder="27"
-                      aria-label="Display diagonal in inches"
-                      aria-invalid={draftInvalid || undefined}
-                      className={`w-20 rounded border bg-gray-800 px-2 py-1 tabular-nums text-gray-100 ${
-                        draftInvalid ? 'border-red-500' : 'border-gray-700'
-                      }`}
+                      type="range"
+                      min={MIN_SENSITIVITY}
+                      max={MAX_SENSITIVITY}
+                      step={0.05}
+                      value={snapshot.sensitivity}
+                      onChange={(e) => tracker?.setSensitivity(parseFloat(e.target.value))}
+                      disabled={!tracker}
+                      className="mt-1 w-full accent-primary-500"
+                      aria-label="Head tracking parallax sensitivity"
                     />
-                    <span className="text-gray-400">inch diagonal</span>
-                  </span>
-                </label>
+                  </label>
 
-                {draftInvalid ? (
-                  <p role="alert" className="mt-1.5 text-[11px] leading-snug text-red-300">
-                    Enter a diagonal between {MIN_DIAGONAL_INCHES} and {MAX_DIAGONAL_INCHES} inches.
-                    Until then the window uses relative parallax.
-                  </p>
-                ) : (
-                  <p className="mt-1.5 text-[11px] leading-snug text-gray-400">
-                    {calibrated
-                      ? 'The window now moves 1:1 with your head. Assumes this browser window is on the display you measured.'
-                      : 'Optional. Without it the parallax is proportional rather than life-sized.'}
-                  </p>
-                )}
-              </div>
+                  {/*
+                    Display calibration.
 
-              {/*
-                The app's pitch is that nothing leaves the box. Head tracking
-                itself never uploads a frame, but by default the model and its
-                WASM runtime are pulled from a public CDN on first enable, and
-                that is worth saying out loud on an appliance that may be
-                air-gapped. See docs/UI-GUIDE.md for the self-hosting recipe.
-              */}
-              <p className="border-t border-gray-800 pt-2 text-[11px] leading-snug text-gray-400">
+                    Without it the window is self-consistent but not physical: the
+                    parallax assumes the screen subtends exactly the virtual
+                    camera's field of view, so a 13" laptop and a 27" monitor move
+                    the scene by the same amount for the same head movement — wrong
+                    by a factor of two between those two. There is no browser API
+                    for physical display size (the CSS `mm` unit is defined as
+                    96/25.4 px, i.e. a fiction), so the one number nobody has to
+                    look up is the one we ask for: the diagonal printed on the box.
+                  */}
+                  <div className="border-t border-gray-800 pt-2">
+                    <label className="block">
+                      <span className="flex items-baseline justify-between text-gray-400">
+                        <span>Screen size</span>
+                        <span
+                          className={calibrationBadge.tone}
+                          title={calibrationBadge.title}
+                        >
+                          {calibrationBadge.text}
+                        </span>
+                      </span>
+                      <span className="mt-1 flex items-center gap-2">
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min={MIN_DIAGONAL_INCHES}
+                          max={MAX_DIAGONAL_INCHES}
+                          step={0.5}
+                          value={diagonalDraft}
+                          onChange={(e) => commitDiagonal(e.target.value)}
+                          placeholder="27"
+                          aria-label="Display diagonal in inches"
+                          aria-invalid={draftInvalid || undefined}
+                          className={`w-20 rounded border bg-gray-800 px-2 py-1 tabular-nums text-gray-100 ${
+                            draftInvalid ? 'border-red-500' : 'border-gray-700'
+                          }`}
+                        />
+                        <span className="text-gray-400">inch diagonal</span>
+                      </span>
+                    </label>
+
+                    {draftInvalid ? (
+                      <p role="alert" className="mt-1.5 text-[11px] leading-snug text-red-300">
+                        Enter a diagonal between {MIN_DIAGONAL_INCHES} and {MAX_DIAGONAL_INCHES} inches.
+                        Until then the window uses relative parallax.
+                      </p>
+                    ) : (
+                      <p className="mt-1.5 text-[11px] leading-snug text-gray-400">
+                        {calibrated
+                          ? 'Measured for this display. Recentre while looking at the middle of the canvas.'
+                          : 'Optional. Without it the parallax is proportional rather than life-sized.'}
+                      </p>
+                    )}
+                  </div>
+                </details>
+              )}
+              <p className="text-[11px] leading-snug text-gray-400">
                 {snapshot.selfHosted
                   ? 'Tracking runs on this device. Model served from this host.'
                   : 'Tracking runs on this device; no video is uploaded. The model is fetched from a CDN on first use.'}
               </p>
-            </div>
-          </div>
-        )}
-      </div>
+            </section>
+          )}
+          {fullscreenError && (
+            <p role="alert" className="mt-2 text-amber-300">Fullscreen is unavailable here. You can keep using this window.</p>
+          )}
+        </div>
+      )}
     </header>
   );
 };

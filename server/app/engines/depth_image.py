@@ -7,9 +7,7 @@ the result as 3D Gaussians, so the foreground genuinely occludes the background 
 It is still a single viewpoint — there is nothing behind the subject — but it is real parallax,
 and on the small Depth Anything V2 checkpoint it runs on a laptop CPU in a few seconds.
 
-Six checkpoints are selectable (Depth Anything V2 S/B/L, MiDaS DPT Hybrid/Large, Apple Depth
-Pro); see ``depth_models.py`` for the catalog and why they are one engine rather than six
-registry entries. Everything heavy is imported lazily inside :meth:`run`.
+See ``depth_models.py`` for selectable checkpoints. Heavy runtimes load on the first job.
 """
 
 from __future__ import annotations
@@ -19,9 +17,9 @@ from typing import Optional
 
 from ..config import Settings
 from ..models import EngineCapabilities, EngineModelInfo, EngineResult, JobInput
-from ..plywriter import depth_image_to_gaussian_ply
 from . import depth_models as catalog
 from .base import Engine, EngineError
+from .depth_backend import build_depth_asset
 
 # Kept as a tuple so the ordering in the API payload is the ordering a UI should offer:
 # permissive + fast first, research-licensed + heavy last.
@@ -40,12 +38,6 @@ class DepthImageEngine(Engine):
         would report the engine broken on a correctly configured server. The per-model reasons
         in ``capabilities().models`` carry the detail.
         """
-        missing = catalog.missing_python_deps()
-        if missing:
-            return False, (
-                "Depth estimation needs " + " + ".join(missing) + ". Install the optional extra: "
-                "pip install 'ci-photo-time-machine-server[depth]' (CPU works; GPU is faster)."
-            )
         reasons = {m.id: catalog.availability(m, settings)[1] for m in MODELS}
         if all(r is not None for r in reasons.values()):
             return False, (
@@ -96,7 +88,7 @@ class DepthImageEngine(Engine):
             inputs=["image"],
             intents=["auto", "scene"],
             output_kind="splat",
-            output_formats=["ply"],
+            output_formats=["ply", "glb"],
             # The engine ships nothing non-commercial itself; individual checkpoints do, and say
             # so per-model. With the default settings only Apache-2.0 weights can run.
             commercial=True,
@@ -121,41 +113,22 @@ class DepthImageEngine(Engine):
 
         # Imported here, not at module scope: `registry.py` builds every engine at import time,
         # and this module pulls in torch transitively.
-        from PIL import Image
+        from PIL import Image, ImageOps
 
-        from .depth_backend import predict_depth, to_working_depth
+        from .depth_backend import predict_depth
 
         spec = catalog.resolve(
             job_input.requested_model, MODELS, settings.depth_model, settings, engine_name=self.name
         )
         src = Path(job_input.files[0])
         try:
-            image = Image.open(src)
+            with Image.open(src) as original:
+                image = ImageOps.exif_transpose(original)
         except Exception as e:  # noqa: BLE001
             raise EngineError(f"Could not read image '{src.name}': {e}") from e
 
         prediction = predict_depth(image, spec, settings)
 
-        out = workdir / "master.ply"
-        try:
-            depth = to_working_depth(prediction, settings)
-            count = depth_image_to_gaussian_ply(
-                src,
-                depth,
-                out,
-                fov_deg=settings.depth_fov_deg,
-                focal_px=prediction.focal_px,
-                max_points=settings.depth_max_points,
-                edge_drop_percent=settings.depth_edge_drop_percent,
-            )
-        except ValueError as e:
-            # Covers both normalisation and back-projection: reached when the prediction is
-            # degenerate (all-NaN, all-zero, or every pixel rejected as an edge). A bare
-            # ValueError out of numpy reaches the user as "internal error: ..." via the job
-            # manager's catch-all; name the model and the input instead.
-            raise EngineError(f"Depth map from '{spec.id}' was unusable: {e}") from e
-        if count == 0:
-            raise EngineError(f"Depth map from '{spec.id}' produced no points.")
-
-        thumb = self.make_thumbnail(src, workdir)
-        return EngineResult(kind="splat", master_path=out, master_format="ply", thumbnail_path=thumb)
+        return build_depth_asset(
+            src, prediction, spec.id, workdir, settings, self.make_thumbnail(src, workdir)
+        )

@@ -36,3 +36,7 @@ __pycache__/
 
 # wrangler's local state and dev-server cache
 /.wrangler
+
+# Browser QA output
+/output/playwright/
+/.playwright-cli/

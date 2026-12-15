@@ -5,6 +5,7 @@ import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CreatePanel from './CreatePanel';
 import { api } from '../api';
+import { SAME_ORIGIN, setApiTarget } from '../utils/apiTarget';
 
 /**
  * Half of this file is a regression test for the PRODUCT VIDEO, not for the UI.
@@ -80,11 +81,15 @@ const selectCarrying = (value: string) =>
   selects().find((s) => Array.from(s.options).some((o) => o.value === value));
 
 beforeEach(() => {
+  setApiTarget(SAME_ORIGIN);
   global.fetch = jest.fn() as unknown as typeof fetch;
   respondWith({ engines: WIRE_ENGINES });
 });
 
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  setApiTarget(null);
+  jest.restoreAllMocks();
+});
 
 let container: HTMLElement;
 
@@ -414,6 +419,29 @@ describe('CreatePanel model picker', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(/DEPTH_ALLOW_NONCOMMERCIAL=1/),
     );
     expect(screen.getByRole('button', { name: 'Create 3D' })).toBeDisabled();
+  });
+
+  it('shows the license warning and terms when a restricted checkpoint can run', async () => {
+    const licenseUrl = 'https://creativecommons.org/licenses/by-nc/4.0/';
+    const restricted = {
+      ...DEPTH_IMAGE.models[1],
+      available: true,
+      unavailable_reason: null,
+      license_warning: 'The weights are for non-commercial use.',
+      license_url: licenseUrl,
+    };
+    respondWith({ engines: [...WIRE_ENGINES, { ...DEPTH_IMAGE, models: [DEPTH_IMAGE.models[0], restricted] }] });
+    await renderPanel();
+    pick('preview', 'depth-image');
+    await stage('porch.jpg');
+    pick('depth-anything-v2-small', restricted.id);
+
+    expect(screen.getAllByText('License warning').some((notice) =>
+      notice.parentElement?.textContent?.includes(restricted.license_warning)
+    )).toBe(true);
+    expect(screen.getAllByRole('link', { name: 'License terms' })[0]).toHaveAttribute('href', licenseUrl);
+    expect(screen.getByText(/CC-BY-NC-4.0 · Restricted weights/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Create 3D' })).toBeEnabled();
   });
 
   it('drops a checkpoint id when the engine changes under it', async () => {

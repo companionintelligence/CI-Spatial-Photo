@@ -306,7 +306,7 @@ describe('multi-model engines', () => {
     // just a pointer to a list the user cannot see from the collapsed summary.
     expect(activeModel(depthImage)?.id).toBe('depth-anything-v2-small');
     expect(engineMetaLine(depthImage)).toBe(
-      'Runs on CPU · splat (ply) · Apache-2.0 · Commercial OK',
+      'Runs on CPU · splat (ply) · Apache-2.0 · Permissive weights',
     );
     expect(engineRosterLine(depthImage)).toMatch(/· 2 checkpoints$/);
   });

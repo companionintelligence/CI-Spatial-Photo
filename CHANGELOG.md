@@ -5,7 +5,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-14
+
 ### Added
+- Depth Anything V2 Indoor Metric Small and Outdoor Metric Small can process photos on CPU.
+- The model picker links to the license terms for restricted weights and shows the warning
+  even when an operator enables the model.
+- Photo and video depth jobs export a textured GLB alongside the splat when the depth map
+  supports a mesh. The same share link opens both views, with the mesh selected on iPhone and iPad.
+  On those devices, **AR facing** turns the mesh before Quick Look opens.
+- Apple Depth Pro 2 Small can be selected on a separate research server with the optional runtime
+  and a research-only opt-in. Video jobs use Apple's temporal inference.
 - **Desktop and Android apps, as pre-releases.** The viewer as a Tauri 2 app for Windows, macOS
   and Linux (`desktop/`: NSIS and MSI installers, a universal DMG, deb and rpm, never an
   AppImage) and as a Capacitor 8 app for Android 7 and later (`mobile/`: a sideloaded APK). Both
@@ -23,13 +33,13 @@ All notable changes to this project are documented here. The format follows
   `scripts/third-party-notices.mjs`: each app carries `LICENSE.txt` and the notices for what is
   inside it, and each release attaches one file with the notices for every app in it.
 - **Links back to Companion Intelligence** on every screen of the hosted viewer: the logo in
-  the header, a footer, and "Buy Companion Core" / "Download Companion" callouts in the
+  the viewer menu, and "Buy Companion Core" / "Download Companion" callouts in the
   first-run card and the empty-state hero, plus Docs. The same links are in the no-JavaScript
   fallback, and `scripts/check-build.mjs` fails the build if any of them goes missing.
   The Docs link goes to the docs home: docs.ci.computer has no page at `/docs` (a 404),
   so `check-build` also fails if the viewer's and the Worker's Docs URLs disagree, and
   `npm run check:links` fetches Buy, Download, Docs and home before a deploy publishes.
-  Buy comes before Download everywhere, the callouts and the footer included.
+  Buy comes before Download everywhere, including the callouts and site menu.
 - **SEO basics**: canonical, Open Graph and Twitter tags, JSON-LD, `sitemap.xml`, a
   `robots.txt` Sitemap line, a real `404.html`, a maskable manifest icon and a new
   1200x630 social card.
@@ -46,6 +56,11 @@ All notable changes to this project are documented here. The format follows
   internal testing track in `upload` mode.
 
 ### Changed
+- The viewer fills the display behind a collapsible toolbar. Site links are in **More**.
+- Magic Window offers fullscreen, preserves the source camera's framing and resizes its projection
+  with the canvas. Its grid stays out of the view and camera failures leave the scene interactive.
+- The Docker server includes CPU depth inference for photos and video clips. The automatic
+  route uses Apache-2.0 Depth Anything V2 Small and samples up to eight video frames.
 - **Release, deploy and image runs are dry runs unless asked.** `native-release.yml` builds
   everything and keeps it on the run; `sign` adds Windows Artifact Signing, Developer ID signing
   with notarization and the Android release keystore, and `publish` creates the tag and the

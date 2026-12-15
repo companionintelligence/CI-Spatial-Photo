@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useDropzone } from "react-dropzone";
-import { api, waitForJob, EngineCapabilities, Intent, Job } from "../api";
+import { api, waitForJob, AutoRoutes, EngineCapabilities, EngineModelInfo, Intent, Job } from "../api";
 import { jobStatusLine } from "../jobStatus";
 import {
   chooseAutoEngine,
+  activeModel,
   classifySource,
   describeIntent,
   engineMetaLine,
@@ -25,7 +26,7 @@ interface CreatePanelProps {
  */
 type EngineLoad =
   | { state: "loading" }
-  | { state: "ready"; engines: EngineCapabilities[] }
+  | { state: "ready"; engines: EngineCapabilities[]; autoRoutes?: AutoRoutes }
   | { state: "error"; message: string };
 
 function loadErrorMessage(e: unknown): string {
@@ -65,7 +66,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
     api
       .listEngines()
       .then((r) => {
-        if (!cancelled) setLoad({ state: "ready", engines: r.engines });
+        if (!cancelled) setLoad({ state: "ready", engines: r.engines, autoRoutes: r.auto_routes });
       })
       .catch((e: unknown) => {
         if (!cancelled) setLoad({ state: "error", message: loadErrorMessage(e) });
@@ -98,7 +99,14 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
 
   const engines = load.state === "ready" ? load.engines : [];
   const source = useMemo(() => classifySource(files), [files]);
-  const auto = useMemo(() => chooseAutoEngine(engines, source, intent), [engines, source, intent]);
+  const estimate = chooseAutoEngine(engines, source, intent);
+  const serverRoute = load.state === "ready" && source ? load.autoRoutes?.[source.type]?.[intent] : undefined;
+  const routedEngine = engines.find((candidate) => candidate.name === serverRoute);
+  const auto = routedEngine
+    ? { ...estimate, engine: routedEngine, reason: "Chosen by the processing server for this input." }
+    : serverRoute === null && estimate.engine
+      ? { ...estimate, engine: null, reason: "Select an available engine to process this input." }
+      : estimate;
 
   const chosen = engine ? engines.find((e) => e.name === engine) ?? null : null;
 
@@ -118,6 +126,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
    */
   const settled = job?.engine ? engines.find((e) => e.name === job.engine) ?? null : null;
   const shown = chosen ?? settled ?? auto.engine;
+  const selectedModel = shown ? pickedModel ?? activeModel(shown) : null;
   const autoTag = engine ? null : settled ? "Auto chose" : auto.engine ? "Auto's pick" : null;
 
   /**
@@ -337,12 +346,18 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
                 value={m.id}
                 title={m.available ? m.description : m.unavailable_reason ?? ""}
               >
-                {m.available ? m.label : `⚠ ${m.label}`}
+                {m.available && !modelLicenseWarning(m) ? m.label : `⚠ ${m.label}`}
                 {m.approx_download_mb && !m.weights_cached ? ` — ${m.approx_download_mb} MB download` : ""}
               </option>
             ))}
           </select>
         </label>
+      )}
+
+      {selectedModel ? (
+        <LicenseNotice warning={modelLicenseWarning(selectedModel)} url={selectedModel.license_url} />
+      ) : (
+        <LicenseNotice warning={shown?.license_warning} url={shown?.license_url} />
       )}
 
       {/*
@@ -356,6 +371,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
         <EngineDetail
           load={load}
           engine={shown}
+          selectedModel={selectedModel}
           staged={files.length > 0}
           tag={autoTag}
           reason={rationale}
@@ -391,9 +407,24 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated }) => {
   );
 };
 
+function modelLicenseWarning(model: EngineModelInfo): string | null {
+  return model.license_warning || (model.commercial ? null : "These weights have use restrictions. Check the model license.");
+}
+
+function LicenseNotice({ warning, url }: { warning?: string | null; url?: string | null }) {
+  if (!warning) return null;
+  return (
+    <p className="text-[11px] leading-snug text-amber-200">
+      <span className="font-medium">License warning</span>{" · "}{warning}
+      {url && <>{" "}<a className="underline" href={url} target="_blank" rel="noreferrer">License terms</a></>}
+    </p>
+  );
+}
+
 interface EngineDetailProps {
   load: EngineLoad;
   engine: EngineCapabilities | null;
+  selectedModel: EngineModelInfo | null;
   /** Whether a file is staged — decides whether "no engine" is a warning or just an empty form. */
   staged: boolean;
   tag: string | null;
@@ -426,6 +457,7 @@ interface EngineDetailProps {
 const EngineDetail: React.FC<EngineDetailProps> = ({
   load,
   engine,
+  selectedModel,
   staged,
   tag,
   reason,
@@ -494,9 +526,9 @@ const EngineDetail: React.FC<EngineDetailProps> = ({
             </span>
             <span
               className="mt-0.5 block truncate text-[11px] text-gray-300"
-              title={engineMetaLine(engine)}
+              title={engineMetaLine(engine, selectedModel)}
             >
-              {engineMetaLine(engine)}
+              {engineMetaLine(engine, selectedModel)}
             </span>
             {/*
               Description and rationale are collapsed away below `sm`, and only
@@ -596,6 +628,7 @@ const EngineDetail: React.FC<EngineDetailProps> = ({
               </p>
               {e.description && <p className="text-gray-300">{e.description}</p>}
               <p className="text-gray-400">{engineRosterLine(e)}</p>
+              <LicenseNotice warning={e.license_warning} url={e.license_url} />
               {/*
                 The server's own words, not a paraphrase. `unavailable_reason` is
                 written as an operator instruction ("Install COLMAP + Brush",
@@ -620,6 +653,7 @@ const EngineDetail: React.FC<EngineDetailProps> = ({
                     <li key={m.id} className={m.available ? "text-gray-400" : "text-amber-200/80"}>
                       <span className="text-gray-300">{m.label}</span> — {modelLine(e, m)}
                       {!m.available && m.unavailable_reason ? ` · ${m.unavailable_reason}` : ""}
+                      <LicenseNotice warning={modelLicenseWarning(m)} url={m.license_url} />
                     </li>
                   ))}
                 </ul>

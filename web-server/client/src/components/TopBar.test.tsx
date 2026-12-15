@@ -96,13 +96,41 @@ describe('TopBar', () => {
   it('keeps the selectors the product-video capture addresses it by', () => {
     renderBar();
     expect(document.querySelector('button[title="Toggle Controls"]')).toBeInTheDocument();
-    expect(document.querySelector('button[title="Enable XR"]')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Magic Window' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('flips the XR title rather than adding a second button', () => {
-    renderBar({ isXREnabled: true, headPosition: noopTracker() });
-    expect(document.querySelector('button[title="Disable XR"]')).toBeInTheDocument();
-    expect(document.querySelector('button[title="Enable XR"]')).toBeNull();
+  it('collapses to one control and keeps the site links in More', () => {
+    renderBar();
+    expect(screen.queryByRole('link', { name: 'Docs' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByRole('link', { name: 'Docs' })).toBeVisible();
+
+    fireEvent.keyDown(screen.getByRole('link', { name: 'Docs' }), { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'More' })).toHaveFocus();
+    expect(screen.queryByRole('link', { name: 'Docs' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse viewer toolbar' }));
+    expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand viewer toolbar' }));
+    expect(screen.getByRole('button', { name: 'More' })).toBeVisible();
+  });
+
+  it('makes fullscreen optional when the browser supports it', () => {
+    const request = jest.fn().mockResolvedValue(undefined);
+    Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: true });
+    Object.defineProperty(document.documentElement, 'requestFullscreen', { configurable: true, value: request });
+    try {
+      renderBar({ isXREnabled: true, headPosition: noopTracker() });
+      expect(screen.getByRole('button', { name: 'Go fullscreen' })).toBeVisible();
+      expect(request).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Keep windowed' }));
+      expect(request).not.toHaveBeenCalled();
+      expect(screen.queryByRole('button', { name: 'Go fullscreen' })).not.toBeInTheDocument();
+    } finally {
+      Reflect.deleteProperty(document, 'fullscreenEnabled');
+      Reflect.deleteProperty(document.documentElement, 'requestFullscreen');
+    }
   });
 
   it('shows nothing XR-related until XR is switched on', () => {
@@ -129,6 +157,7 @@ describe('TopBar', () => {
       headPosition: noopTracker({ status: 'denied', message: 'Camera access was blocked.' }),
     });
     expect(screen.getByText('Camera blocked')).toBeInTheDocument();
+    expect(document.querySelector('canvas')).toBeNull();
     expect(screen.getByRole('alert')).toHaveTextContent('Camera access was blocked.');
     // Recentring against a pose that does not exist would silently zero the
     // calibration, so it is unavailable until there is a face.

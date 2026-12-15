@@ -40,9 +40,9 @@ import numpy as np
 
 from ..config import Settings
 from ..models import EngineCapabilities, EngineModelInfo, EngineResult, JobInput
-from ..plywriter import depth_image_to_gaussian_ply
 from . import depth_models as catalog
 from .base import Engine, EngineError
+from .depth_backend import build_depth_asset
 
 VIDEO_DEPTH_CMD = os.environ.get("VIDEO_DEPTH_CMD", "video-depth-anything")
 
@@ -245,13 +245,12 @@ class DepthVideoEngine(Engine):
         default = self.default_model_id(settings)
         return EngineCapabilities(
             name=self.name,
-            description="Video -> temporally consistent depth -> Gaussian cloud of the clip's "
-            "sharpest frame. Seconds on CPU, unlike photogrammetry. Choose the checkpoint with "
-            "the 'model' field.",
+            description="Samples a video clip and builds a splat and AR mesh from its sharpest "
+            "view. The default model runs on CPU.",
             inputs=["video"],
             intents=["auto", "scene"],
             output_kind="splat",
-            output_formats=["ply"],
+            output_formats=["ply", "glb"],
             commercial=True,
             requires_gpu=False,
             license="Per-model — see models[].license (Apache-2.0 for the defaults)",
@@ -341,7 +340,7 @@ class DepthVideoEngine(Engine):
         # import time and this pulls torch in transitively.
         from PIL import Image
 
-        from .depth_backend import DepthPrediction, predict_depth, to_working_depth
+        from .depth_backend import DepthPrediction, predict_depth, predict_depth_pro_2
 
         spec = self._resolve_spec(job_input.requested_model, settings)
         video = Path(job_input.files[0])
@@ -352,19 +351,18 @@ class DepthVideoEngine(Engine):
             np.asarray(im.convert("L").resize((64, 64)), dtype=np.float32) / 255.0 for im in images
         ]
 
-        if spec.loader == "external-cli":
+        focal_px = None
+        anchor = max(range(len(grays)), key=lambda i: frame_sharpness(grays[i]))
+        if spec.loader == "depth-pro-2":
+            predictions = predict_depth_pro_2(images, spec, settings, video=True)
+            aligned = [p.values for p in predictions]
+            focal_px = predictions[anchor].focal_px
+        elif spec.loader == "external-cli":
             raw = self._cli_depths(video, spec, workdir, len(frames))
             # The CLI's own output resolution need not match the frames we decoded.
-            raw = [_resize_to(d, images[i].size) for i, d in enumerate(raw)]
+            aligned = align_sequence([_resize_to(d, images[i].size) for i, d in enumerate(raw)])
         else:
-            raw = [predict_depth(im, spec, settings).values for im in images]
-
-        # Run for both paths. For the per-frame models this is what makes the sequence usable at
-        # all; for Video Depth Anything it is close to a no-op (scale ~1, shift ~0) and exists as
-        # insurance against a build that normalises its output per frame on the way out.
-        aligned = align_sequence(raw)
-
-        anchor = max(range(len(grays)), key=lambda i: frame_sharpness(grays[i]))
+            aligned = align_sequence([predict_depth(im, spec, settings).values for im in images])
         if camera_is_static(grays):
             # Static camera: every frame looks at the same pixel, so the per-pixel median across
             # the aligned window is a strictly better estimate than any single frame's.
@@ -372,26 +370,10 @@ class DepthVideoEngine(Engine):
         else:
             depth_raw = aligned[anchor]
 
-        out = workdir / "master.ply"
-        try:
-            depth = to_working_depth(
-                DepthPrediction(values=depth_raw, kind=spec.kind, focal_px=None), settings
-            )
-            count = depth_image_to_gaussian_ply(
-                frames[anchor],
-                depth,
-                out,
-                fov_deg=settings.depth_fov_deg,
-                max_points=settings.depth_max_points,
-                edge_drop_percent=settings.depth_edge_drop_percent,
-            )
-        except ValueError as e:
-            raise EngineError(f"Depth sequence from '{spec.id}' was unusable: {e}") from e
-        if count == 0:
-            raise EngineError(f"Depth sequence from '{spec.id}' produced no points.")
-
-        thumb = self.make_thumbnail(frames[anchor], workdir)
-        return EngineResult(kind="splat", master_path=out, master_format="ply", thumbnail_path=thumb)
+        return build_depth_asset(
+            frames[anchor], DepthPrediction(depth_raw, spec.kind, focal_px),
+            spec.id, workdir, settings, self.make_thumbnail(frames[anchor], workdir),
+        )
 
 
 def _resize_to(depth: np.ndarray, size: tuple[int, int]) -> np.ndarray:

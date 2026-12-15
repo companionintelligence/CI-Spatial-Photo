@@ -262,20 +262,25 @@ export function activeModel(engine: EngineCapabilities): EngineModelInfo | null 
 }
 
 /** Hardware, output and licence, in the order that survives truncation best. */
-export function engineMetaLine(engine: EngineCapabilities): string {
-  const output = engine.output_formats.length
-    ? `${engine.output_kind} (${engine.output_formats.join(", ")})`
-    : engine.output_kind;
+export function engineMetaLine(engine: EngineCapabilities, selectedModel?: EngineModelInfo | null): string {
+  const formats = engine.output_formats;
+  const output = engine.output_kind === "splat" && formats.includes("glb")
+    ? "Splat + AR mesh"
+    : formats.length
+      ? `${engine.output_kind} (${formats.join(", ")})`
+      : engine.output_kind;
   // A multi-model engine's own licence is a pointer — depth_image.py literally
   // says "Per-model — see models[].license" — and printing a pointer where the
   // user is looking for a licence is worse than printing nothing. Same for the
   // GPU flag: the engine says CPU because its *small* checkpoint is CPU-only.
-  const model = activeModel(engine);
+  const model = selectedModel ?? activeModel(engine);
   return [
     (model ?? engine).requires_gpu ? "Needs a GPU" : "Runs on CPU",
     output,
     (model?.license || engine.license) ?? "",
-    (model ?? engine).commercial ? "Commercial OK" : "Non-commercial",
+    model
+      ? (model.commercial ? "Permissive weights" : "Restricted weights")
+      : (engine.commercial ? "Commercial OK" : "Non-commercial"),
   ]
     .filter(Boolean)
     .join(" · ");

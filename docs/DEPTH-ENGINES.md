@@ -31,6 +31,11 @@ of head movement the XR portal uses, it reads as a real 3D moment.
 This is a large step up from the Preview engine — a flat postcard has no parallax at all — and
 it is a different thing from photogrammetry, which fuses many viewpoints into a closed scene.
 
+The depth engines also export a textured GLB when the depth map can form a mesh. The viewer
+opens it with **Open AR mesh** and offers **Download GLB**. On iPhone and iPad the viewer opens
+the mesh first, with Quick Look available on supported devices. The video engine uses depth
+from sampled frames to make one static view of the clip's sharpest frame.
+
 ## Choosing a model
 
 Both engines expose their checkpoints in `GET /api/v1/engines` under a new `models` array, and
@@ -40,12 +45,15 @@ accept a `model` field on `POST /api/v1/jobs`.
 
 | `model` | Weights | Licence | Download | Notes |
 | --- | --- | --- | --- | --- |
-| `depth-anything-v2-small` **(default)** | ViT-S, 24M | Apache-2.0 | ~100 MB | Seconds on CPU. The only permissively licensed Depth Anything V2 checkpoint. |
+| `depth-anything-v2-small` **(default)** | ViT-S, 24M | Apache-2.0 | ~100 MB | General-purpose relative depth on CPU. |
+| `depth-anything-v2-metric-indoor-small` | [Hypersim Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Hypersim-Small) | Apache-2.0 | ~100 MB | Metric depth for rooms and indoor scenes, up to 20 m. |
+| `depth-anything-v2-metric-outdoor-small` | [Virtual KITTI Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-VKITTI-Small) | Apache-2.0 | ~100 MB | Metric depth tuned for streets and outdoor scenes, up to 80 m. |
 | `depth-anything-v2-base` | ViT-B, 97M | CC-BY-NC-4.0 | ~390 MB | Cleaner object boundaries. |
 | `depth-anything-v2-large` | ViT-L, 335M | CC-BY-NC-4.0 | ~1.3 GB | Best relative detail; wants a GPU. |
 | `midas-dpt-hybrid` | Intel DPT-Hybrid | Apache-2.0 | ~490 MB | Older, softer; a useful second opinion. |
 | `midas-dpt-large` | Intel DPT-Large | Apache-2.0 | ~1.4 GB | Same family, more capacity. |
-| `depth-pro` | Apple Depth Pro | Apple ML Research (non-commercial) | ~1.9 GB | **Metric** depth *and* a predicted focal length — the only true pinhole back-projection here. |
+| `depth-pro` | [Apple Depth Pro](https://huggingface.co/apple/DepthPro-hf) | **Terms require verification** | ~1.9 GB | Metric depth and a predicted focal length. The Hub metadata and model card give different license labels. |
+| `depth-pro-2-small` | Apple Depth Pro 2 Small | Apple ML Research (research only) | ~192 MB | Metric depth and a separate focal-length estimator. |
 
 ### `depth-video`
 
@@ -55,12 +63,34 @@ accept a `model` field on `POST /api/v1/jobs`.
 | `depth-anything-v2-base` / `-large`, `midas-dpt-hybrid` / `-large` | per-frame + temporal alignment | as above | Same trade-offs as the image engine. |
 | `video-depth-anything-small` | external CLI | Apache-2.0 | Purpose-built temporal network. Needs the `video-depth-anything` binary. |
 | `video-depth-anything-large` | external CLI | CC-BY-NC-4.0 | GPU only. |
+| `depth-pro-2-small` | Apple temporal depth | Apple ML Research (research only) | Shares one focal length across the clip. |
 
-**Non-commercial weights are refused by default.** Depth Anything V2 Base/Large, Video Depth
-Anything Large and Depth Pro all ship CC-BY-NC or Apple-research weights, and this server takes
-the same posture with them as it does with SHARP: set `DEPTH_ALLOW_NONCOMMERCIAL=1` to enable
-them for research use. Until you do, `models[].available` is `false` for those entries with the
-env var named in `unavailable_reason`.
+**Restricted weights are disabled by default.** Depth Anything V2 Base/Large and Video Depth
+Anything Large use CC BY-NC 4.0. Apple Depth Pro presents conflicting license labels on its
+model card. The `DEPTH_ALLOW_NONCOMMERCIAL` setting controls access to those checkpoints.
+Operators can enable it for uses permitted by the applicable weight terms. A disabled entry
+reports its reason in `unavailable_reason`.
+
+The model picker shows the license warning and links to the terms even after an operator
+enables a restricted checkpoint. The metric Small models estimate metres before export. The
+viewer scales the exported scene for placement, so the GLB is suited to viewing a memory.
+
+Apple's [Depth Pro 2 weights license](https://github.com/apple-aiml-research/ml-depth-pro-2/blob/main/LICENSE_MODEL)
+limits the weights to non-commercial scientific research and academic development. On a
+separate server for qualifying research, use Python 3.11 or later, run
+`pip install -e './server[depth-pro-2]'`, and start with `DEPTH_PRO_2_ENABLE_RESEARCH=1`.
+Select `model=depth-pro-2-small` with either depth engine. The runtime caches the depth and focal
+checkpoints from Hugging Face. The standard Docker build uses Depth Anything V2 Small.
+
+### Additional photo models to evaluate
+
+| Checkpoint | License | Photo reconstruction |
+| --- | --- | --- |
+| [Depth Anything 3 Small and Base](https://github.com/ByteDance-Seed/Depth-Anything-3#-model-cards) | Apache-2.0 | Single-image depth or estimated camera poses across a photo set. |
+| [Depth Anything 3 Metric Large](https://huggingface.co/depth-anything/DA3METRIC-LARGE) | Apache-2.0 | Single-image metric depth. The upstream API needs the camera's focal length to recover metres. |
+| [ZoeDepth NYU–KITTI](https://huggingface.co/Intel/zoedepth-nyu-kitti) | MIT | Metric single-image depth for indoor and outdoor scenes. |
+| [Depth Anything 3 Large 1.1 and Nested 1.1](https://github.com/ByteDance-Seed/Depth-Anything-3#-model-cards) | **CC BY-NC 4.0** | Non-commercial use. Larger models offer depth and camera poses, with Gaussian reconstruction on the Nested model. |
+| [MoGe-2 and MoGe-3](https://github.com/microsoft/MoGe#license) | **CC BY-NC-SA 4.0 weights** | Non-commercial use. Share-alike applies when sharing adapted weights. These models estimate single-image metric geometry, depth and camera field of view. |
 
 ## Using it
 
@@ -123,7 +153,8 @@ list_engines()   # includes models[] and default_model
 
 ## Routing
 
-`DEPTH_AUTO_ROUTE` defaults to **off**, and the router's behaviour for jobs that do not name an
+`DEPTH_AUTO_ROUTE` defaults to **off** for a source install and **on** in the Docker image.
+For a source install with the flag off, the router's behaviour for jobs that do not name an
 engine is byte-for-byte what it was before this feature existed. The depth engines are strictly
 better than the flat Preview fallback and it was tempting to slot them in ahead
 unconditionally — but their availability flips the moment a torch wheel lands in the image, and

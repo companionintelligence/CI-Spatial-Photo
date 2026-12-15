@@ -61,6 +61,8 @@ export interface EngineModelInfo {
   label: string;
   description: string;
   license: string;
+  license_warning?: string | null;
+  license_url?: string | null;
   commercial: boolean;
   requires_gpu: boolean;
   temporal: boolean;
@@ -86,6 +88,8 @@ export interface EngineCapabilities {
   commercial: boolean;
   requires_gpu: boolean;
   license: string;
+  license_warning?: string | null;
+  license_url?: string | null;
   available: boolean;
   unavailable_reason?: string | null;
   /** Empty for a single-model engine; models.py defaults it to []. */
@@ -121,6 +125,8 @@ export function normalizeEngine(raw: unknown): EngineCapabilities | null {
   // everything by arriving as an empty list.
   const stringList = (v: unknown): string[] =>
     Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  const licenseUrl = (v: unknown): string | null =>
+    typeof v === "string" && /^https:\/\//i.test(v) ? v : null;
 
   const models = (Array.isArray(e.models) ? e.models : [])
     .map((raw): EngineModelInfo | null => {
@@ -135,6 +141,8 @@ export function normalizeEngine(raw: unknown): EngineCapabilities | null {
         label: typeof m.label === "string" && m.label ? m.label : id,
         description: typeof m.description === "string" ? m.description : "",
         license: typeof m.license === "string" ? m.license : "",
+        license_warning: typeof m.license_warning === "string" ? m.license_warning : null,
+        license_url: licenseUrl(m.license_url),
         commercial: m.commercial === true,
         requires_gpu: m.requires_gpu === true,
         temporal: m.temporal === true,
@@ -160,6 +168,8 @@ export function normalizeEngine(raw: unknown): EngineCapabilities | null {
     commercial: e.commercial === true,
     requires_gpu: e.requires_gpu === true,
     license: typeof e.license === "string" ? e.license : "",
+    license_warning: typeof e.license_warning === "string" ? e.license_warning : null,
+    license_url: licenseUrl(e.license_url),
     // models.py defaults `available` to True, so only an explicit false is a no.
     // Treating "absent" as unavailable would grey out every engine on a server
     // that trims default-valued fields from its JSON.
@@ -180,6 +190,8 @@ export function normalizeEngines(raw: unknown): EngineCapabilities[] {
     .map(normalizeEngine)
     .filter((e): e is EngineCapabilities => e !== null);
 }
+
+export type AutoRoutes = Partial<Record<SourceType, Partial<Record<Intent, string | null>>>>;
 
 export interface MemoryMedia {
   ref: string;
@@ -222,10 +234,13 @@ async function j<T>(res: Response): Promise<T> {
 }
 
 export const api = {
-  listEngines: (): Promise<{ engines: EngineCapabilities[] }> =>
+  listEngines: (): Promise<{ engines: EngineCapabilities[]; auto_routes?: AutoRoutes }> =>
     fetch(apiUrl("/api/v1/engines"), requestInit())
       .then((r) => j<unknown>(r))
-      .then((raw) => ({ engines: normalizeEngines(raw) })),
+      .then((raw) => ({
+        engines: normalizeEngines(raw),
+        auto_routes: (raw as { auto_routes?: AutoRoutes } | null)?.auto_routes,
+      })),
 
   createJob: (opts: {
     files?: File[];
@@ -314,9 +329,9 @@ export function viewerSplatFormat(asset: Asset): string {
 
 // Download an asset artifact as a named File (so the viewer's extension-based format
 // detection works regardless of the query-string download URL).
-export async function fetchAssetAsFile(asset: Asset, format: string): Promise<File> {
-  const res = await fetch(api.assetFileUrl(asset.asset_id, format), requestInit());
+export async function fetchAssetAsFile(asset: Asset, format: string, signal?: AbortSignal): Promise<File> {
+  const res = await fetch(api.assetFileUrl(asset.asset_id, format), requestInit({ signal }));
   if (!res.ok) throw new Error(await res.text());
   const blob = await res.blob();
-  return new File([blob], `model.${format}`);
+  return new File([blob], `model.${format}`, { type: blob.type });
 }

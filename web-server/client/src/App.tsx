@@ -6,8 +6,9 @@ import MemoryPicker from './components/MemoryPicker';
 import { useHeadTracking } from './hooks/useHeadTracking';
 import { Asset, api, fetchAssetAsFile, viewerSplatFormat } from './api';
 import { ServerSetup } from './components/ServerPicker';
-import { SiteFooter, CompanionCallouts } from './components/SiteLinks';
+import { CompanionCallouts } from './components/SiteLinks';
 import { getApiTarget, subscribeApiTarget } from './utils/apiTarget';
+import { isIOSLike } from './utils/webxrSession';
 
 /*
   The two viewers are code-split, and this is the single highest-leverage thing
@@ -42,16 +43,24 @@ function parseViewId(): string | null {
 
 function App() {
   const [asset, setAsset] = useState<Asset | null>(null);
-  const [splatFile, setSplatFile] = useState<File | null>(null);
+  const [splat, setSplat] = useState<{ assetId: string; file: File } | null>(null);
+  const [mesh, setMesh] = useState<{ assetId: string; url: string } | null>(null);
+  const [showArMesh, setShowArMesh] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const assetRequest = useRef(0);
   const [tab, setTab] = useState<Tab>('create');
   const [refreshKey, setRefreshKey] = useState(0);
 
   // UI / XR state. There is no theme state: the app is dark-only (see TopBar).
   const [isXREnabled, setIsXREnabled] = useState(false);
-  const [showControls, setShowControls] = useState(true);
+  const [showControls, setShowControls] = useState(() => !parseViewId());
 
-  const { headPosition, videoRef } = useHeadTracking(isXREnabled);
+  const hasArMesh = asset?.kind === 'splat' && Boolean(asset.formats.glb);
+  const meshActive = asset?.kind === 'mesh' || (hasArMesh && showArMesh);
+  const meshUrl = mesh?.assetId === asset?.asset_id ? mesh?.url : undefined;
+  const splatActive = !meshActive && Boolean(splat && splat.assetId === asset?.asset_id);
+  const headTrackingActive = isXREnabled && splatActive;
+  const { headPosition, videoRef } = useHeadTracking(headTrackingActive);
 
   /*
     Which server we are talking to, read from the module store rather than held in
@@ -63,23 +72,54 @@ function App() {
   const configured = serverTarget !== null;
 
   const loadAsset = useCallback(async (assetId: string) => {
+    const request = ++assetRequest.current;
     setLoadError(null);
-    setSplatFile(null);
     try {
       const a = await api.getAsset(assetId);
+      if (request !== assetRequest.current) return;
       setAsset(a);
-      if (a.kind === 'splat') {
-        const fmt = viewerSplatFormat(a);
-        setSplatFile(await fetchAssetAsFile(a, fmt));
-      }
+      setShowArMesh(Boolean(a.formats.glb) && isIOSLike());
       // Puts the share link in the address bar without a reload. If Google Analytics is on
       // and the GA4 property reports history changes, that is a URL carrying this id: see
       // the GA4 note in docs/DEPLOY-CLOUDFLARE.md (the property's setting must be off).
       window.history.replaceState({}, '', `/view/${assetId}`);
     } catch (e: any) {
-      setLoadError(e.message || 'Failed to load asset');
+      if (request === assetRequest.current) setLoadError(e.message || 'Failed to load asset');
     }
   }, []);
+
+  useEffect(() => {
+    if (!asset || meshActive || splat?.assetId === asset.asset_id) return;
+    const controller = new AbortController();
+    fetchAssetAsFile(asset, viewerSplatFormat(asset), controller.signal)
+      .then((file) => {
+        if (!controller.signal.aborted) setSplat({ assetId: asset.asset_id, file });
+      })
+      .catch((error: Error) => {
+        if (!controller.signal.aborted) setLoadError(error.message || 'Failed to load the splat');
+      });
+    return () => controller.abort();
+  }, [asset, meshActive, splat]);
+
+  useEffect(() => {
+    if (!asset || !meshActive || !asset.formats.glb) return;
+    const controller = new AbortController();
+    let url: string | undefined;
+    fetchAssetAsFile(asset, 'glb', controller.signal)
+      .then((file) => {
+        if (controller.signal.aborted) return;
+        url = URL.createObjectURL(file);
+        setMesh({ assetId: asset.asset_id, url });
+      })
+      .catch((error: Error) => {
+        if (!controller.signal.aborted) setLoadError(error.message || 'Failed to load the AR mesh');
+      });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+      setMesh(null);
+    };
+  }, [asset, meshActive]);
 
   /*
     Deep-link: /view/:assetId opens straight into the shared asset.
@@ -183,12 +223,7 @@ function App() {
     ~85% near-black (luma < 8/255) across all four Create shots and the
     Explore one. That is the empty state, not the capture.
 
-    Keyed on `asset`, deliberately, and NOT on what the background is painting
-    this instant. A splat is fetched after its asset resolves (`loadAsset`
-    clears `splatFile` first), so a predicate like `mesh || splatFile` reads
-    false for the whole download and the panel would slide corner → centre →
-    corner on every gallery click. `asset` is set once and the viewer is
-    committed from that moment, download or no download.
+    Keyed on `asset` so the panel stays in place while the viewer downloads its file.
   */
   const viewerUp = Boolean(asset);
 
@@ -287,7 +322,7 @@ function App() {
   );
 
   return (
-    <div className="text-white">
+    <div className="viewer-viewport relative overflow-hidden text-white">
       {/*
         Background layer: the viewer, or the flat black it paints anyway. The
         hero used to live down here too, which is why it could never compose
@@ -303,17 +338,25 @@ function App() {
           capture waits on. Rendering nothing keeps that contract single-valued.
         */}
         <Suspense fallback={null}>
-          {asset && asset.kind === 'mesh' ? (
+          {asset && meshActive ? (asset.formats.glb && !meshUrl ? (
+            !loadError && <div role="status" className="grid h-full place-items-center text-white/60">
+              Loading AR mesh…
+            </div>
+          ) : (
             <MeshViewer
-              src={api.assetFileUrl(asset.asset_id, 'glb')}
+              key={asset.asset_id}
+              src={meshUrl ?? api.assetFileUrl(asset.asset_id, 'gltf')}
               poster={api.thumbnailUrl(asset.asset_id)}
+              relief={hasArMesh}
               className="w-full h-full"
             />
-          ) : splatFile ? (
+          )) : splat && splat.assetId === asset?.asset_id ? (
             <SplatViewer
-              file={splatFile}
+              file={splat.file}
               className="w-full h-full"
-              headPosition={isXREnabled ? headPosition : null}
+              headPosition={headTrackingActive ? headPosition : null}
+              frontFacing={hasArMesh}
+              hasArAlternative={hasArMesh}
             />
           ) : (
           /* Backdrop for the empty state only: the flat canon ground. A splat or mesh still renders against true #000, which
@@ -323,25 +366,37 @@ function App() {
         </Suspense>
       </div>
 
-      {/*
-        Overlay UI. `100dvh` as well as `h-screen`: on a phone `100vh` is the viewport with
-        the browser toolbar retracted, so a footer pinned to the bottom of it sits under the
-        toolbar until the page is scrolled — and this page does not scroll. The inline style
-        wins where `dvh` is supported and is dropped where it is not, leaving `h-screen`.
-      */}
-      <div
-        className="relative z-10 flex flex-col h-screen pointer-events-none"
-        style={{ height: '100dvh' }}
-      >
+      <div className="pointer-events-none relative z-10 flex h-full flex-col">
         <TopBar
-          isXREnabled={isXREnabled}
+          isXREnabled={headTrackingActive}
           setIsXREnabled={setIsXREnabled}
+          showHeadTracking={splatActive}
           showControls={showControls}
           setShowControls={setShowControls}
           headPosition={headPosition}
           videoRef={videoRef}
           serverTarget={serverTarget}
         />
+        {hasArMesh && (
+          <div className="viewer-asset-actions absolute flex flex-wrap justify-end gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => { setLoadError(null); setShowArMesh((show) => !show); }}
+              className="pointer-events-auto rounded border border-gray-600 bg-ground px-3 py-2 text-white hover:bg-gray-800"
+            >
+              {meshActive ? 'Open splat' : 'Open AR mesh'}
+            </button>
+            {meshActive && asset && meshUrl && (
+              <a
+                href={meshUrl}
+                download={`${asset.asset_id}.glb`}
+                className="pointer-events-auto rounded border border-gray-600 bg-ground px-3 py-2 text-white hover:bg-gray-800"
+              >
+                Download GLB
+              </a>
+            )}
+          </div>
+        )}
 
         {/*
           No server, no app. Everything below this point issues requests, so rendering
@@ -388,8 +443,7 @@ function App() {
             `justify-center` on this row. Centring by alignment clips the TOP of
             anything taller than the scroll container — the overflow lands above
             the scroll origin, out of reach — which made the valve one-way: on a
-            360x640 phone, with the header's logo row and the footer taking their
-            share, the first line of the headline was gone and could not be
+            360x640 phone, with earlier fixed page chrome taking up space, the first line of the headline was gone and could not be
             scrolled to. Auto margins centre when there is room and sit at the
             top edge when there is not.
           */
@@ -433,7 +487,7 @@ function App() {
                 */}
                 <ol className="mt-8 hidden space-y-2.5 text-sm text-gray-400 sm:block">
                   {[
-                    'Drop a photo, a burst, or a video.',
+                    'Drop a photo or a video clip.',
                     'An engine reconstructs it on your hardware.',
                     'Orbit the result, or share a link to it from your own server.',
                   ].map((step, i) => (
@@ -460,7 +514,7 @@ function App() {
                 {/*
                   Buy / Download, under the steps: the hero is what a visitor reads, and
                   most visitors have no server of their own yet. Hidden below `sm` with
-                  the steps — the footer carries both links on every screen.
+                  the steps. Both links are available in More.
                 */}
                 <CompanionCallouts variant="hero" />
               </div>
@@ -471,7 +525,6 @@ function App() {
         )}
         </main>
 
-        <SiteFooter />
       </div>
     </div>
   );

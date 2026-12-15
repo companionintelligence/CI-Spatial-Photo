@@ -29,11 +29,11 @@ Companion memory and Companion OIDC.
 with its gallery and share link. See the full tour in [docs/UI-GUIDE.md](docs/UI-GUIDE.md).*
 
 - 🧠 **MCP API** — Hermes, OpenClaw, and Claude Code can create and share 3D assets as tools.
-- 🧩 **Pluggable engines** — TripoSplat (default), Apple SHARP (research), COLMAP→gsplat
+- 🧩 **Pluggable engines** — TripoSplat, Apple SHARP (research), COLMAP→gsplat
   photogrammetry, and **monocular depth** for images and video, with TRELLIS/Hunyuan mesh
   engines slotting in behind one interface.
-- 🎚️ **Pick your model** — the depth engines expose six image checkpoints (Depth Anything V2
-  S/B/L, MiDaS DPT Hybrid/Large, Apple Depth Pro) and Video Depth Anything, selectable per job.
+- 🎚️ **Pick your model** — Depth Anything V2 Small is the CPU default for photos and video clips
+  in Docker. Other checkpoints include an optional Depth Pro 2 research integration.
   See [docs/DEPTH-ENGINES.md](docs/DEPTH-ENGINES.md).
 - 🐳 **Containerized** — one `docker compose up` for the processing server + web viewer.
 - 🔐 **Companion‑native** — Companion OIDC auth; created assets are written to CI‑Server /
@@ -125,8 +125,8 @@ The API, MCP surface, input router, auth, and memory client all run **without a 
 *inference* (TripoSplat/SHARP/photogrammetry) needs a CUDA GPU and downloaded weights; without
 them the API still works and engines return a clear "GPU/weights required" error.
 
-The **depth engines are the exception** — they run usefully on CPU, and are one optional extra
-away:
+The Docker server includes CPU depth inference for one photo or video clip. Install the depth
+extra when running the server from source.
 
 ```bash
 pip install -e '.[depth]'    # torch + torchvision + transformers; CPU/MPS/CUDA all work

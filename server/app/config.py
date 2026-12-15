@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     # Depth Anything V2 Base/Large, Video Depth Anything Large and Depth Pro all ship
     # non-commercial weights. Same posture as SHARP: off unless the operator opts in.
     depth_allow_noncommercial: bool = False
+    depth_pro_2_enable_research: bool = False
     # Assumed horizontal field of view when the model cannot tell us the real one. 60 deg is
     # close to a phone's main camera; only Depth Pro predicts the true focal length.
     depth_fov_deg: float = 60.0

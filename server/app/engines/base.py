@@ -12,7 +12,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Optional
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from ..config import Settings
 from ..models import EngineCapabilities, EngineModelInfo, EngineResult, JobInput
@@ -63,7 +63,8 @@ class Engine(ABC):
     @staticmethod
     def make_thumbnail(source_image: Path, workdir: Path, size: int = 512) -> Optional[Path]:
         try:
-            img = Image.open(source_image).convert("RGB")
+            with Image.open(source_image) as original:
+                img = ImageOps.exif_transpose(original).convert("RGB")
             img.thumbnail((size, size), Image.LANCZOS)
             out = workdir / "thumb.webp"
             img.save(out, "WEBP", quality=82)

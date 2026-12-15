@@ -32,15 +32,28 @@ flowchart TB
 
 The top bar is always visible; the controls card can be hidden for an immersive view.
 
-### Top bar elements (`components/TopBar.tsx`)
+For new depth-generated assets, use **Open AR mesh** to switch from the splat to the textured
+surface. On iPhone and iPad, the shared link opens the mesh directly. **View in AR** appears on
+compatible browsers and opens WebXR or iOS Quick Look. Use **Open splat** to return to the Gaussian
+view, or **Download GLB** to save the mesh. WebXR requires a secure origin.
 
-| # | Element | Type | Behavior | Technical notes |
-| --- | --- | --- | --- | --- |
-| 1 | **"Photo Time Machine"** | Title | Static branding | `<h1>`, drop-shadow over the viewer |
-| 2 | **XR toggle** | Icon button (eye / eye-off) | Enables/disables the head-tracked magic window | Gray = off, **green = on**. Toggles `useHeadTracking(enabled)`; nothing is downloaded and no camera is requested until this is on (see [§6](#6-xr-mode-the-head-tracked-magic-window)) |
-| 3 | **XR panel** | Card (only in XR mode) | Webcam preview, tracking status, **Recentre**, parallax slider, **screen-size calibration** | Drops below the top bar while XR is on. Detailed in [§6](#6-xr-mode-the-head-tracked-magic-window) |
-| 4 | **Theme toggle** | Icon button (sun / moon) | Switches light/dark text scheme | Local state only; viewer canvas is always dark |
-| 5 | **Controls toggle** | Icon button (X / gear) | Shows/hides the controls card | Blue button. X when visible, gear when hidden (see [§7](#7-immersive-mode-controls-hidden)) |
+On iPhone and iPad, use **AR facing** before **View in AR** to turn a photo mesh left or right.
+**Default** restores its starting direction.
+
+### Viewer toolbar
+
+The toolbar floats in the top-left corner. Use the left chevron to shrink it and the
+right chevron to open it again.
+
+- **Magic Window** starts front-camera head tracking for a splat. Choose **Go fullscreen**
+  or **Keep windowed** when the browser offers fullscreen. Use **Recentre** while looking at
+  the middle of the canvas, and **Adjust parallax and screen size** to tune the effect.
+- **Controls** opens the Create, Explore and From Memory panel.
+- **More** has fullscreen, processing-server settings and the Companion links.
+
+Magic Window moves the viewpoint with your head and fits the projection to the viewer
+as the visible area changes. On an insecure HTTP origin, use HTTPS or localhost to
+enable the front camera.
 
 ### Controls card
 
@@ -256,31 +269,16 @@ Orbit controls and head tracking never run at the same time. `OrbitControls.upda
 the camera position and orientation on every call regardless of its `enabled` flag, so while a
 tracker is attached the viewer does not call it at all.
 
-### Immersive AR — a different feature with a similar name
+### Immersive AR
 
-The eye button is the *magic window*. **View in your room**, bottom-right of the viewer, is
-immersive AR: a real WebXR `immersive-ar` session in which the memory stands on your floor.
+**View in AR** on a compatible mesh opens a placement session in WebXR or iOS Quick Look.
+**View in your room** on a splat uses WebXR where the browser confirms immersive AR support.
+These sessions use the device's camera projection and display. Once you place a memory,
+the device tracks its position as you move.
 
-| | Magic window | Immersive AR |
-| --- | --- | --- |
-| Control | Eye button, top bar | "View in your room", over the viewer |
-| Needs | A webcam | WebXR `immersive-ar` + a camera permission |
-| Works on | Anything with `getUserMedia`, **including iOS** | Android Chrome, Quest browser. **Never iOS** |
-| Interaction | Move your head | Tap to place, drag to move, pinch/twist to size and turn |
-
-The AR control is rendered **only** after `navigator.xr.isSessionSupported('immersive-ar')` has
-resolved exactly `true`, and only once a memory is loaded — which is also what keeps it out of
-every product-video frame, since headless Chromium has no WebXR. On an iPhone or iPad the button
-is replaced by a disclosure saying that no browser on iOS implements WebXR and pointing at the
-head-tracked window, which does work there.
-
-Leaving AR restores the orbit view exactly: `fov`, `aspect`, `zoom`, position, orientation,
-near/far, the grid and the scene background are all snapshotted on entry, because three's
-WebXR manager overwrites every one of them per frame.
-
-Full detail — session lifecycle, Spark's WebXR update ordering, why there is no
-`<model-viewer>`/USDZ path, why `immersive-vr` is not shipped, and the on-device test
-recipe — is in [`AR.md`](AR.md).
+**Magic Window** uses the front camera to follow your head while you look through the
+browser display. It is available on browser origins with camera access. See
+[AR placement](AR.md) for the splat session lifecycle and device checks.
 
 ### Technical pipeline (`hooks/useHeadTracking.ts`)
 

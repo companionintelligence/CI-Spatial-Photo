@@ -36,7 +36,7 @@ from ..config import Settings
 from ..models import EngineModelInfo
 from .base import EngineError
 
-Loader = Literal["transformers", "external-cli"]
+Loader = Literal["transformers", "external-cli", "depth-pro-2"]
 DepthKind = Literal["relative", "metric"]
 
 # The Python distributions the in-process (transformers) loader needs. Kept as (import name,
@@ -72,27 +72,61 @@ class DepthModelSpec:
     license: str
     commercial: bool
     approx_download_mb: int
-    hf_repo: str = ""            # transformers loader only
+    hf_repo: str = ""
     cli_encoder: str = ""        # external-cli loader only: --encoder value
     temporal: bool = False       # true = the checkpoint itself is temporally consistent
     prefers_gpu: bool = True
+    license_warning: str | None = None
+    license_url: str | None = None
 
 
 # ── Image checkpoints ─────────────────────────────────────────────────────────────────────
 # Sizes are the fp32 download of the *-hf conversions, rounded; they exist so a client can warn
 # before committing a user on a hotel connection to a 1.3 GB pull.
 
+CC_BY_NC_4_URL = "https://creativecommons.org/licenses/by-nc/4.0/"
+CC_BY_NC_4_WARNING = "The weights are for non-commercial use. Give attribution when sharing licensed material."
+APPLE_RESEARCH_WARNING = "Apple limits these weights to non-commercial scientific research and academic development."
+
 DEPTH_ANYTHING_V2_SMALL = DepthModelSpec(
     id="depth-anything-v2-small",
     label="Depth Anything V2 — Small",
-    description="24M-parameter ViT-S. Runs in a couple of seconds on CPU and is the only "
-    "Depth Anything V2 checkpoint under a permissive licence, so it is the default.",
+    description="24.8M-parameter relative depth model. Runs on CPU and handles a wide variety "
+    "of photos.",
     loader="transformers",
     kind="relative",
     license="Apache-2.0",
     commercial=True,
     approx_download_mb=100,
     hf_repo="depth-anything/Depth-Anything-V2-Small-hf",
+    prefers_gpu=False,
+)
+
+DEPTH_ANYTHING_V2_METRIC_INDOOR_SMALL = DepthModelSpec(
+    id="depth-anything-v2-metric-indoor-small",
+    label="Depth Anything V2 — Indoor Metric Small",
+    description="24.8M-parameter Hypersim checkpoint for rooms, furniture and indoor scenes. "
+    "Estimates scene depth up to 20 metres.",
+    loader="transformers",
+    kind="metric",
+    license="Apache-2.0",
+    commercial=True,
+    approx_download_mb=100,
+    hf_repo="depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    prefers_gpu=False,
+)
+
+DEPTH_ANYTHING_V2_METRIC_OUTDOOR_SMALL = DepthModelSpec(
+    id="depth-anything-v2-metric-outdoor-small",
+    label="Depth Anything V2 — Outdoor Metric Small",
+    description="24.8M-parameter Virtual KITTI checkpoint tuned for street and outdoor scenes. "
+    "Estimates scene depth up to 80 metres.",
+    loader="transformers",
+    kind="metric",
+    license="Apache-2.0",
+    commercial=True,
+    approx_download_mb=100,
+    hf_repo="depth-anything/Depth-Anything-V2-Metric-Outdoor-Small-hf",
     prefers_gpu=False,
 )
 
@@ -106,6 +140,8 @@ DEPTH_ANYTHING_V2_BASE = DepthModelSpec(
     commercial=False,
     approx_download_mb=390,
     hf_repo="depth-anything/Depth-Anything-V2-Base-hf",
+    license_warning=CC_BY_NC_4_WARNING,
+    license_url=CC_BY_NC_4_URL,
 )
 
 DEPTH_ANYTHING_V2_LARGE = DepthModelSpec(
@@ -118,6 +154,8 @@ DEPTH_ANYTHING_V2_LARGE = DepthModelSpec(
     commercial=False,
     approx_download_mb=1340,
     hf_repo="depth-anything/Depth-Anything-V2-Large-hf",
+    license_warning=CC_BY_NC_4_WARNING,
+    license_url=CC_BY_NC_4_URL,
 )
 
 MIDAS_DPT_HYBRID = DepthModelSpec(
@@ -148,24 +186,45 @@ MIDAS_DPT_LARGE = DepthModelSpec(
 DEPTH_PRO = DepthModelSpec(
     id="depth-pro",
     label="Apple Depth Pro",
-    description="Predicts depth in metres *and* the focal length of the shot. The only model "
-    "here that gives a true pinhole back-projection instead of an assumed 60-degree field of "
-    "view, so straight lines stay straight and the parallax is geometrically correct.",
+    description="Predicts depth in metres and estimates the shot's focal length.",
     loader="transformers",
     kind="metric",
-    license="Apple ML Research Model License (non-commercial)",
+    license="Apple weight terms require verification",
     commercial=False,
     approx_download_mb=1900,
     hf_repo="apple/DepthPro-hf",
+    license_warning="Apple's published model card shows two different license labels for this checkpoint. Confirm the weight terms with Apple before use.",
+    license_url="https://huggingface.co/apple/DepthPro-hf",
+)
+
+DEPTH_PRO_2_FOCAL_REPO = "apple/DepthPro2-focal"
+DEPTH_PRO_2_SMALL = DepthModelSpec(
+    id="depth-pro-2-small",
+    label="Apple Depth Pro 2 — Small (research)",
+    description="Metric depth with estimated camera focal length. Processes video frames "
+    "jointly. Weights are limited to non-commercial scientific research and academic development.",
+    loader="depth-pro-2",
+    kind="metric",
+    license="Apple ML Research Model License (research only)",
+    commercial=False,
+    approx_download_mb=192,
+    hf_repo="apple/DepthPro2-S",
+    temporal=True,
+    prefers_gpu=False,
+    license_warning=APPLE_RESEARCH_WARNING,
+    license_url="https://github.com/apple-aiml-research/ml-depth-pro-2/blob/main/LICENSE_MODEL",
 )
 
 IMAGE_MODELS: tuple[DepthModelSpec, ...] = (
     DEPTH_ANYTHING_V2_SMALL,
+    DEPTH_ANYTHING_V2_METRIC_INDOOR_SMALL,
+    DEPTH_ANYTHING_V2_METRIC_OUTDOOR_SMALL,
     DEPTH_ANYTHING_V2_BASE,
     DEPTH_ANYTHING_V2_LARGE,
     MIDAS_DPT_HYBRID,
     MIDAS_DPT_LARGE,
     DEPTH_PRO,
+    DEPTH_PRO_2_SMALL,
 )
 
 # ── Video checkpoints ─────────────────────────────────────────────────────────────────────
@@ -201,6 +260,8 @@ VIDEO_DEPTH_ANYTHING_LARGE = DepthModelSpec(
     approx_download_mb=1400,
     cli_encoder="vitl",
     temporal=True,
+    license_warning=CC_BY_NC_4_WARNING,
+    license_url=CC_BY_NC_4_URL,
 )
 
 VIDEO_MODELS: tuple[DepthModelSpec, ...] = (
@@ -213,6 +274,7 @@ VIDEO_MODELS: tuple[DepthModelSpec, ...] = (
     DEPTH_ANYTHING_V2_LARGE,
     MIDAS_DPT_HYBRID,
     MIDAS_DPT_LARGE,
+    DEPTH_PRO_2_SMALL,
 )
 
 BY_ID: dict[str, DepthModelSpec] = {m.id: m for m in (*IMAGE_MODELS, *VIDEO_MODELS)}
@@ -272,13 +334,24 @@ def weights_cached(spec: DepthModelSpec, settings: Settings) -> bool:
     rather than importing it, because ``huggingface_hub`` is part of the optional extra and this
     has to answer correctly on a box where the extra was never installed.
     """
+    if spec.loader == "depth-pro-2":
+        return _repo_cached(spec.hf_repo, settings, ("config.json", "model.safetensors")) and (
+            _repo_cached(DEPTH_PRO_2_FOCAL_REPO, settings, ("model.safetensors",))
+        )
     if spec.loader != "transformers" or not spec.hf_repo:
         return False
-    folder = "models--" + spec.hf_repo.replace("/", "--")
+    return _repo_cached(spec.hf_repo, settings)
+
+
+def _repo_cached(repo: str, settings: Settings, files: tuple[str, ...] = ()) -> bool:
+    folder = "models--" + repo.replace("/", "--")
     for root in cache_roots(settings):
         snapshots = root / folder / "snapshots"
         try:
-            if snapshots.is_dir() and any(rev.is_dir() and any(rev.iterdir()) for rev in snapshots.iterdir()):
+            if snapshots.is_dir() and any(
+                rev.is_dir() and (all((rev / name).is_file() for name in files) if files else any(rev.iterdir()))
+                for rev in snapshots.iterdir()
+            ):
                 return True
         except OSError:
             continue
@@ -287,17 +360,25 @@ def weights_cached(spec: DepthModelSpec, settings: Settings) -> bool:
 
 def availability(spec: DepthModelSpec, settings: Settings) -> tuple[bool, Optional[str]]:
     """(usable now, reason if not) for one checkpoint. Reasons name the exact fix."""
-    if not spec.commercial and not settings.depth_allow_noncommercial:
+    if spec.loader == "depth-pro-2":
+        if not settings.depth_pro_2_enable_research:
+            return False, (
+                "Apple Depth Pro 2 weights are research-only. For qualifying research, "
+                "set DEPTH_PRO_2_ENABLE_RESEARCH=1 on a separate research server."
+            )
+        if importlib.util.find_spec("depth_pro_2") is None:
+            return False, "Install the optional [depth-pro-2] extra on the research server."
+    elif not spec.commercial and not settings.depth_allow_noncommercial:
         return False, (
-            f"'{spec.id}' weights are {spec.license} and this server refuses non-commercial "
-            "weights by default. Set DEPTH_ALLOW_NONCOMMERCIAL=1 to enable them for research use."
+            f"'{spec.id}' weights are gated. {spec.license_warning or spec.license} "
+            "Set DEPTH_ALLOW_NONCOMMERCIAL=1 to enable them for permitted use."
         )
 
     if spec.loader == "external-cli":
         # Resolved by the engine that owns the binary; it knows the env var name.
         return True, None
 
-    missing = missing_python_deps()
+    missing = missing_python_deps() if spec.loader == "transformers" else []
     if missing:
         return False, (
             "Depth estimation needs " + " + ".join(missing) + ". Install the optional extra: "
@@ -334,6 +415,8 @@ def describe(spec: DepthModelSpec, settings: Settings) -> EngineModelInfo:
         label=spec.label,
         description=spec.description,
         license=spec.license,
+        license_warning=spec.license_warning,
+        license_url=spec.license_url,
         commercial=spec.commercial,
         requires_gpu=spec.prefers_gpu,
         temporal=spec.temporal,
@@ -376,7 +459,7 @@ def resolve(
     # to the first usable entry so a licence gate does not hard-fail a job that never named a
     # model in the first place.
     candidates = [by_id[default_id]] if default_id in by_id else []
-    candidates += [m for m in allowed if m.id != default_id]
+    candidates += [m for m in allowed if m.id != default_id and m.loader != "depth-pro-2"]
     first_reason: Optional[str] = None
     for spec in candidates:
         available, reason = availability(spec, settings)

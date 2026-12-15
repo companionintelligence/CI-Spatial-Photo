@@ -1,7 +1,7 @@
 # CI Photo Time Machine — web viewer (build + static serve).
 # Node 22 and `npm ci`, the same as .github/workflows/ci.yml and the deploy workflow, so the
 # image is built from exactly the dependency tree the lockfile names.
-FROM node:22-slim AS build
+FROM --platform=$BUILDPLATFORM node:22-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci --no-audit --no-fund

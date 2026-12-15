@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 SH_C0 = 0.28209479177387814  # degree-0 spherical harmonic constant
 
@@ -318,8 +318,8 @@ def depth_image_to_gaussian_ply(
     through :func:`disparity_to_depth` or :func:`normalize_metric_depth` first, according to
     what the model emits.
     """
-    img = Image.open(image_path).convert("RGB")
-    rgb = np.asarray(img, dtype=np.uint8)
+    with Image.open(image_path) as img:
+        rgb = np.asarray(ImageOps.exif_transpose(img).convert("RGB"), dtype=np.uint8)
     depth = np.asarray(depth, dtype=np.float32)
     if depth.shape[:2] != rgb.shape[:2]:
         # Depth heads run at their own fixed input resolution; resampling to the source image
