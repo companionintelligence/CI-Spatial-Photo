@@ -18,7 +18,7 @@ import {
 
 /*
   The links back out to Companion Intelligence: the logo in the header, the Buy and
-  Download callouts, and the footer. Destinations and wording live in `../siteLinks`;
+  Download callouts, and the site menu. Destinations and wording live in `../siteLinks`;
   this file is only how they look.
 
   All of them are real <a href> elements that navigate in the SAME tab. This page is a
@@ -86,7 +86,7 @@ interface CalloutsProps {
    * `card` sits inside the 448px first-run card; `hero` sits under the empty-state
    * steps. Only spacing differs. The blurbs drop out below `sm` in both: on a 360x640
    * phone the card has to fit the address field, the presets and a Connect button, and
-   * the two buttons are what matters there — the footer repeats them, always on screen.
+   * the two buttons are what matters there.
    */
   variant?: 'card' | 'hero';
 }
@@ -121,7 +121,7 @@ export const CompanionCallouts: React.FC<CalloutsProps> = ({ variant = 'card' })
   </section>
 );
 
-const FOOTER_LINK = `inline-flex min-h-[32px] items-center rounded px-2 text-[13px] text-gray-400 no-underline transition-colors hover:text-gray-100 hover:underline hover:decoration-1 hover:underline-offset-4 ${FOCUS}`;
+const MENU_LINK = `inline-flex min-h-[32px] items-center rounded px-2 text-[13px] text-gray-400 no-underline transition-colors hover:text-gray-100 hover:underline hover:decoration-1 hover:underline-offset-4 ${FOCUS}`;
 
 /**
  * Whether Google Analytics is on this build. The tag is injected at build time only when
@@ -137,54 +137,40 @@ function analyticsOn(): boolean {
   }
 }
 
-/**
- * The page footer.
- *
- * It sits in the overlay's flex column, so it takes its own row at the bottom of the
- * viewport rather than floating over the splat's corners — the splat status pill is
- * bottom-left and the AR controls bottom-right, and a footer laid over either would
- * cover a control. The wrapper is `pointer-events-none` and only the link bar re-enables
- * them, so the empty space beside the bar still orbits the model.
- *
- * Present in every state (first run, empty, viewing a memory): it is the one place the
- * way back to ci.computer, the docs and the Core and Download links are always on screen.
- * One centred row, 13px, muted links that go to the ink on hover, a hairline on top: the
- * same footer as er.ci.computer.
- */
-export const SiteFooter: React.FC = () => (
-  <footer className="pointer-events-none border-t border-gray-700 bg-ground px-3 pb-2 pt-1 sm:px-4">
+export const SiteMenuLinks: React.FC = () => (
+  <div>
     <nav
       aria-label={`${BRAND_NAME} links`}
-      className="pointer-events-auto mx-auto flex max-w-full flex-wrap items-center justify-center gap-x-0.5"
+      className="pointer-events-auto grid grid-cols-2 border-t border-gray-700 pt-1"
     >
-      <a href={SITE_URL} className={FOOTER_LINK}>
+      <a href={SITE_URL} className={MENU_LINK}>
         {BRAND_NAME}
       </a>
       {/* Core, then Download: the same order as the callouts, so the pair never swaps. */}
-      <a href={BUY_URL} className={FOOTER_LINK}>
+      <a href={BUY_URL} className={MENU_LINK}>
         {SHOP_LABEL}
       </a>
-      <a href={DOWNLOAD_URL} className={FOOTER_LINK}>
+      <a href={DOWNLOAD_URL} className={MENU_LINK}>
         {DOWNLOAD_LABEL}
       </a>
-      <a href={DOCS_URL} className={FOOTER_LINK}>
+      <a href={DOCS_URL} className={MENU_LINK}>
         Docs
       </a>
-      <a href={SUPPORT_URL} className={FOOTER_LINK}>
+      <a href={SUPPORT_URL} className={MENU_LINK}>
         Support
       </a>
-      <a href={PRIVACY_URL} className={FOOTER_LINK}>
+      <a href={PRIVACY_URL} className={MENU_LINK}>
         Privacy
       </a>
-      <a href={TERMS_URL} className={FOOTER_LINK}>
+      <a href={TERMS_URL} className={MENU_LINK}>
         Terms
       </a>
     </nav>
     {analyticsOn() && (
-      <p className="mx-auto mt-0.5 max-w-md text-center text-[11px] leading-snug text-gray-400">
+      <p className="mt-2 px-2 text-[11px] leading-snug text-gray-400">
         Page views are counted with Google Analytics. Your photos and server address are never
         sent.
       </p>
     )}
-  </footer>
+  </div>
 );

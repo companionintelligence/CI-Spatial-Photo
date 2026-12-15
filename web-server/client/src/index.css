@@ -43,3 +43,35 @@
   }
   p a:hover, li a:hover, .link-text:hover { color: #ffffff; }
 }
+
+
+/* Keep the projection edge-to-edge and inset only the viewer controls. */
+.viewer-viewport {
+  --viewer-top: max(0.625rem, env(safe-area-inset-top));
+  --viewer-left: max(0.625rem, env(safe-area-inset-left));
+  --viewer-right: max(0.625rem, env(safe-area-inset-right));
+  height: 100vh;
+  height: 100dvh;
+}
+
+.viewer-dock {
+  margin-top: var(--viewer-top);
+  margin-left: var(--viewer-left);
+  margin-right: var(--viewer-right);
+}
+
+.viewer-popover {
+  width: min(18.5rem, calc(100vw - var(--viewer-left) - var(--viewer-right)));
+  max-height: calc(100vh - var(--viewer-top) - 4.25rem);
+  max-height: calc(100dvh - var(--viewer-top) - 4.25rem);
+  overscroll-behavior: contain;
+}
+
+.viewer-asset-actions {
+  top: calc(var(--viewer-top) + 3.25rem);
+  right: var(--viewer-right);
+}
+
+@media (min-width: 42rem) {
+  .viewer-asset-actions { top: var(--viewer-top); }
+}

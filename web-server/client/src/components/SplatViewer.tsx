@@ -175,6 +175,7 @@ const captureWindowAnchor = (
 const applyMagicWindow = (
   camera: THREE.PerspectiveCamera,
   anchor: WindowAnchor,
+  baseProjection: THREE.Matrix4,
   tracker: HeadTracking,
   blend: number,
   screenRect: MetricRect | null,
@@ -184,11 +185,12 @@ const applyMagicWindow = (
   // resize — which changes `camera.aspect`, and `camera.fov` too on the
   // intrinsics path — and a Recentre — which changes `calibrationDistanceM` —
   // are both picked up without having to re-calibrate the user.
+  const [scaleX, , , , , scaleY, , , offsetX, offsetY] = baseProjection.elements;
   const geometry = computeWindowGeometry({
     subjectDistance: anchor.subjectDistance,
     depthFraction: WINDOW_DEPTH_FRACTION,
     fovDeg: camera.fov,
-    aspect: camera.aspect,
+    aspect: scaleY / scaleX,
     screenRect,
     calibrationDistanceM,
   });
@@ -199,6 +201,11 @@ const applyMagicWindow = (
     sensitivity: tracker.sensitivity,
     blend,
   });
+
+  // Match horizontal parallax to the physical canvas even when fx and fy differ.
+  if (screenRect) {
+    eye.x *= (geometry.halfWidth / geometry.halfHeight) * (screenRect.halfHeightM / screenRect.halfWidthM);
+  }
 
   camera.position
     .copy(anchor.axisTarget)
@@ -213,6 +220,8 @@ const applyMagicWindow = (
     computeOffAxisFrustum({
       halfWidth: geometry.halfWidth,
       halfHeight: geometry.halfHeight,
+      centerX: offsetX * geometry.halfWidth,
+      centerY: offsetY * geometry.halfHeight,
       eye,
       near: camera.near,
       // Widened by the dolly factor, because the calibrated camera stands `A`
@@ -293,6 +302,8 @@ interface SplatViewerProps {
    * React render is ever driven by head motion.
    */
   headPosition?: HeadTracking | null;
+  /** A generated photo relief reads best from the original viewing side. */
+  frontFacing?: boolean;
   headTracking?: HeadTracking | null;
 }
 
@@ -301,6 +312,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
   file,
   className,
   headPosition,
+  frontFacing = false,
   headTracking,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -330,6 +342,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
     rAF tick later, overwrote the result anyway (see the animate loop).
   */
   const trackerRef = useRef<HeadTracking | null>(null);
+  const magicWindowRef = useRef(false);
   const anchorRef = useRef<WindowAnchor | null>(null);
   const trackingBlendRef = useRef(0);
   /** Set by the init effect so the XR-exit path can rebuild the ordinary projection. */
@@ -531,6 +544,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       the camera from the view pose every frame, so both of the others are
       skipped while a session is live rather than fighting a battle they lose.
     */
+    const baseProjection = camera.projectionMatrix.clone();
     let lastFrameMs = performance.now();
     const animate = (_time?: number, frame?: XRFrame) => {
       const now = performance.now();
@@ -540,6 +554,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       lastFrameMs = now;
 
       const tracker = trackerRef.current;
+      if (!arPresentingRef.current) grid.visible = !magicWindowRef.current;
       if (arPresentingRef.current) {
         updateReticle(frame);
       } else if (tracker) {
@@ -559,6 +574,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
         applyMagicWindow(
           camera,
           anchorRef.current,
+          baseProjection,
           tracker,
           trackingBlendRef.current,
           screenRectRef.current,
@@ -630,6 +646,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
     const handleResize = () => {
       if (!containerRef.current || !renderer || !camera) return;
       const { clientWidth, clientHeight } = containerRef.current;
+      if (clientWidth < 1 || clientHeight < 1) return;
 
       /*
         The canvas's physical size, for the calibrated magic window. Measured
@@ -665,6 +682,9 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       // parent's `overflow-hidden` cropped the view to its top-left 1/dpr — at dpr 3,
       // one ninth of the scene, with the splat pushed off-frame. Nothing else in this
       // component ever sets the canvas CSS size.
+      if (renderer.getPixelRatio() !== window.devicePixelRatio) {
+        renderer.setPixelRatio(window.devicePixelRatio);
+      }
       renderer.setSize(clientWidth, clientHeight);
 
       // If we have active camera metadata, re-apply projection
@@ -709,6 +729,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
           camera.aspect = clientWidth / clientHeight;
           camera.updateProjectionMatrix();
       }
+      baseProjection.copy(camera.projectionMatrix);
     };
 
     const container = containerRef.current;
@@ -718,6 +739,9 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
     // component would ever undo that.
     applyProjectionRef.current = handleResize;
     window.addEventListener('resize', handleResize);
+    document.addEventListener('fullscreenchange', handleResize);
+    const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(handleResize);
+    resizeObserver?.observe(container);
     // Changing the display diagonal changes `screenRectRef` and therefore the
     // window geometry. Routed through the same function so there is exactly one
     // place that knows how to measure the canvas.
@@ -727,6 +751,8 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
     return () => {
       applyProjectionRef.current = null;
       window.removeEventListener('resize', handleResize);
+      document.removeEventListener('fullscreenchange', handleResize);
+      resizeObserver?.disconnect();
       unsubscribeCalibration();
       renderer.setAnimationLoop(null);
       // Unmounting with a session live would leave the headset/phone in an AR
@@ -764,6 +790,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
   */
   useEffect(() => {
     const supplied = headTracking ?? headPosition ?? null;
+    magicWindowRef.current = supplied !== null;
 
     const camera = cameraRef.current;
     const controls = controlsRef.current;
@@ -846,11 +873,13 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       React state keeps this off the render path — the pose is deliberately not
       React state, and neither should this be.
     */
-    const isDead = (status: string) => status === 'denied' || status === 'unavailable';
-
     const sync = () => {
-      if (isDead(supplied.getSnapshot().status)) giveBack();
-      else takeOver();
+      const status = supplied.getSnapshot().status;
+      if (status === 'tracking') {
+        takeOver();
+      } else if (trackerRef.current && status !== 'searching') {
+        giveBack();
+      }
     };
 
     sync();
@@ -1051,7 +1080,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
              }
 
              // Trigger resize to apply projection
-             window.dispatchEvent(new Event('resize'));
+             applyProjectionRef.current?.();
 
         } else if (mesh.getBoundingBox && cameraRef.current && controlsRef.current) {
             // No camera metadata in the file — every asset the `preview` engine
@@ -1075,7 +1104,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
             // enough that the photo itself stays legible. The old (1,1,1) is a
             // 45deg yaw / 35deg pitch, which foreshortens a plane to about half
             // its width.
-            const dir = new THREE.Vector3(0.34, 0.17, 1).normalize();
+            const dir = frontFacing ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0.34, 0.17, 1).normalize();
             const radius = Math.max(size.length() * 0.5, 0.25);
             const dist = Math.max(
               fitDistanceToBox(
@@ -1093,7 +1122,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
 
             cameraRef.current.near = Math.max(0.01, (dist - radius) * 0.5);
             cameraRef.current.far = Math.max(dist * 4, radius * 8);
-            cameraRef.current.updateProjectionMatrix();
+            applyProjectionRef.current?.();
 
             controlsRef.current.target.copy(worldCenter);
             controlsRef.current.update();
@@ -1123,7 +1152,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
     };
 
     load();
-  }, [fileUrl, file, setArPhase]);
+  }, [fileUrl, file, setArPhase, frontFacing]);
 
   /* ──────────────────────────────────────────────────────────────────────────
      AR: enter, place, gesture, leave.
@@ -1557,7 +1586,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
 
   return (
     <div className={`relative ${className}`}>
-      <div ref={containerRef} className="w-full h-full min-h-[500px] bg-ground rounded-lg overflow-hidden" />
+      <div ref={containerRef} className="h-full w-full overflow-hidden bg-ground" />
 
       {/*
         The WebXR DOM overlay root.
@@ -1635,7 +1664,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
           type="button"
           onClick={enterAr}
           title="View in AR"
-          className="absolute bottom-4 right-4 flex items-center gap-2 rounded bg-primary-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-500"
+          className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] flex items-center gap-2 rounded bg-primary-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-500"
         >
           <Boxes size={18} aria-hidden="true" />
           View in your room
@@ -1643,7 +1672,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       )}
 
       {iosNote && (
-        <details className="absolute bottom-4 right-4 max-w-xs rounded-lg bg-ground/70 px-3 py-2 text-xs text-gray-300">
+        <details className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] max-w-xs rounded-lg bg-ground/70 px-3 py-2 text-xs text-gray-300">
           <summary className="cursor-pointer list-none text-gray-200">
             AR is not available on iPhone or iPad
           </summary>
@@ -1654,7 +1683,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       {arError && (
         <p
           role="alert"
-          className="absolute bottom-16 right-4 max-w-xs rounded-lg bg-red-950/90 px-3 py-2 text-xs leading-snug text-red-200"
+          className="absolute bottom-[max(4rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] max-w-xs rounded-lg bg-red-950/90 px-3 py-2 text-xs leading-snug text-red-200"
         >
           {arError}
         </p>
@@ -1675,7 +1704,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
           data-splat-status={loading ? 'loading' : error ? 'error' : 'ready'}
           className={
             loading || error
-              ? 'absolute bottom-4 left-4 bg-ground/70 text-white p-2 rounded text-sm pointer-events-none'
+              ? 'absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] bg-ground/70 text-white p-2 rounded text-sm pointer-events-none'
               : 'sr-only'
           }
           role={error ? 'alert' : undefined}

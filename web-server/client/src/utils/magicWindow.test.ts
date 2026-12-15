@@ -89,6 +89,22 @@ describe('computeOffAxisFrustum', () => {
     }
   });
 
+  it('keeps the edges of a lens-shifted aperture fixed as the viewer moves', () => {
+    const centerX = 0.24;
+    const centerY = -0.12;
+    for (const eye of EYES) {
+      const projection = makeOffAxisProjection(computeOffAxisFrustum({
+        halfWidth: HALF_WIDTH, halfHeight: HALF_HEIGHT, centerX, centerY, eye, near: NEAR, far: FAR,
+      }));
+      const camera = cameraAt(eye, projection);
+      for (const corner of WINDOW_CORNERS) {
+        const ndc = corner.clone().add(new THREE.Vector3(centerX, centerY, 0)).project(camera);
+        expect(ndc.x).toBeCloseTo(Math.sign(corner.x), 9);
+        expect(ndc.y).toBeCloseTo(Math.sign(corner.y), 9);
+      }
+    }
+  });
+
   it('is not what "move the camera and lookAt the subject" does', () => {
     // The construction being replaced. It fails the test above by a mile, which
     // is why the feature never read as a window: the whole scene, glass

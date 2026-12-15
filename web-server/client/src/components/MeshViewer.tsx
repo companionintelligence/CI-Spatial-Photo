@@ -84,7 +84,7 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
   }, <button
     type="button"
     slot="ar-button"
-    className="absolute bottom-36 right-4 rounded bg-primary-600 px-4 py-2 text-sm text-white hover:bg-primary-500 sm:bottom-16"
+    className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] rounded bg-primary-600 px-4 py-2 text-sm text-white hover:bg-primary-500"
   >
     View in AR
   </button>);
@@ -93,7 +93,7 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
     <>
       {viewer}
       {canAdjustFacing && (
-        <label className="absolute bottom-36 left-4 flex items-center gap-2 rounded border border-gray-600 bg-ground px-2 py-1.5 text-xs text-white sm:bottom-16">
+        <label className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] flex items-center gap-2 rounded border border-gray-600 bg-ground px-2 py-1.5 text-xs text-white">
           AR facing
           <select
             value={arFacing}

@@ -6,7 +6,7 @@ import MemoryPicker from './components/MemoryPicker';
 import { useHeadTracking } from './hooks/useHeadTracking';
 import { Asset, api, fetchAssetAsFile, viewerSplatFormat } from './api';
 import { ServerSetup } from './components/ServerPicker';
-import { SiteFooter, CompanionCallouts } from './components/SiteLinks';
+import { CompanionCallouts } from './components/SiteLinks';
 import { getApiTarget, subscribeApiTarget } from './utils/apiTarget';
 import { isIOSLike } from './utils/webxrSession';
 
@@ -58,7 +58,8 @@ function App() {
   const hasArMesh = asset?.kind === 'splat' && Boolean(asset.formats.glb);
   const meshActive = asset?.kind === 'mesh' || (hasArMesh && showArMesh);
   const meshUrl = mesh?.assetId === asset?.asset_id ? mesh?.url : undefined;
-  const headTrackingActive = isXREnabled && !meshActive;
+  const splatActive = !meshActive && Boolean(splat && splat.assetId === asset?.asset_id);
+  const headTrackingActive = isXREnabled && splatActive;
   const { headPosition, videoRef } = useHeadTracking(headTrackingActive);
 
   /*
@@ -321,7 +322,7 @@ function App() {
   );
 
   return (
-    <div className="text-white">
+    <div className="viewer-viewport relative overflow-hidden text-white">
       {/*
         Background layer: the viewer, or the flat black it paints anyway. The
         hero used to live down here too, which is why it could never compose
@@ -354,6 +355,7 @@ function App() {
               file={splat.file}
               className="w-full h-full"
               headPosition={headTrackingActive ? headPosition : null}
+              frontFacing={hasArMesh}
             />
           ) : (
           /* Backdrop for the empty state only: the flat canon ground. A splat or mesh still renders against true #000, which
@@ -363,20 +365,11 @@ function App() {
         </Suspense>
       </div>
 
-      {/*
-        Overlay UI. `100dvh` as well as `h-screen`: on a phone `100vh` is the viewport with
-        the browser toolbar retracted, so a footer pinned to the bottom of it sits under the
-        toolbar until the page is scrolled — and this page does not scroll. The inline style
-        wins where `dvh` is supported and is dropped where it is not, leaving `h-screen`.
-      */}
-      <div
-        className="relative z-10 flex flex-col h-screen pointer-events-none"
-        style={{ height: '100dvh' }}
-      >
+      <div className="pointer-events-none relative z-10 flex h-full flex-col">
         <TopBar
           isXREnabled={headTrackingActive}
           setIsXREnabled={setIsXREnabled}
-          showHeadTracking={!meshActive}
+          showHeadTracking={splatActive}
           showControls={showControls}
           setShowControls={setShowControls}
           headPosition={headPosition}
@@ -384,7 +377,7 @@ function App() {
           serverTarget={serverTarget}
         />
         {hasArMesh && (
-          <div className="absolute right-3 top-28 flex flex-wrap justify-end gap-2 text-xs sm:top-20">
+          <div className="viewer-asset-actions absolute flex flex-wrap justify-end gap-2 text-xs">
             <button
               type="button"
               onClick={() => { setLoadError(null); setShowArMesh((show) => !show); }}
@@ -449,8 +442,7 @@ function App() {
             `justify-center` on this row. Centring by alignment clips the TOP of
             anything taller than the scroll container — the overflow lands above
             the scroll origin, out of reach — which made the valve one-way: on a
-            360x640 phone, with the header's logo row and the footer taking their
-            share, the first line of the headline was gone and could not be
+            360x640 phone, with earlier fixed page chrome taking up space, the first line of the headline was gone and could not be
             scrolled to. Auto margins centre when there is room and sit at the
             top edge when there is not.
           */
@@ -521,7 +513,7 @@ function App() {
                 {/*
                   Buy / Download, under the steps: the hero is what a visitor reads, and
                   most visitors have no server of their own yet. Hidden below `sm` with
-                  the steps — the footer carries both links on every screen.
+                  the steps. Both links are available in More.
                 */}
                 <CompanionCallouts variant="hero" />
               </div>
@@ -532,7 +524,6 @@ function App() {
         )}
         </main>
 
-        <SiteFooter />
       </div>
     </div>
   );

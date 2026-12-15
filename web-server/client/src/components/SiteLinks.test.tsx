@@ -2,7 +2,7 @@ import React from 'react';
 // Imported per-suite, as in TopBar.test.tsx: this repo has no src/setupTests.ts.
 import '@testing-library/jest-dom';
 import { render, screen } from '@testing-library/react';
-import { BrandLink, CompanionCallouts, SiteFooter } from './SiteLinks';
+import { BrandLink, CompanionCallouts, SiteMenuLinks } from './SiteLinks';
 import { BUY_LABEL, BUY_URL, DOCS_URL, DOWNLOAD_LABEL, DOWNLOAD_URL, SITE_URL } from '../siteLinks';
 
 /**
@@ -61,10 +61,10 @@ describe('pointer events under the HUD overlay', () => {
     expect(effectivePointerEvents(screen.getByRole('link', { name: /companion intelligence home/i }))).toBe('auto');
   });
 
-  it('every footer link takes mouse clicks', () => {
+  it('every menu link takes mouse clicks', () => {
     render(
       <InOverlay>
-        <SiteFooter />
+        <SiteMenuLinks />
       </InOverlay>,
     );
     const links = screen.getAllByRole('link');
@@ -84,24 +84,24 @@ describe('pointer events under the HUD overlay', () => {
 });
 
 describe('destinations', () => {
-  it('footer and callouts link to the same places, Buy before Download in both', () => {
+  it('menu and callouts link to the same places, Buy before Download in both', () => {
     const { container } = render(
       <>
         <CompanionCallouts variant="hero" />
-        <SiteFooter />
+        <SiteMenuLinks />
       </>,
     );
     const order = (root: Element) =>
       Array.from(root.querySelectorAll('a'))
         .map((a) => a.getAttribute('href'))
         .filter((href) => href === BUY_URL || href === DOWNLOAD_URL);
-    const [callouts, footer] = Array.from(container.children);
+    const [callouts, menu] = Array.from(container.children);
     expect(order(callouts)).toEqual([BUY_URL, DOWNLOAD_URL]);
-    expect(order(footer)).toEqual([BUY_URL, DOWNLOAD_URL]);
+    expect(order(menu)).toEqual([BUY_URL, DOWNLOAD_URL]);
   });
 
-  it('the footer links home, to Core and Download, the docs, support, privacy and terms', () => {
-    render(<SiteFooter />);
+  it('the menu links home, to Core and Download, the docs, support, privacy and terms', () => {
+    render(<SiteMenuLinks />);
     expect(screen.getByRole('link', { name: 'Companion Intelligence' })).toHaveAttribute('href', SITE_URL);
     expect(screen.getByRole('link', { name: 'Shop Core Computers' })).toHaveAttribute('href', BUY_URL);
     expect(screen.getByRole('link', { name: 'Download Companion' })).toHaveAttribute('href', DOWNLOAD_URL);

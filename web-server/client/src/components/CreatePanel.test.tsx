@@ -5,6 +5,7 @@ import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CreatePanel from './CreatePanel';
 import { api } from '../api';
+import { SAME_ORIGIN, setApiTarget } from '../utils/apiTarget';
 
 /**
  * Half of this file is a regression test for the PRODUCT VIDEO, not for the UI.
@@ -80,11 +81,15 @@ const selectCarrying = (value: string) =>
   selects().find((s) => Array.from(s.options).some((o) => o.value === value));
 
 beforeEach(() => {
+  setApiTarget(SAME_ORIGIN);
   global.fetch = jest.fn() as unknown as typeof fetch;
   respondWith({ engines: WIRE_ENGINES });
 });
 
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  setApiTarget(null);
+  jest.restoreAllMocks();
+});
 
 let container: HTMLElement;
 

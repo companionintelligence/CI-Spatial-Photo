@@ -62,6 +62,9 @@ export interface OffAxisFrustumInput {
   halfWidth: number;
   /** Half the window's height, in world units. */
   halfHeight: number;
+  /** Optical centre offset of the fixed window, in world units. */
+  centerX?: number;
+  centerY?: number;
   /** Eye position in screen space. */
   eye: ScreenSpaceEye;
   near: number;
@@ -79,6 +82,8 @@ const NEAR_SAFETY = 0.9;
 export const computeOffAxisFrustum = ({
   halfWidth,
   halfHeight,
+  centerX = 0,
+  centerY = 0,
   eye,
   near,
   far,
@@ -88,10 +93,10 @@ export const computeOffAxisFrustum = ({
   const scale = n / z;
 
   return {
-    left: (-halfWidth - eye.x) * scale,
-    right: (halfWidth - eye.x) * scale,
-    bottom: (-halfHeight - eye.y) * scale,
-    top: (halfHeight - eye.y) * scale,
+    left: (centerX - halfWidth - eye.x) * scale,
+    right: (centerX + halfWidth - eye.x) * scale,
+    bottom: (centerY - halfHeight - eye.y) * scale,
+    top: (centerY + halfHeight - eye.y) * scale,
     near: n,
     far: Math.max(far, n * 1.001),
   };
