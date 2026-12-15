@@ -4,7 +4,7 @@ import React from 'react';
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import Gallery from './Gallery';
-import { getApiBase, Asset } from '../api';
+import { Asset } from '../api';
 
 /**
  * Driven through `global.fetch` rather than a mocked `api`, so the four states
@@ -27,8 +27,12 @@ const okBody = (body: unknown): Partial<Response> => ({
 
 beforeEach(() => {
   resolvers = [];
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: jest.fn(() => 'blob:protected-thumb') });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: jest.fn() });
   global.fetch = jest.fn(
-    () => new Promise<Response>((resolve) => resolvers.push((r) => resolve(r as Response))),
+    (url: string) => url.includes('/thumbnail')
+      ? Promise.resolve({ ok: true, blob: async () => new Blob(['image']) } as Response)
+      : new Promise<Response>((resolve) => resolvers.push((r) => resolve(r as Response))),
   ) as unknown as typeof fetch;
 });
 
@@ -44,7 +48,7 @@ const asset = (over: Partial<Asset> = {}): Asset => ({
   source_filenames: ['porch-1998.png'],
   temporal: false,
   formats: { ply: 'master.ply' },
-  thumbnail: 'thumb.webp',
+  thumbnail: null,
   share_url: 'https://example.test/v/a1',
   created_at: '2026-06-15T14:58:12Z',
   tags: [],
@@ -160,10 +164,8 @@ describe('Gallery cards', () => {
     //
     // The alt text says what the memory is of ("Preview of porch-1998"), not which
     // reconstruction engine made it: "sharp" read aloud is a model name, not a picture.
-    expect(screen.getByAltText('Preview of porch-1998')).toHaveAttribute(
-      'src',
-      `${getApiBase()}/api/v1/assets/withthumb/thumbnail`,
-    );
+    expect(await screen.findByAltText('Preview of porch-1998')).toHaveAttribute('src', 'blob:protected-thumb');
+    expect(global.fetch).toHaveBeenCalledWith('/api/v1/assets/withthumb/thumbnail', expect.objectContaining({ headers: {} }));
     // The card without a thumbnail renders no <img> at all, so nothing is announced twice.
     expect(screen.getAllByRole('img')).toHaveLength(1);
     expect(screen.getByText('mesh')).toBeInTheDocument();

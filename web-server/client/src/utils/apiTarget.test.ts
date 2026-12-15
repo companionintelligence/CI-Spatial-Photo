@@ -12,6 +12,7 @@ import {
   setApiTarget,
   subscribeApiTarget,
 } from './apiTarget';
+import { clearPortalSession, setPortalSession } from './portalSession';
 
 /*
   jsdom does not implement fetch, so there is no global `Response` to construct. These
@@ -50,6 +51,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearPortalSession();
+  jest.useRealTimers();
   Object.defineProperty(window, 'location', {
     configurable: true,
     writable: true,
@@ -195,6 +198,16 @@ describe('describeTarget inside the apps', () => {
 });
 
 describe('the store', () => {
+  it('returns to sign-in when a Portal bearer expires', () => {
+    jest.useFakeTimers();
+    setPortalSession('https://photo.example.test', 'signed', Date.now() + 1000);
+    expect(setApiTarget('https://photo.example.test', 'portal')).toBe(true);
+    expect(getApiTarget()).toBe('https://photo.example.test');
+
+    jest.advanceTimersByTime(1000);
+    expect(getApiTarget()).toBeNull();
+  });
+
   it('starts unconfigured, so the app asks instead of guessing', () => {
     // The deployed bundle is built with no REACT_APP_API_BASE precisely so this holds.
     expect(getApiTarget()).toBeNull();

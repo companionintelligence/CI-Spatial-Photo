@@ -27,7 +27,9 @@ class Principal(BaseModel):
 
     @property
     def owner_key(self) -> str:
-        return self.email or self.subject
+        # The same person may grant only `openid` in the viewer and `email` to an
+        # agent. Email can also change; the issuer's subject is the stable key.
+        return self.subject
 
 
 @lru_cache
@@ -61,7 +63,7 @@ def _verify(token: str, settings: Settings) -> Principal:
         claims = jwt.decode(
             token,
             signing_key.key,
-            algorithms=["RS256", "ES256"],
+            algorithms=["RS256", "ES256", "EdDSA"],
             audience=settings.companion_oidc_audience or None,
             issuer=settings.companion_oidc_issuer or None,
             options={"verify_aud": bool(settings.companion_oidc_audience)},
@@ -79,7 +81,7 @@ def _verify(token: str, settings: Settings) -> Principal:
 def principal_from_authorization(authorization: Optional[str], settings: Settings) -> Principal:
     """Resolve one HTTP caller; shared by REST dependencies and the MCP mount."""
     if settings.auth_disabled:
-        return Principal(subject="local-dev", email="dev@local")
+        return Principal(subject="dev@local", email="dev@local")
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing bearer token"

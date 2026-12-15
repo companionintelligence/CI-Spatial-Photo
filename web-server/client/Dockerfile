@@ -8,14 +8,12 @@ RUN npm ci --no-audit --no-fund
 COPY . .
 # API base is baked in at build time (CRA). Override with --build-arg REACT_APP_API_BASE=...
 #
-# The default is empty, which the bundle reads as "same origin": it asks the host that served
-# the page for /api/v1/... and /healthz, and nginx below passes those to the processing server
-# at API_UPSTREAM. That is what docker compose and a Hub install want, and it works from any
-# device that can open the viewer. It is NOT how photo.ci.computer is built: that bundle ships
-# with the variable UNSET so each visitor's browser asks which server to use
-# (src/utils/apiTarget.ts). Never build this image with http://localhost:8000: "localhost" is
+# The Hub image defaults to "prompt", so the viewer asks the person to sign in before
+# the first protected API request. Local docker compose passes an empty value, which
+# means same-origin and keeps the auth-disabled development flow one click shorter.
+# Never build this image with http://localhost:8000: "localhost" is
 # the visitor's own device, so every browser but the one on the server machine fails.
-ARG REACT_APP_API_BASE=
+ARG REACT_APP_API_BASE=prompt
 ENV REACT_APP_API_BASE=$REACT_APP_API_BASE
 RUN npm run build
 

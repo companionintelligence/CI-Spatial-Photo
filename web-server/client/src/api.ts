@@ -1,6 +1,7 @@
 // API client for the CI Photo Time Machine processing server.
 
 import { apiUrl, canUseManualCredentials, getApiBase, getApiTarget, localFetchOptions } from "./utils/apiTarget";
+import { portalAccessToken } from "./utils/portalSession";
 
 /**
  * Which server this browser talks to is a runtime choice, not a build-time one — the
@@ -201,7 +202,12 @@ export interface MemoryMedia {
 }
 
 function authHeaders(): Record<string, string> {
-  if (!canUseManualCredentials()) return {};
+  const target = getApiTarget();
+  if (target === null) return {};
+  if (!canUseManualCredentials()) {
+    const token = portalAccessToken(target);
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  }
   try {
     const token = localStorage.getItem("ci_token");
     return token ? { Authorization: `Bearer ${token}` } : {};
@@ -338,4 +344,11 @@ export async function fetchAssetAsFile(asset: Asset, format: string, signal?: Ab
   if (!res.ok) throw new Error(await res.text());
   const blob = await res.blob();
   return new File([blob], `model.${format}`, { type: blob.type });
+}
+
+/** An image element cannot attach a bearer; fetch its bytes and hand it a blob URL. */
+export async function fetchAssetThumbnail(id: string, signal?: AbortSignal): Promise<Blob> {
+  const res = await fetch(api.thumbnailUrl(id), requestInit({ signal }));
+  if (!res.ok) throw new Error(await res.text());
+  return res.blob();
 }

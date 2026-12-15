@@ -229,16 +229,23 @@ docker-compose.yml      Viewer + server stack
 | `COMPANION_OIDC_AUDIENCE` | Expected token audience | — |
 | `CI_MEMORY_MCP_URL` | Companion Memory MCP endpoint | — (memory off) |
 | `CI_MEMORY_MCP_TOKEN` | Full-authority Memory API key for MCP reads and writes | — (memory off) |
-| `CI_MEMORY_OWNER` | Photo principal allowed to use that key when auth is on | — (memory off when auth is on) |
+| `CI_MEMORY_OWNER` | Portal subject (`sub`) allowed to use that Memory key when auth is on | — (memory off when auth is on) |
 | `DEFAULT_ENGINE` | Engine when none requested | `triposplat` |
 | `SHARP_ENABLE_RESEARCH` | Enable the non‑commercial SHARP engine | `0` |
 | `DEPTH_MODEL` / `DEPTH_VIDEO_MODEL` | Default checkpoint for the depth engines | `depth-anything-v2-small` |
 | `DEPTH_ALLOW_NONCOMMERCIAL` | Unlock the CC‑BY‑NC / Apple‑research depth weights | `0` |
 | `DEPTH_AUTO_ROUTE` | Let the depth engines join automatic routing | `0` |
 | `MCP_ALLOWED_HOSTS` | Hostnames `/mcp` may be reached by, behind a proxy | — (loopback only) |
-| `REACT_APP_API_BASE` | *Viewer* build-time server address. Unset ships a bundle that asks; empty means same origin | — (asks on first run); empty in the Docker image |
+| `REACT_APP_API_BASE` | *Viewer* build-time server address. `prompt` asks for Portal sign-in; empty means same origin for local auth-disabled compose | `prompt` in the Hub viewer image; empty in local compose |
 | `API_UPSTREAM` | *Viewer image* runtime: where its nginx sends `/api/` and `/healthz` (`scheme://host:port`, no path) | `http://server:8000` |
 | `ASSET_DIR` | Where assets/jobs are persisted | `./data/assets` |
+
+With `AUTH_DISABLED=0`, the viewer uses Portal device approval, forwards the resulting
+bearer only to the selected processing server, and fetches protected models and thumbnails
+with that bearer. The bearer stays in memory; reload or expiry asks for approval again.
+The Hub viewer reaches Portal through the processing server's fixed, same-origin
+`/api/v1/portal/*` relay, using `COMPANION_OIDC_ISSUER` as the bare Portal origin.
+Share links require the recipient to sign in and have access to the asset's owner account.
 
 The depth engines have several more tuning knobs (field of view, depth range, splat budget,
 frame sampling) — see [docs/DEPTH-ENGINES.md](docs/DEPTH-ENGINES.md#configuration).
