@@ -11,6 +11,8 @@ import {
 } from '../utils/apiTarget';
 import { NativeShell, nativeShell } from '../utils/nativeShell';
 import { DOCS_URL, HOSTED_VIEWER_HOST } from '../siteLinks';
+import { canDiscoverPortalBackend } from '../utils/portalDiscovery';
+import PortalServerConnect from './PortalServerConnect';
 import { CompanionCallouts } from './SiteLinks';
 
 /**
@@ -80,21 +82,21 @@ interface ServerFormProps {
   /** Pre-fill, for the "change it later" case. */
   initialValue?: string;
   onConnected: () => void;
-  /** Rendered under the buttons; the setup card and the panel want different things. */
-  footer?: React.ReactNode;
   autoFocus?: boolean;
 }
 
 const ServerForm: React.FC<ServerFormProps> = ({
   initialValue = '',
   onConnected,
-  footer,
   autoFocus,
 }) => {
   const [value, setValue] = useState(initialValue);
   const [probing, setProbing] = useState(false);
   const [result, setResult] = useState<ProbeResult | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const probeRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => probeRef.current?.abort(), []);
 
   /*
     Preview the caveats as they type, not after they submit. `describeTarget` needs a
@@ -117,9 +119,13 @@ const ServerForm: React.FC<ServerFormProps> = ({
   }, [autoFocus]);
 
   const connect = async (raw: string) => {
+    probeRef.current?.abort();
+    const attempt = new AbortController();
+    probeRef.current = attempt;
     setProbing(true);
     setResult(null);
-    const probe = await probeServer(raw);
+    const probe = await probeServer(raw, { signal: attempt.signal });
+    if (attempt.signal.aborted) return;
     setProbing(false);
     setResult(probe);
     if (probe.code === 'origin_not_configured') setSameHostUnavailable(true);
@@ -221,11 +227,33 @@ const ServerForm: React.FC<ServerFormProps> = ({
           </p>
         ))}
       </div>
-
-      {footer}
     </form>
   );
 };
+
+function ServerConnection({ footer, autoFocus, ...props }: ServerFormProps & { footer?: React.ReactNode }) {
+  const [portalActive, setPortalActive] = useState(false);
+  const hasPortal = canDiscoverPortalBackend();
+
+  return (
+    <div className="space-y-4">
+      {hasPortal && (
+        <PortalServerConnect active={portalActive} setActive={setPortalActive} onConnected={props.onConnected} />
+      )}
+      {!portalActive && (
+        <>
+          {hasPortal && (
+            <p className="flex items-center gap-3 text-xs text-gray-400 before:h-px before:flex-1 before:bg-gray-700 after:h-px after:flex-1 after:bg-gray-700">
+              or enter an address
+            </p>
+          )}
+          <ServerForm {...props} autoFocus={autoFocus && !hasPortal} />
+          {footer}
+        </>
+      )}
+    </div>
+  );
+}
 
 /**
  * The first-run screen: shown instead of the app when no server is configured.
@@ -247,7 +275,11 @@ const ServerForm: React.FC<ServerFormProps> = ({
 export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boolean }> = ({
   onConnected,
   sharedLink = false,
-}) => (
+}) => {
+  const shell = nativeShell();
+  const hasPortal = canDiscoverPortalBackend();
+  const onPhone = shell === 'ios' || shell === 'android';
+  return (
   /*
     `m-auto` on the card, not `items-center` on the row. Centring with align-items clips the
     TOP of anything taller than its scroll container — the overflow goes above the scroll
@@ -274,22 +306,19 @@ export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boole
       )}
 
       <p className="mb-4 text-xs leading-relaxed text-gray-400">
-        {nativeShell() === null
-          ? 'Photos are turned into 3D on a machine you control — this page is static and never ' +
-            'handles them. Give it the address of your Photo Time Machine server and it is ' +
-            'remembered in this browser only.'
-          : 'Photos are turned into 3D on a machine you control — this app never handles them. ' +
-            'Give it the address of your Photo Time Machine server and it is remembered in this ' +
-            'app only.'}
+        {hasPortal
+          ? 'Find your paired Companion Hub with CI Portal or enter a server address.'
+          : 'Enter the address of the machine that processes your photos and video.'}{' '}
+        The server address is remembered in this {shell ? 'app' : 'browser'} only.
       </p>
 
-      <ServerForm
+      <ServerConnection
         onConnected={onConnected}
-        autoFocus
+        autoFocus={!onPhone}
         footer={
           <div className="space-y-3 border-t border-gray-800 pt-3">
             <p className="text-xs leading-snug text-gray-400">
-              {nativeShell() === 'android' ? (
+              {onPhone ? (
                 /*
                   "This machine" is not offered here (presetsFor), so the copy that points at it
                   says what to type instead. The app allows plain HTTP, so an address on the
@@ -322,7 +351,8 @@ export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boole
       />
     </div>
   </div>
-);
+  );
+};
 
 /**
  * The change-it-later popover, opened from the TopBar.
@@ -357,7 +387,7 @@ export const ServerPanel: React.FC<{ target: string; onClose: () => void }> = ({
       )}
 
       {editing ? (
-        <ServerForm
+        <ServerConnection
           initialValue={target === SAME_ORIGIN ? '' : target}
           autoFocus
           onConnected={() => {

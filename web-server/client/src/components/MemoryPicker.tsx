@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api, waitForJob, MemoryMedia, Job } from "../api";
+import { getApiTarget } from "../utils/apiTarget";
 import { jobStatusLine } from "../jobStatus";
 
 interface MemoryPickerProps {
@@ -25,9 +26,11 @@ const MemoryPicker: React.FC<MemoryPickerProps> = ({ onCreated }) => {
   }, [type]);
 
   const create = async (ref: string) => {
+    const target = getApiTarget();
     setJob(null);
     try {
       const created = await api.createJob({ memoryRefs: [ref] });
+      if (getApiTarget() !== target) return;
       const done = await waitForJob(created.job_id, setJob);
       if (done.status === "done" && done.asset_id) onCreated(done.asset_id);
     } catch {

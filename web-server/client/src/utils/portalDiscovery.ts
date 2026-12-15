@@ -1,0 +1,185 @@
+import { nativeShell } from './nativeShell';
+
+const PORTAL_ORIGIN = 'https://hub.ci.computer';
+const CLIENT_ID = 'ci-photo-time-machine';
+const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+const REQUEST_TIMEOUT_MS = 12000;
+const PHOTO_WEB_ORIGINS = new Set([
+  'https://photo.ci.computer',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+]);
+
+export interface PortalSignIn {
+  code: string;
+  deviceCode: string;
+  verificationUrl: string;
+  expiresAt: number;
+  intervalMs: number;
+}
+
+export interface PortalBackend {
+  url: string;
+  name: string;
+  reach: 'public' | 'tailnet';
+}
+
+export interface PortalBackends {
+  servers: PortalBackend[];
+  localOnly: number;
+}
+
+export function canDiscoverPortalBackend(): boolean {
+  return typeof window !== 'undefined' &&
+    (nativeShell() !== null || PHOTO_WEB_ORIGINS.has(window.location.origin));
+}
+
+async function portalRequest(path: string, init: RequestInit, signal: AbortSignal) {
+  const request = new AbortController();
+  const abort = () => request.abort();
+  signal.addEventListener('abort', abort, { once: true });
+  if (signal.aborted) abort();
+  const timeout = window.setTimeout(abort, REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(new URL(path, PORTAL_ORIGIN), {
+      ...init,
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      signal: request.signal,
+    });
+    return { ok: response.ok, body: await response.json().catch(() => null) };
+  } finally {
+    window.clearTimeout(timeout);
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+function devicePost(path: string, values: Record<string, string>, signal: AbortSignal) {
+  return portalRequest(`/api/auth/device/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...values, client_id: CLIENT_ID }),
+  }, signal);
+}
+
+const positiveNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+export async function startPortalSignIn(signal: AbortSignal): Promise<PortalSignIn> {
+  const shell = nativeShell();
+  const platform = shell === 'ios' ? 'iOS' : shell === 'android' ? 'Android' : shell === 'desktop' ? 'Desktop' : 'Web browser';
+  const { ok, body } = await devicePost('code', {
+    scope: 'openid',
+    device_name: 'Photo Time Machine',
+    device_platform: platform,
+  }, signal);
+
+  if (!ok && body?.error === 'invalid_client') {
+    throw new Error('CI Portal sign-in is not available for Photo Time Machine yet. You can enter the server address instead.');
+  }
+  if (!ok || typeof body?.device_code !== 'string' || !body.device_code ||
+      typeof body.user_code !== 'string' || !/^[A-Z]{4}-?[A-Z]{4}$/.test(body.user_code) ||
+      !positiveNumber(body.expires_in)) {
+    throw new Error('CI Portal could not start sign-in. Try again in a moment.');
+  }
+
+  const code = body.user_code.replace('-', '').replace(/^(....)/, '$1-');
+  const url = new URL('/device', PORTAL_ORIGIN);
+  url.searchParams.set('user_code', body.user_code);
+  return {
+    code,
+    deviceCode: body.device_code,
+    verificationUrl: url.href,
+    expiresAt: Date.now() + body.expires_in * 1000,
+    intervalMs: positiveNumber(body.interval) ? body.interval * 1000 : 5000,
+  };
+}
+
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const finish = () => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    };
+    const abort = () => {
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      reject(new DOMException('Sign-in cancelled', 'AbortError'));
+    };
+    const timer = window.setTimeout(finish, ms);
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+  });
+}
+
+export async function waitForPortalApproval(signIn: PortalSignIn, signal: AbortSignal): Promise<string> {
+  let interval = signIn.intervalMs;
+  while (Date.now() < signIn.expiresAt) {
+    await delay(Math.min(interval, signIn.expiresAt - Date.now()), signal);
+    if (Date.now() >= signIn.expiresAt) break;
+
+    let result;
+    try {
+      result = await devicePost('token', {
+        grant_type: DEVICE_GRANT,
+        device_code: signIn.deviceCode,
+      }, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      // RFC 8628 requires lowering the poll frequency after a connection timeout.
+      interval = Math.max(interval, Math.min(interval * 2, 30000));
+      continue;
+    }
+
+    const { ok, body } = result;
+    if (ok && typeof body?.access_token === 'string' && body.access_token) return body.access_token;
+    if (body?.error === 'authorization_pending') continue;
+    if (body?.error === 'slow_down') {
+      interval += 5000;
+      continue;
+    }
+    if (body?.error === 'expired_token') break;
+    if (body?.error === 'access_denied') throw new Error('CI Portal sign-in was declined.');
+    throw new Error('CI Portal could not complete sign-in. Start a new sign-in to try again.');
+  }
+  throw new Error('The sign-in code expired. Start a new sign-in to try again.');
+}
+
+export function parsePortalBackends(value: unknown): PortalBackends {
+  if (!Array.isArray(value)) throw new Error('CI Portal returned an unexpected server list.');
+
+  const servers = new Map<string, PortalBackend>();
+  let localOnly = 0;
+  for (const entry of value) {
+    if (!entry || typeof entry.url !== 'string' || typeof entry.deviceName !== 'string') continue;
+    if (entry.reach === 'this-machine') {
+      localOnly += 1;
+      continue;
+    }
+
+    if (entry.reach !== 'public' && entry.reach !== 'tailnet') continue;
+    try {
+      const endpoint = new URL(entry.url);
+      if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== '/') continue;
+      if (endpoint.protocol !== 'https:' && !(entry.reach === 'tailnet' && endpoint.protocol === 'http:')) continue;
+
+      servers.set(endpoint.origin, {
+        url: endpoint.origin,
+        name: entry.deviceName.trim() || endpoint.hostname,
+        reach: entry.reach,
+      });
+    } catch {
+      // Skip an entry that cannot name a server.
+    }
+  }
+  return { servers: Array.from(servers.values()), localOnly };
+}
+
+export async function findPortalBackends(token: string, signal: AbortSignal): Promise<PortalBackends> {
+  const { ok, body } = await portalRequest(`/api/users/me/apps?slug=${CLIENT_ID}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  }, signal);
+  if (!ok) throw new Error('CI Portal could not list your Photo Time Machine servers. Try signing in again.');
+  return parsePortalBackends(body?.apps);
+}
