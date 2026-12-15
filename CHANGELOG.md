@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows
   even when an operator enables the model.
 - Photo and video depth jobs export a textured GLB alongside the splat when the depth map
   supports a mesh. The same share link opens both views, with the mesh selected on iPhone and iPad.
+  On those devices, **AR facing** turns the mesh before Quick Look opens.
 - Apple Depth Pro 2 Small can be selected on a separate research server with the optional runtime
   and a research-only opt-in. Video jobs use Apple's temporal inference.
 - **Desktop and Android apps, as pre-releases.** The viewer as a Tauri 2 app for Windows, macOS

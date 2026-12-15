@@ -37,6 +37,9 @@ surface. On iPhone and iPad, the shared link opens the mesh directly. **View in 
 compatible browsers and opens WebXR or iOS Quick Look. Use **Open splat** to return to the Gaussian
 view, or **Download GLB** to save the mesh. WebXR requires a secure origin.
 
+On iPhone and iPad, use **AR facing** before **View in AR** to turn a photo mesh left or right.
+**Default** restores its starting direction.
+
 ### Top bar elements (`components/TopBar.tsx`)
 
 | # | Element | Type | Behavior | Technical notes |

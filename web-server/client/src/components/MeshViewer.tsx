@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { isIOSLike } from "../utils/webxrSession";
 
 // Lightweight wrapper around Google's <model-viewer> web component for glTF/GLB meshes.
 // Loaded lazily so the splat path (Spark) has no dependency on it. Gives free mobile AR
@@ -13,6 +14,14 @@ interface MeshViewerProps {
   alt?: string;
 }
 
+const FACING_ANGLES = [-90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 180];
+
+function facingLabel(angle: number): string {
+  if (angle === 0) return "Default";
+  if (angle === 180) return "Turn around";
+  return `${Math.abs(angle)}° ${angle < 0 ? "left" : "right"}`;
+}
+
 const MeshViewer: React.FC<MeshViewerProps> = ({
   src,
   className,
@@ -22,6 +31,8 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
 }) => {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
+  const [arFacing, setArFacing] = useState(0);
+  const canAdjustFacing = relief && isIOSLike();
   const model = useRef<HTMLElement | null>(null);
   const handleError = useCallback(() => setError(true), []);
   const attachModel = useCallback((element: HTMLElement | null) => {
@@ -52,12 +63,16 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
     );
   }
 
-  return React.createElement("model-viewer", {
+  const viewer = React.createElement("model-viewer", {
+    // Load the selected angle with the mesh. Changing orientation on a loaded
+    // model invokes model-viewer's WebXR updater before an AR scene exists.
+    key: canAdjustFacing ? arFacing : undefined,
     ref: attachModel,
     src,
     poster,
     alt,
     "camera-controls": true,
+    orientation: canAdjustFacing ? `0deg 0deg ${arFacing}deg` : undefined,
     "camera-orbit": relief ? "0deg 90deg auto" : undefined,
     "min-camera-orbit": relief ? "-50deg 45deg auto" : undefined,
     "max-camera-orbit": relief ? "50deg 135deg auto" : undefined,
@@ -73,6 +88,24 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
   >
     View in AR
   </button>);
+
+  return (
+    <>
+      {viewer}
+      {canAdjustFacing && (
+        <label className="absolute bottom-36 left-4 flex items-center gap-2 rounded border border-gray-600 bg-ground px-2 py-1.5 text-xs text-white sm:bottom-16">
+          AR facing
+          <select
+            value={arFacing}
+            onChange={(event) => setArFacing(Number(event.target.value))}
+            className="rounded bg-gray-800 px-1.5 py-1 text-white"
+          >
+            {FACING_ANGLES.map((angle) => <option key={angle} value={angle}>{facingLabel(angle)}</option>)}
+          </select>
+        </label>
+      )}
+    </>
+  );
 };
 
 export default MeshViewer;
