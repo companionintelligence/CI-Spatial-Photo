@@ -37,6 +37,10 @@ jobs:
         run: pip install -e ".[mcp,dev]"
       - name: Test
         run: pytest -q
+      - name: Summarize server evidence
+        run: |
+          printf '### Server evidence\n\nCommit `%s`. Server tests passed with the MCP extra installed.\n' \
+            "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
 
   client-build:
     name: Client build (react-scripts)
@@ -68,3 +72,7 @@ jobs:
       - name: Test the Worker and the build scripts
         working-directory: .
         run: npm test
+      - name: Summarize viewer evidence
+        run: |
+          printf '### Viewer evidence\n\nCommit `%s`. Client tests and build, Worker tests, and build-script tests passed.\n' \
+            "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
