@@ -171,8 +171,17 @@ checkpoint that produced the asset. "Made with `depth-image`" is not reproducibl
 the Small and Large Depth Anything checkpoints give visibly different geometry from the same
 photo. The id also appears in `tags`.
 
-Note: asset *metadata* reads are not owner-restricted — that is what makes `/view/:assetId`
-share links work for recipients. Treat asset ids as unguessable capability URLs.
+On an authenticated Hub, the asset ID identifies a library item. A recipient needs a separate
+postcard link from the owner.
+
+### `POST /assets/{asset_id}/shares?days=7` — issue a guest link
+
+The owner can create a 1-, 7-, or 30-day link and revoke it with
+`DELETE /assets/{asset_id}/shares/{share_id}`. With `POSTCARD_VIEWER_ORIGIN` set, the link opens
+that viewer. Its fragment holds the capability and the Hub origin. The viewer sends the
+capability in `X-Postcard-Key` to `GET /shared/{asset_id}` and
+`GET /shared/{asset_id}/file?format=…`. The server scopes the key to that asset and checks
+expiry and revocation on every request.
 
 ### `GET /assets/{asset_id}/file?format=…` — download an artifact
 
@@ -279,6 +288,7 @@ Every setting is an environment variable (see [`.env.example`](../.env.example))
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `PUBLIC_BASE_URL` | `http://localhost:3000` | Base for `share_url` generation. |
+| `POSTCARD_VIEWER_ORIGIN` | — | Optional HTTPS viewer origin for guest links. The Hub API stays at `PUBLIC_BASE_URL`. |
 | `AUTH_DISABLED` | `1` | `1` = local dev principal; `0` = require Companion OIDC. |
 | `COMPANION_OIDC_ISSUER` / `COMPANION_OIDC_AUDIENCE` | — | OIDC verification parameters. |
 | `CI_MEMORY_MCP_URL` | — | Companion memory MCP endpoint; empty disables memory. |

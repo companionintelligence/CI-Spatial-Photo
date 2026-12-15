@@ -27,6 +27,7 @@ os.environ["ASSET_DIR"] = tempfile.mkdtemp(prefix="ptm-test-")
 # Auth and Companion memory off. Both are tested explicitly, via Settings(...) and
 # FastAPI dependency overrides, rather than by whatever the host happens to have.
 os.environ["AUTH_DISABLED"] = "1"
+os.environ["POSTCARD_VIEWER_ORIGIN"] = ""
 os.environ["CI_MEMORY_MCP_URL"] = ""
 os.environ["CI_MEMORY_GRAPHQL_URL"] = ""
 os.environ["CI_MEMORY_TOKEN"] = ""

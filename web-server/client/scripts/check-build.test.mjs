@@ -14,7 +14,7 @@ import {
   noscriptBlock,
   pngSize,
 } from './check-build.mjs';
-import { injectGa } from './postbuild.mjs';
+import { gaInitSource, injectGa } from './postbuild.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -100,7 +100,7 @@ describe('checkBuild', () => {
     assert.deepEqual(checkBuild(dir), []);
     const html = readFileSync(join(dir, 'index.html'), 'utf8');
     writeFileSync(join(dir, 'index.html'), injectGa(html, 'G-TEST123456'));
-    writeFileSync(join(dir, 'ga-init.js'), "gtag('config','G-TEST123456',{page_path:'/view/:id'})");
+    writeFileSync(join(dir, 'ga-init.js'), gaInitSource('G-TEST123456'));
     assert.deepEqual(checkBuild(dir), []);
   });
 
@@ -130,8 +130,8 @@ describe('checkBuild', () => {
   it('fails on a doubled GA tag, or an init file with no tag', () => {
     const html = readFileSync(join(dir, 'index.html'), 'utf8');
     const once = injectGa(html, 'G-TEST123456');
-    writeFileSync(join(dir, 'ga-init.js'), "gtag('config','G-TEST123456',{page_path:'/view/:id'})");
-    writeFileSync(join(dir, 'index.html'), once.replace('</head>', '<script async src="https://www.googletagmanager.com/gtag/js?id=G-TEST123456"></script></head>'));
+    writeFileSync(join(dir, 'ga-init.js'), gaInitSource('G-TEST123456'));
+    writeFileSync(join(dir, 'index.html'), once.replace('</head>', '<script src="/ga-init.js"></script></head>'));
     assert.ok(checkBuild(dir).some((f) => f.includes('appears 2 times')));
     writeFileSync(join(dir, 'index.html'), html);
     assert.ok(checkBuild(dir).some((f) => f.includes('ga-init.js is present')));

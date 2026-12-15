@@ -159,7 +159,7 @@ def build_mcp(jobs: JobManager, store: Store, settings: Settings):
         share_id, token, expires = store.create_share(asset_id, timedelta(days=days))
         return {
             "share_id": share_id, "expires_at": expires.isoformat(),
-            "url": f"{settings.share_url(asset_id)}#share={share_id}.{token}",
+            "url": settings.postcard_url(asset_id, f"{share_id}.{token}"),
         }
 
     return mcp

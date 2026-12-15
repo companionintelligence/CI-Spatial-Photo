@@ -139,18 +139,12 @@ Two things travel with every deploy so that "what is live?" has an answer:
 repository variable of that name in the workflow (Settings → Secrets and variables →
 Actions → **Variables**), or an exported shell variable for `npm run deploy`. It is never
 committed, and unset means no analytics tag at all. The tag is injected by
-`web-server/client/scripts/postbuild.mjs` (idempotent, so a rebuild never doubles it), and
-the page path it reports redacts the asset id of a share link to `/view/:id`.
+`web-server/client/scripts/postbuild.mjs`. Direct postcard visits at `/view/<assetId>`
+skip the Google Analytics loader.
 
-> **One setting lives in Google, not in this repo, and it matters for that promise.** The
-> redaction covers the page view sent when the page loads. The viewer also rewrites the
-> address bar to `/view/<assetId>` (a `history.replaceState`, no reload) when you create or
-> open a memory, and a GA4 web stream with **Enhanced measurement → Page changes based on
-> browser history events** switched on (it is on by default) may send a page view for that
-> change with the real URL. The asset link is a capability link, so turn that option **off**
-> for this property: Admin → Data streams → the web stream → Enhanced measurement → the gear
-> on *Page views* → untick it. The first page view is still counted. This could not be
-> checked from the repo, because the setting is delivered by the property, not the tag.
+Turn off **Enhanced measurement → Page changes based on browser history events** in
+the GA4 web stream. The viewer can open a library item by changing the history URL
+after a visit begins on Explore.
 
 ### Verify
 

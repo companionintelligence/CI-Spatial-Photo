@@ -11,9 +11,10 @@ stage, and jobs interrupted by a server restart can be retried with their origin
 
 **Save postcard** saves a title, story, opening angle, and cover in the Hub library. For a
 panorama it also saves the original 2:1 image, so the scene can reopen on another device. **Share**
-creates a one-, seven-, or thirty-day link. **Manage links** revokes access through that link.
-Set the Hub's public base URL to its reachable viewer address. People opening a LAN or Private VPN
-link need access to that network. For a GLB scene use **Send AR to phone** on desktop or
+creates a one-, seven-, or thirty-day link when you choose **Create share link**. **Manage links**
+revokes access through that link. Recipients on the public web can open a hosted postcard in a
+browser without a CI account. People opening a LAN or Private VPN link need access to that
+network. For a GLB scene use **Send AR to phone** on desktop or
 **Place in your room** on a compatible phone. Hosted installations require account authentication
 for private libraries shared between multiple users.
 
@@ -406,29 +407,17 @@ screenshots.
 
 ## 8. Sharing & the `/view/:assetId` deep link
 
-![Share view as a recipient sees it](images/09-share-view.png)
+Open a saved photo or scene, choose **Share**, select when the link should expire, and choose
+**Create share link**. Use **Copy link** or your device's share menu to send it. The link opens
+the selected postcard at its saved angle. On a Portal-authenticated Hub, a bare
+`/view/<asset_id>` address requires the owner's session.
 
-Every asset's address is a capability URL: `PUBLIC_BASE_URL/view/<asset_id>`.
-
-1. **Copy link** (share footer) puts it on the clipboard.
-2. A recipient opening it gets the full viewer with that asset pre-loaded (the SPA serves
-   `index.html` for `/view/*`; the app fetches metadata + the smallest artifact and renders).
-3. The recipient can orbit, enable XR, and explore — no login required when the server allows
-   anonymous reads (`AUTH_DISABLED=1`); with Companion OIDC enabled, viewers authenticate first.
-
-```mermaid
-sequenceDiagram
-    participant R as Recipient browser
-    participant V as Viewer host (SPA)
-    participant S as Processing server
-    R->>V: GET /view/a_7989c36d…
-    V-->>R: index.html (SPA fallback route)
-    R->>S: GET /api/v1/assets/a_7989c36d…
-    S-->>R: metadata {kind, formats, thumbnail}
-    R->>S: GET /assets/a_7989c36d…/file?format=spz
-    S-->>R: 3D asset (compressed)
-    R->>R: Spark renders; orbit/XR available
-```
+To share outside your network with a supported public viewer, set `POSTCARD_VIEWER_ORIGIN` to
+its HTTPS origin and `PUBLIC_BASE_URL` to the Hub's reachable HTTPS origin. For installations
+behind Hub login, allow the `/api/v1/shared` prefix through the edge, including the browser's
+preflight. These endpoints require the postcard key for both metadata and the image or model.
+The regular library and edit routes continue to require Portal authentication. Leave
+`POSTCARD_VIEWER_ORIGIN` empty to issue links that open the Hub's own viewer.
 
 ---
 

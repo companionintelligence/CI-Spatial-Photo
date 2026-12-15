@@ -19,14 +19,9 @@
  *   - It is idempotent. The block is fenced by markers and removed before it is written
  *     again, so running this twice — or on a build that already has the tag — leaves one
  *     tag, not two.
- *   - The page view it sends never carries the asset id. A share link is /view/:assetId,
- *     and the page's own promise is that nothing about your memories leaves for a third
- *     party; the init reports the path as /view/:id. That covers the load-time page view
- *     only. The app later rewrites the address bar to /view/<assetId> with replaceState
- *     (App.tsx loadAsset), and a GA4 property with Enhanced measurement's "Page changes
- *     based on browser history events" on may report that change with the real URL — a
- *     property setting, not something the tag can switch off. docs/DEPLOY-CLOUDFLARE.md
- *     says to turn it off; it is the one part of this promise that lives outside the repo.
+ *   - Direct postcard visits never load Google's script. A viewer already open on the
+ *     home page can navigate to a scene with browser history. Disable history-based
+ *     page changes in GA4 as documented in docs/DEPLOY-CLOUDFLARE.md.
  *   - The tag is `async` and the init only pushes onto window.dataLayer, so a blocked or
  *     unreachable googletagmanager.com costs the page nothing.
  */
@@ -55,14 +50,9 @@ export function stripGa(html) {
   return html.slice(0, start) + html.slice(end + GA_END.length);
 }
 
-/** The block that goes in <head>: Google's loader, then our init. */
-export function gaBlock(id) {
-  return (
-    `${GA_START}` +
-    `<script async src="https://www.googletagmanager.com/gtag/js?id=${id}"></script>` +
-    `<script src="/${GA_INIT_FILE}"></script>` +
-    `${GA_END}`
-  );
+/** Only the first-party initializer belongs in the app shell. */
+export function gaBlock() {
+  return `${GA_START}<script src="/${GA_INIT_FILE}"></script>${GA_END}`;
 }
 
 /** Put the GA block just before </head>, after stripping any earlier one. */
@@ -70,18 +60,22 @@ export function injectGa(html, id) {
   const clean = stripGa(html);
   if (!id) return clean;
   if (!clean.includes('</head>')) throw new Error('index.html has no </head> to inject into');
-  return clean.replace('</head>', `${gaBlock(id)}</head>`);
+  return clean.replace('</head>', `${gaBlock()}</head>`);
 }
 
 /** The contents of ga-init.js for an ID. */
 export function gaInitSource(id) {
   return (
-    `window.dataLayer=window.dataLayer||[];\n` +
-    `function gtag(){dataLayer.push(arguments);}\n` +
-    `gtag('js',new Date());\n` +
-    `// A share link carries an asset id in its path; that is not Google's to have.\n` +
-    `var p=location.pathname.replace(/^\\/view\\/[^/]+/,'/view/:id');\n` +
-    `gtag('config','${id}',{page_path:p,page_location:location.origin+p});\n`
+    `if (!location.pathname.startsWith('/view/')) {\n` +
+    `  window.dataLayer=window.dataLayer||[];\n` +
+    `  function gtag(){window.dataLayer.push(arguments);}\n` +
+    `  gtag('js',new Date());\n` +
+    `  gtag('config','${id}',{page_path:location.pathname,page_location:location.origin+location.pathname});\n` +
+    `  var loader=document.createElement('script');\n` +
+    `  loader.async=true;\n` +
+    `  loader.src='https://www.googletagmanager.com/gtag/js?id=${id}';\n` +
+    `  document.head.append(loader);\n` +
+    `}\n`
   );
 }
 

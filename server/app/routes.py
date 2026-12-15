@@ -269,10 +269,31 @@ def _readable_asset(
 @router.get("/assets/{asset_id}")
 def get_asset(access: tuple[Asset, bool] = Depends(_readable_asset)):
     asset, guest = access
+    return _asset_response(asset, guest)
+
+
+def _asset_response(asset: Asset, guest: bool) -> JSONResponse:
     data = asset.model_dump(mode="json")
     if guest:
         data.update(owner="", source_filenames=[], source_memory_refs=[], memory_id=None, share_url="")
     return JSONResponse(data, headers={"Cache-Control": "private, no-store"})
+
+
+def _shared_asset(
+    asset_id: str, request: Request, x_postcard_key: Optional[str] = Header(default=None),
+) -> Asset:
+    store = _store(request)
+    if x_postcard_key and store.accepts_share(asset_id, x_postcard_key):
+        asset = store.get_asset(asset_id)
+        if asset:
+            return asset
+    raise HTTPException(404, "This postcard link is invalid, expired, or revoked.",
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/shared/{asset_id}")
+def get_shared_asset(asset: Asset = Depends(_shared_asset)):
+    return _asset_response(asset, guest=True)
 
 
 @router.put("/assets/{asset_id}/postcard")
@@ -331,7 +352,7 @@ def create_share(
     share_id, token, expires = _store(request).create_share(asset_id, timedelta(days=days))
     return {
         "share_id": share_id, "expires_at": expires,
-        "url": f"{settings.share_url(asset_id)}#share={share_id}.{token}",
+        "url": settings.postcard_url(asset_id, f"{share_id}.{token}"),
     }
 
 
@@ -443,15 +464,23 @@ def get_asset_file(
     format: Optional[str] = None,
     access: tuple[Asset, bool] = Depends(_readable_asset),
 ):
-    store = _store(request)
     asset, _ = access
+    return _asset_file_response(asset, request, format)
+
+
+@router.get("/shared/{asset_id}/file")
+def get_shared_asset_file(request: Request, format: Optional[str] = None, asset: Asset = Depends(_shared_asset)):
+    return _asset_file_response(asset, request, format)
+
+
+def _asset_file_response(asset: Asset, request: Request, format: Optional[str]) -> FileResponse:
     fmt = format or next(iter(asset.formats), None)
     if not fmt:
         raise HTTPException(404, "Asset has no downloadable formats")
-    path = store.asset_file(asset_id, fmt)
+    path = _store(request).asset_file(asset.asset_id, fmt)
     if not path:
         raise HTTPException(404, f"Format '{fmt}' not available")
-    return FileResponse(path, filename=f"{asset_id}.{fmt}",
+    return FileResponse(path, filename=f"{asset.asset_id}.{fmt}",
                         media_type="model/gltf-binary" if fmt == "glb" else None,
                         headers={"Cache-Control": "private, no-store"})
 

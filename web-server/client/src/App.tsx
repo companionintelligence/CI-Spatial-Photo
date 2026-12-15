@@ -9,7 +9,7 @@ import PostcardDialog from './components/PostcardDialog';
 import { EditPostcard, SharePostcard } from './components/PostcardActions';
 import { ServerSetup } from './components/ServerPicker';
 import { useHeadTracking } from './hooks/useHeadTracking';
-import { Asset, Intent, Job, Postcard, api, fetchAssetAsFile, sceneViewerAsset } from './api';
+import { Asset, Intent, Job, Postcard, PostcardAccess, api, fetchAssetAsFile, sceneViewerAsset } from './api';
 import { getApiTarget, probeServer, SAME_ORIGIN, setApiTarget, subscribeApiTarget } from './utils/apiTarget';
 import { isIOSLike } from './utils/webxrSession';
 import {
@@ -24,7 +24,7 @@ type Section = 'explore' | 'create' | 'memory' | 'activity';
 type Scene =
   | { type: 'demo'; demo: DemoScene }
   | { type: 'local'; file: File }
-  | { type: 'asset'; id: string; grant?: string; ar?: boolean };
+  | { type: 'asset'; id: string; grant?: PostcardAccess; ar?: boolean };
 
 function currentRoute(): Scene | null {
   const route = readDestination();
@@ -82,7 +82,7 @@ function App() {
   const isMesh = Boolean(asset && (asset.kind === 'mesh' || (canMesh && (meshMode || (requestedAr && !isPanorama)))));
   const format = asset ? isMesh ? (asset.formats.glb ? 'glb' : 'gltf') : sceneFormat(asset) : undefined;
   const demo = scene?.type === 'demo' ? scene.demo : undefined;
-  const fileKey = demo ? demo.id : assetId && format ? `${assetId}:${format}:${grant || ''}` : '';
+  const fileKey = demo ? demo.id : assetId && format ? `${assetId}:${format}:${grant?.hub || ''}:${grant?.key || ''}` : '';
   const activeFile = scene?.type === 'local' ? scene.file : fileEntry?.key === fileKey ? fileEntry.file : null;
   const activeUrl = fileEntry?.key === fileKey ? fileEntry.url : undefined;
   const allowTracking = Boolean(!sceneError && (isPanorama ? panoramaReady : activeFile && !isMesh));
@@ -103,7 +103,7 @@ function App() {
   }, [assetId, connected, grant]);
 
   useEffect(() => {
-    if (!connected) {
+    if (!connected || grant) {
       setAssets([]);
       return;
     }
@@ -116,7 +116,7 @@ function App() {
       if (!attempt.signal.aborted) setGalleryError(errorText(reason, 'Could not load your Hub library.'));
     });
     return () => attempt.abort();
-  }, [connected, server, refresh]);
+  }, [connected, grant, server, refresh]);
 
   useEffect(() => {
     setItem(null);
@@ -129,7 +129,11 @@ function App() {
         if (!grant && !requestedAr && result.formats.glb && isIOSLike()) setMeshMode(true);
       }
     }).catch((reason) => {
-      if (!attempt.signal.aborted) setSceneError(errorText(reason, 'Could not open the scene.'));
+      if (!attempt.signal.aborted) {
+        setSceneError(grant && reason instanceof TypeError
+          ? 'Could not reach the Hub that hosts this postcard. Ask the sender to check its share address.'
+          : errorText(reason, 'Could not open the scene.'));
+      }
     });
     return () => attempt.abort();
   }, [assetId, connected, grant, requestedAr, server, reopen]);
@@ -208,8 +212,13 @@ function App() {
     setScene(next);
     if (next.type === 'local') return;
     const path = next.type === 'demo' ? `/?scene=${next.demo.id}` : `/view/${next.id}`;
+    const fragment = new URLSearchParams();
+    if (next.type === 'asset' && next.grant) {
+      fragment.set('share', next.grant.key);
+      if (next.grant.hub !== undefined) fragment.set('hub', next.grant.hub);
+    }
     const url = next.type === 'asset'
-      ? path + (next.ar ? '?mode=ar' : '') + (next.grant ? `#share=${next.grant}` : '') : path;
+      ? path + (next.ar ? '?mode=ar' : '') + (next.grant ? `#${fragment}` : '') : path;
     if (!scene || scene.type === 'local') {
       window.history.pushState({}, '', url);
       browserInScene.current = true;

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The published viewer. A server reached from it by a tunnel or "This machine" always sees
@@ -27,6 +28,16 @@ IOS_APP_ORIGIN = "capacitor://localhost"
 DESKTOP_APP_ORIGINS = ("tauri://localhost", "http://tauri.localhost", "https://tauri.localhost")
 
 
+def _https_origin(value: str, name: str) -> str:
+    url = urlsplit(value.strip())
+    if (url.scheme != "https" or not url.hostname or url.username is not None
+            or url.password is not None or url.path not in ("", "/")
+            or any(character.isspace() or character in "\\?#" for character in value.strip())):
+        raise ValueError(f"{name} must be a bare HTTPS origin for hosted postcards.")
+    netloc = url.netloc.lower()
+    return f"https://{netloc.removesuffix(':443') if url.port == 443 else netloc}"
+
+
 class Settings(BaseSettings):
     """Server settings. Every field maps to an environment variable of the same name."""
 
@@ -34,6 +45,7 @@ class Settings(BaseSettings):
 
     # Sharing / URLs
     public_base_url: str = "http://localhost:3000"
+    postcard_viewer_origin: str = ""
 
     # Browser origins allowed to call the REST API when auth is OFF, comma-separated
     # (`https://viewer.example.com`). Ignored when auth is on, where every origin is allowed
@@ -119,6 +131,21 @@ class Settings(BaseSettings):
     def share_url(self, asset_id: str) -> str:
         return f"{self.public_base_url.rstrip('/')}/view/{asset_id}"
 
+    @model_validator(mode="after")
+    def validate_postcard_viewer(self) -> Settings:
+        self.postcard_viewer_origin = self.postcard_viewer_origin.strip()
+        if self.postcard_viewer_origin:
+            self.postcard_viewer_origin = _https_origin(self.postcard_viewer_origin, "POSTCARD_VIEWER_ORIGIN")
+            self.public_base_url = _https_origin(self.public_base_url, "PUBLIC_BASE_URL")
+        return self
+
+    def postcard_url(self, asset_id: str, capability: str) -> str:
+        if not self.postcard_viewer_origin:
+            return f"{self.share_url(asset_id)}#share={capability}"
+        host = self.public_base_url.rstrip("/")
+        fragment = urlencode({"share": capability, "hub": host})
+        return f"{self.postcard_viewer_origin.rstrip('/')}/view/{asset_id}#{fragment}"
+
     @property
     def cors_policy(self) -> dict:
         """Keyword arguments for Starlette's CORSMiddleware.
@@ -151,6 +178,8 @@ class Settings(BaseSettings):
         base = urlsplit(self.public_base_url.strip())
         if base.scheme in ("http", "https") and base.netloc:
             origins.append(f"{base.scheme}://{base.netloc}")
+        if self.postcard_viewer_origin:
+            origins.append(self.postcard_viewer_origin.rstrip("/"))
         origins.extend(o.strip().rstrip("/") for o in self.allowed_origins.split(",") if o.strip())
         return {
             "allow_origins": list(dict.fromkeys(origins)),
