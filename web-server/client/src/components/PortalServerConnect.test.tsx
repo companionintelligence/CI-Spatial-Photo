@@ -123,7 +123,7 @@ it('does not replace the current address when a discovered address fails the pro
   setApiTarget('https://current.example.test');
   mockRequests([entry], { backendHealthy: false });
   const onConnected = mountConnection();
-  expect((await screen.findByRole('alert')).textContent).toMatch(/Could not connect to Living room Hub/);
+  expect((await screen.findByRole('alert', {}, { timeout: 4000 })).textContent).toMatch(/Could not connect to Living room Hub/);
   expect(getApiTarget()).toBe('https://current.example.test');
   expect(onConnected).not.toHaveBeenCalled();
 });

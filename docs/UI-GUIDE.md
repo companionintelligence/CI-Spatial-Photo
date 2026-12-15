@@ -110,6 +110,12 @@ On an authenticated Photo Time Machine release, the Hub administrator can allow 
 `/healthz` and `/api/v1` paths through the Hub login. Photo Time Machine still checks Portal
 tokens on account routes. Keep the Hub login in front of older packages that lack account auth.
 
+When moving an existing single-owner library to Portal sign-in, stop Photo Time Machine and
+back up its data volume. Use the exact Portal principal for the account that owns the old library.
+Run `python -m app.migrate_legacy_owner --asset-dir /data/assets --owner PORTAL_PRINCIPAL` against
+the stopped app's mounted asset directory to see the asset and job counts. Add `--apply` to move
+the old `dev@local` records to that account. Reconstruction outputs stay in place.
+
 ### Controls card
 
 A floating, scrollable card (max 60% viewport height) with three tabs and a contextual share

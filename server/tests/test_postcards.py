@@ -89,6 +89,34 @@ def test_panorama_requires_a_2_to_1_image():
         assert save(client, jpeg(64, 64)).status_code == 422
 
 
+def test_legacy_migration_checks_all_inputs_and_preserves_existing_owners(tmp_path):
+    import pytest
+
+    from app.migrate_legacy_owner import migrate
+    from app.models import Asset, Job, JobInput
+    from app.storage import Store
+
+    store = Store(tmp_path)
+    for asset_id, owner in [("a_legacy", "dev@local"), ("a_other", "another")]:
+        asset = Asset(asset_id=asset_id, owner=owner, kind="mesh", engine="preview", source_type="image")
+        store.save_asset_metadata(asset)
+    job = Job(job_id="job_legacy", owner="dev@local")
+    store.save_job(job)
+    store.save_job_input(job.job_id, JobInput(owner="another", source_type="image"))
+    with pytest.raises(ValueError, match="assigned to another owner"):
+        migrate(store, "portal-subject", apply=True)
+    assert store.get_asset("a_legacy").owner == "dev@local"
+
+    store.save_job_input(job.job_id, JobInput(owner="dev@local", source_type="image"))
+    assert migrate(store, "portal-subject", apply=False) == (1, 1)
+    assert migrate(store, "portal-subject", apply=True) == (1, 1)
+    assert store.get_asset("a_legacy").owner == "portal-subject"
+    assert store.get_job(job.job_id).owner == "portal-subject"
+    assert store.get_job_input(job.job_id).owner == "portal-subject"
+    assert store.get_asset("a_other").owner == "another"
+    assert migrate(store, "portal-subject", apply=True) == (0, 0)
+
+
 def test_processing_activity_can_retry_persisted_input_after_restart():
     from app.config import get_settings
     from app.jobs import JobManager
