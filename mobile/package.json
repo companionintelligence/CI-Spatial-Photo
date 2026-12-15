@@ -1,9 +1,9 @@
 {
   "name": "photo-time-machine-mobile",
-  "version": "2.1.0",
+  "version": "2.3.0",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "description": "Photo Time Machine Android app (Capacitor 8). A standalone npm project, not a workspace: it ships a copy of the viewer build from www/ and never imports the viewer's code.",
+  "description": "Photo Time Machine for Android and iOS. The Capacitor app bundles the shared viewer.",
   "engines": {
     "node": ">=22"
   },
@@ -15,11 +15,16 @@
     "build": "npm run build:web && npm run copy:web && npm run sync && npm run notices && cap copy android",
     "open:android": "cap open android",
     "art": "node scripts/native-art.mjs",
-    "test:native": "node --test \"tests/*.test.mjs\""
+    "test:native": "node --test \"tests/*.test.mjs\"",
+    "sync:ios": "cap sync ios",
+    "build:ios": "npm run build:web && npm run copy:web && npm run notices:ios && npm run sync:ios",
+    "open:ios": "cap open ios",
+    "notices:ios": "node ../scripts/third-party-notices.mjs build viewer --out www/THIRD-PARTY-NOTICES.txt && cp node_modules/@capacitor/ios/LICENSE www/CAPACITOR-LICENSE.txt"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.2",
-    "@capacitor/core": "^8.6.2"
+    "@capacitor/core": "^8.6.2",
+    "@capacitor/ios": "8.6.2"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.2",

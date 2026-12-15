@@ -16,10 +16,14 @@ import { portalAccessToken } from "./utils/portalSession";
  */
 export { getApiBase, apiUrl };
 
-export type AssetKind = "splat" | "mesh";
+export type AssetKind = "splat" | "mesh" | "panorama";
 export type Intent = "auto" | "object" | "scene";
 /** How the server classifies an upload — server/app/models.py `SourceType`. */
 export type SourceType = "image" | "images" | "video";
+
+export interface SceneView { yaw: number; pitch: number; zoom: number }
+export interface Postcard { title: string; story: string; opening: SceneView }
+export interface PostcardShare { share_id: string; expires_at: string; url?: string }
 
 export interface Asset {
   asset_id: string;
@@ -35,16 +39,19 @@ export interface Asset {
   share_url: string;
   created_at: string;
   tags: string[];
+  postcard?: Postcard | null;
+  private?: boolean;
 }
 
 export interface Job {
   job_id: string;
   owner: string;
-  status: "queued" | "running" | "done" | "error";
+  status: "queued" | "running" | "done" | "error" | "cancelled";
   engine?: string | null;
   message: string;
   error?: string | null;
   asset_id?: string | null;
+  retry_job_id?: string | null;
 }
 
 /**
@@ -199,6 +206,9 @@ export interface MemoryMedia {
   kind: "image" | "video";
   title?: string | null;
   thumbnail_url?: string | null;
+  created_at?: string | null;
+  place?: string | null;
+  people?: string[];
 }
 
 function authHeaders(): Record<string, string> {
@@ -216,6 +226,24 @@ function authHeaders(): Record<string, string> {
     // throwing here would take down every request instead of just the signed-in ones.
     return {};
   }
+}
+
+/** Scene Viewer cannot send a Portal bearer. Give it a temporary GLB-only URL. */
+export function sceneViewerAsset(id: string, allowLegacy: boolean): (() => Promise<string>) | undefined {
+  const origin = getApiBase() || window.location.origin;
+  if (!origin.startsWith("https://")) return undefined;
+  const path = `/api/v1/assets/${encodeURIComponent(id)}`;
+  return async () => {
+    const url = new URL(`${path}/ar-model`, origin);
+    const response = await fetch(url, requestInit({ method: "POST" }));
+    if (response.status === 404 && allowLegacy && !authHeaders().Authorization) {
+      return new URL(`${path}/file?format=glb`, origin).href;
+    }
+    const { key } = await j<{ key: string }>(response);
+    if (!key) throw new Error("The server did not prepare a placement link.");
+    url.searchParams.set("key", key);
+    return url.href;
+  };
 }
 
 /**
@@ -236,7 +264,15 @@ function requestInit(extra: RequestInit = {}): RequestInit {
 }
 
 async function j<T>(res: Response): Promise<T> {
-  if (!res.ok) throw new Error((await res.text()) || res.statusText);
+  if (!res.ok) {
+    const body = await res.text();
+    let message = body || res.statusText;
+    try {
+      const parsed = JSON.parse(body);
+      if (typeof parsed.detail === "string") message = parsed.detail;
+    } catch { /* Plain-text responses already have readable copy. */ }
+    throw new Error(message);
+  }
   return res.json() as Promise<T>;
 }
 
@@ -264,6 +300,8 @@ export const api = {
       engines (preview, triposplat, sharp, photogrammetry) ignore it.
     */
     model?: string;
+    sourceType?: SourceType;
+    privateDraft?: boolean;
   }) => {
     const fd = new FormData();
     (opts.files || []).forEach((f) => fd.append("files", f));
@@ -271,6 +309,8 @@ export const api = {
     if (opts.engine) fd.append("engine", opts.engine);
     if (opts.intent) fd.append("intent", opts.intent);
     if (opts.model) fd.append("model", opts.model);
+    if (opts.sourceType) fd.append("source_type", opts.sourceType);
+    if (opts.privateDraft) fd.append("private_draft", "true");
     return fetch(apiUrl("/api/v1/jobs"), requestInit({ method: "POST", body: fd })).then(
       (r) => j<Job>(r)
     );
@@ -279,17 +319,54 @@ export const api = {
   getJob: (id: string) =>
     fetch(apiUrl(`/api/v1/jobs/${id}`), requestInit()).then((r) => j<Job>(r)),
 
-  listAssets: () =>
-    fetch(apiUrl("/api/v1/assets"), requestInit()).then((r) =>
+  listJobs: (signal?: AbortSignal) =>
+    fetch(apiUrl("/api/v1/jobs"), requestInit({ signal })).then(j<{ jobs: Job[] }>),
+
+  changeJob: (id: string, action: "cancel" | "retry") =>
+    fetch(apiUrl(`/api/v1/jobs/${id}/${action}`), requestInit({ method: "POST" })).then(j<Job>),
+
+  listAssets: (signal?: AbortSignal) =>
+    fetch(apiUrl("/api/v1/assets"), requestInit({ signal })).then((r) =>
       j<{ assets: Asset[] }>(r)
     ),
 
-  getAsset: (id: string) =>
-    fetch(apiUrl(`/api/v1/assets/${id}`), requestInit()).then((r) => j<Asset>(r)),
+  getAsset: (id: string, key?: string, signal?: AbortSignal) =>
+    fetch(key ? `/api/v1/assets/${id}` : apiUrl(`/api/v1/assets/${id}`), postcardRequest(key, signal)).then(j<Asset>),
 
-  listMemoryMedia: (type: "image" | "video" = "image") =>
-    fetch(apiUrl(`/api/v1/memory/media?type=${type}`), requestInit()).then((r) =>
-      j<{ media: MemoryMedia[] }>(r)
+  savePostcard: (id: string, postcard: Postcard) =>
+    fetch(apiUrl(`/api/v1/assets/${id}/postcard`), requestInit({
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(postcard),
+    })).then(j<Asset>),
+
+  savePostcardCover: (id: string, postcard: Postcard, cover: Blob) => {
+    const body = new FormData();
+    body.set("postcard", JSON.stringify(postcard));
+    body.set("cover", cover, "cover.jpg");
+    return fetch(apiUrl(`/api/v1/assets/${id}/postcard-cover`), requestInit({ method: "PUT", body })).then(j<Asset>);
+  },
+
+  savePanorama: (file: File, cover: Blob, postcard: Postcard) => {
+    const body = new FormData();
+    body.set("file", file);
+    body.set("cover", cover, "cover.jpg");
+    body.set("postcard", JSON.stringify(postcard));
+    return fetch(apiUrl("/api/v1/panoramas"), requestInit({ method: "POST", body })).then(j<Asset>);
+  },
+
+  listShares: (id: string, signal?: AbortSignal) =>
+    fetch(apiUrl(`/api/v1/assets/${id}/shares`), requestInit({ signal })).then(j<{ shares: PostcardShare[] }>),
+
+  createShare: (id: string, days: number) =>
+    fetch(apiUrl(`/api/v1/assets/${id}/shares?days=${days}`), requestInit({ method: "POST" })).then(j<PostcardShare>),
+
+  revokeShare: async (id: string, shareId: string) => {
+    const response = await fetch(apiUrl(`/api/v1/assets/${id}/shares/${shareId}`), requestInit({ method: "DELETE" }));
+    if (!response.ok) await j(response);
+  },
+
+  listMemoryMedia: (type: "image" | "video" = "image", signal?: AbortSignal) =>
+    fetch(apiUrl(`/api/v1/memory/media?type=${type}`), requestInit({ signal })).then((r) =>
+      j<{ media: MemoryMedia[]; status?: "ready" | "disconnected" | "unavailable" }>(r)
     ),
 
   assetFileUrl: (id: string, format: string) =>
@@ -319,7 +396,7 @@ export async function waitForJob(
     const job = await api.getJob(id);
     if (getApiTarget() !== target) throw new Error("The processing server changed.");
     onUpdate?.(job);
-    if (job.status === "done" || job.status === "error") return job;
+    if (job.status === "done" || job.status === "error" || job.status === "cancelled") return job;
     if (Date.now() - start > timeoutMs) throw new Error("Timed out waiting for job.");
     await new Promise((r) => setTimeout(r, intervalMs));
   }
@@ -339,8 +416,15 @@ export function viewerSplatFormat(asset: Asset): string {
 
 // Download an asset artifact as a named File (so the viewer's extension-based format
 // detection works regardless of the query-string download URL).
-export async function fetchAssetAsFile(asset: Asset, format: string, signal?: AbortSignal): Promise<File> {
-  const res = await fetch(api.assetFileUrl(asset.asset_id, format), requestInit({ signal }));
+function postcardRequest(key?: string, signal?: AbortSignal): RequestInit {
+  return key
+    ? { signal, headers: { "X-Postcard-Key": key }, credentials: "omit" }
+    : requestInit({ signal });
+}
+
+export async function fetchAssetAsFile(asset: Asset, format: string, signal?: AbortSignal, key?: string): Promise<File> {
+  const url = key ? `/api/v1/assets/${asset.asset_id}/file?format=${format}` : api.assetFileUrl(asset.asset_id, format);
+  const res = await fetch(url, postcardRequest(key, signal));
   if (!res.ok) throw new Error(await res.text());
   const blob = await res.blob();
   return new File([blob], `model.${format}`, { type: blob.type });

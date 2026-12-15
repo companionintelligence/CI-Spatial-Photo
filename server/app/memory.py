@@ -29,6 +29,20 @@ from .models import Asset, MemoryMedia
 log = logging.getLogger("ptm.memory")
 
 
+MEDIA_QUERY = """
+query PostcardMedia($after: String) {
+  search(input: {query: "", includeTypes: ["event"], sortBy: "time",
+    sortOrder: "desc", first: 100, after: $after}) {
+    pageInfo { hasNextPage endCursor }
+    edges { node { ... on EventType {
+      id title startTime timeSource locationName mediaContentType previewUrl mediaUrl
+      participants(first: 12) { edges { node { name } } }
+    } } }
+  }
+}
+"""
+
+
 class MemoryClient:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -39,13 +53,14 @@ class MemoryClient:
 
     def may_access(self, owner: Optional[str]) -> bool:
         """A static Memory key may serve only its configured Photo principal."""
+        bound_owner = self.settings.ci_memory_owner
         return self.enabled and (
-            self.settings.auth_disabled or bool(owner and owner == self.settings.ci_memory_owner)
+            owner == bound_owner if bound_owner else self.settings.auth_disabled
         )
 
     async def _call_tool(self, tool: str, args: dict[str, Any]) -> Optional[Any]:
         """Call a tool on the Companion memory MCP server. Returns parsed content or None."""
-        if not self.enabled:
+        if not self.settings.memory_mcp_enabled:
             return None
         # streamable_http_client was `streamablehttp_client` before mcp 2.x. This client is
         # the reason the [mcp] extra is described as the server *and client* surface, so it
@@ -87,12 +102,67 @@ class MemoryClient:
 
     # ── Read ────────────────────────────────────────────────────────────────
     async def list_media(self, owner: str, media_type: str = "image", limit: int = 50) -> list[MemoryMedia]:
+        _, items = await self.library(owner, media_type, limit)
+        return items
+
+    async def _events(self, client: httpx.AsyncClient):
+        cursor = None
+        for _ in range(8):
+            response = await client.post(self.settings.ci_memory_graphql_url, json={
+                "query": MEDIA_QUERY, "variables": {"after": cursor},
+            })
+            response.raise_for_status()
+            payload = response.json()
+            if payload.get("errors"):
+                raise ValueError("Companion Memory rejected the media query.")
+            results = payload["data"]["search"]
+            for row in results["edges"]:
+                yield row["node"]
+            page = results["pageInfo"]
+            following = page.get("endCursor")
+            if not page["hasNextPage"] or not following or following == cursor:
+                break
+            cursor = following
+
+    def _memory_url(self, raw: str) -> str:
+        base = self.settings.ci_memory_graphql_url
+        resolved = urljoin(base, raw)
+        site, target = urlsplit(base), urlsplit(resolved)
+        if not raw or site.scheme not in {"http", "https"} or (site.scheme, site.netloc) != (target.scheme, target.netloc):
+            raise ValueError("Companion Memory returned media outside its configured origin.")
+        return resolved
+
+    async def library(self, owner: str, media_type: str = "image", limit: int = 50):
         if not self.may_access(owner):
-            return []
+            return "disconnected", []
+        if self.settings.ci_memory_graphql_url and self.settings.ci_memory_token:
+            try:
+                async with httpx.AsyncClient(headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=12) as client:
+                    rows = []
+                    async for event in self._events(client):
+                        if not str(event.get("mediaContentType") or "").startswith(media_type + "/") or not event.get("mediaUrl"):
+                            continue
+                        rows.append(MemoryMedia(
+                            ref=f'memory-event:{event["id"]}', kind=media_type,
+                            title=event.get("title"), place=event.get("locationName"),
+                            created_at=event.get("startTime") if event.get("timeSource") != "ingest" else None,
+                            people=[
+                                edge["node"]["name"] for edge in (event.get("participants") or {}).get("edges", [])
+                                if (edge.get("node") or {}).get("name")
+                            ],
+                            thumbnail_url=self._memory_url(event["previewUrl"]) if event.get("previewUrl") else None,
+                        ))
+                        if len(rows) == limit:
+                            break
+                return "ready", rows
+            except (ValueError, KeyError, TypeError, httpx.HTTPError):
+                return "unavailable", []
         data = await self._call_tool(
             "query_contents",
             {"first": max(1, min(limit, 100)), "types": ["media"]},
         )
+        if data is None:
+            return "unavailable", []
         items: list[MemoryMedia] = []
         for edge in data.get("edges", []) if isinstance(data, dict) else []:
             entry = edge.get("node") if isinstance(edge, dict) else None
@@ -109,11 +179,36 @@ class MemoryClient:
                 )
             except Exception:  # noqa: BLE001
                 continue
-        return items
+        return "ready", items
+
+    async def download_event(self, owner: Optional[str], ref: str, dest_dir: Path) -> Path:
+        if not self.may_access(owner) or not self.settings.ci_memory_graphql_url or not self.settings.ci_memory_token:
+            raise ValueError("Companion Memory is not connected for this owner.")
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=30) as client:
+            async for event in self._events(client):
+                if ref != f'memory-event:{event["id"]}' or not event.get("mediaUrl"):
+                    continue
+                url = self._memory_url(event["mediaUrl"])
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                filename = Path(urlsplit(url).path).name
+                dest = dest_dir / (filename if filename not in ("", ".", "..") else "memory_media")
+                async with client.stream("GET", url) as response:
+                    response.raise_for_status()
+                    total = 0
+                    with dest.open("wb") as output:
+                        async for chunk in response.aiter_bytes():
+                            total += len(chunk)
+                            if total > 128 * 1024 * 1024:
+                                raise ValueError("The Memory item exceeds the 128 MB limit.")
+                            output.write(chunk)
+                return dest
+        raise ValueError("This media item is no longer available in Companion Memory.")
 
     async def download_media(self, ref: str, dest_dir: Path, owner: Optional[str] = None) -> Path:
         """Resolve a memory ref to a local file. Supports URL refs directly; otherwise asks the
         memory server to resolve a URL via a tool."""
+        if ref.startswith("memory-event:"):
+            return await self.download_event(owner, ref, dest_dir)
         direct_url = ref.lower().startswith(("http://", "https://"))
         if not direct_url and not self.may_access(owner):
             raise ValueError("Companion Memory is not configured for this account.")
@@ -146,6 +241,31 @@ class MemoryClient:
             f"Created a 3D {asset.kind} with the {asset.engine} engine from "
             f"{asset.source_type} ({source}). View it at {asset.share_url}."
         )
+        if self.settings.ci_memory_graphql_url and self.settings.ci_memory_token:
+            async with httpx.AsyncClient(
+                headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=12,
+            ) as client:
+                response = await client.post(self.settings.ci_memory_graphql_url, json={
+                    "query": "mutation SavePostcard($input: CreateEventInput!) { createEvent(input: $input) { id } }",
+                    "variables": {"input": {
+                        "title": asset.postcard.title if asset.postcard else "Spatial scene",
+                        "description": summary,
+                        "startTime": asset.created_at.isoformat(),
+                        "eventType": "spatial.postcard",
+                        "sourceType": "app",
+                        "sourceSystem": "photo_time_machine",
+                        "sourceId": asset.asset_id,
+                        "sharingLevel": "private",
+                        "metadata": {
+                            "asset_id": asset.asset_id, "kind": asset.kind, "engine": asset.engine,
+                            "share_url": asset.share_url, "formats": list(asset.formats),
+                            "source_memory_refs": asset.source_memory_refs,
+                        },
+                    }},
+                })
+                response.raise_for_status()
+                data = response.json().get("data") or {}
+                return (data.get("createEvent") or {}).get("id")
         result = await self._call_tool("memory_remember", {"operations": [{
             "kind": "entity.create",
             "entityType": "Concept",

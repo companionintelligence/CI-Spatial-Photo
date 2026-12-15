@@ -9,6 +9,7 @@ optional ``mcp`` package isn't installed.
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from typing import Optional
 
 from fastapi import HTTPException
@@ -36,7 +37,7 @@ except Exception:  # noqa: BLE001
 STREAMABLE_HTTP_PATH = "/"
 
 # Reported to agents as serverInfo.version. Kept in step with the FastAPI app's version.
-SERVER_VERSION = "2.2.0"
+SERVER_VERSION = "2.3.0"
 
 
 def _request_principal(ctx: Context) -> Principal:
@@ -141,11 +142,25 @@ def build_mcp(jobs: JobManager, store: Store, settings: Settings):
 
     @mcp.tool()
     def get_share_url(asset_id: str, ctx: Context) -> dict:
-        """Get the public /view/:assetId share link for an asset."""
+        """Get the owner’s viewer URL for an asset."""
         asset = store.get_asset(asset_id)
         if not asset or asset.owner != _request_principal(ctx).owner_key:
             return {"error": "not found"}
         return {"asset_id": asset_id, "share_url": asset.share_url}
+
+    @mcp.tool()
+    def create_postcard_link(asset_id: str, ctx: Context, days: int = 7) -> dict:
+        """Create a guest link for a scene that the authenticated caller owns."""
+        if days not in (1, 7, 30):
+            return {"error": "Choose a one, seven, or thirty day link."}
+        asset = store.get_asset(asset_id)
+        if not asset or asset.owner != _request_principal(ctx).owner_key:
+            return {"error": "not found"}
+        share_id, token, expires = store.create_share(asset_id, timedelta(days=days))
+        return {
+            "share_id": share_id, "expires_at": expires.isoformat(),
+            "url": f"{settings.share_url(asset_id)}#share={share_id}.{token}",
+        }
 
     return mcp
 

@@ -447,7 +447,8 @@ export async function probeServer(
   };
 
   try {
-    const health = await fetch(`${base}/healthz`, { ...options, method: 'GET' });
+    const headers = authorization ? { Authorization: `Bearer ${authorization}` } : undefined;
+    const health = await fetch(`${base}/healthz`, { ...options, method: 'GET', ...(headers ? { headers } : {}) });
     if (!health.ok) {
       // The published viewer's Worker answers /healthz with 503 and a JSON body naming
       // the reason (worker/index.js). "Reached it, but /healthz answered 503" would bury

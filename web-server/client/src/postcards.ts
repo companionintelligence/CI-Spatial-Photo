@@ -1,0 +1,86 @@
+import { Asset, Postcard, SceneView } from './api';
+
+export const DEFAULT_VIEW: SceneView = { yaw: 0, pitch: 0, zoom: 1 };
+
+export interface SceneControls {
+  readView: () => SceneView;
+  reset: () => void;
+  cover?: () => Promise<Blob>;
+}
+
+export function captureSceneCover(source: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 1280 / source.width, 800 / source.height);
+    canvas.width = Math.max(1, Math.round(source.width * scale));
+    canvas.height = Math.max(1, Math.round(source.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context || !source.width || !source.height) {
+      reject(new Error('Could not capture a postcard cover.'));
+      return;
+    }
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not capture a postcard cover.')), 'image/jpeg', 0.86);
+  });
+}
+
+export const DEMOS = [
+  {
+    id: 'warm-restaurant', title: 'Warm Restaurant', cover: '/scenes/warm_restaurant-cover.jpg',
+    source: '/scenes/warm_restaurant.jpg', credit: 'Greg Zaal and Jarod Guest · Poly Haven',
+    creditUrl: 'https://polyhaven.com/a/warm_restaurant',
+    story: 'Step in from the afternoon light. Turn around to find the fireplace.',
+  },
+  {
+    id: 'warm-reception', title: 'Dinner by the fire', cover: '/scenes/warm_reception_dinner-cover.jpg',
+    source: '/scenes/warm_reception_dinner.jpg', credit: 'Dimitrios Savva and Jarod Guest · Poly Haven',
+    creditUrl: 'https://polyhaven.com/a/warm_reception_dinner',
+    story: 'A long table, a chandelier, and a banquet hall waiting for company.',
+  },
+] as const;
+
+export type DemoScene = typeof DEMOS[number];
+
+export interface Destination {
+  assetId?: string;
+  demo?: DemoScene;
+  grant?: string;
+  ar: boolean;
+}
+
+export function readDestination(): Destination {
+  const path = window.location.pathname;
+  const query = new URLSearchParams(window.location.search);
+  const fragment = new URLSearchParams(window.location.hash.slice(1));
+  return {
+    assetId: /^\/view\/([a-zA-Z0-9_]+)\/?$/.exec(path)?.[1],
+    demo: DEMOS.find((item) => item.id === query.get('scene')),
+    grant: fragment.get('share') || undefined,
+    ar: query.get('mode') === 'ar',
+  };
+}
+
+export function humanTitle(name: string) {
+  const text = name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+  return text ? text[0].toUpperCase() + text.slice(1) : 'Untitled scene';
+}
+
+export function postcardFor(asset: Asset): Postcard {
+  return asset.postcard ?? {
+    title: humanTitle(asset.source_filenames[0] || 'Spatial memory'),
+    story: '',
+    opening: DEFAULT_VIEW,
+  };
+}
+
+export function sceneFormat(asset: Asset): string {
+  if (asset.kind === 'panorama') return Object.keys(asset.formats)[0] || 'jpg';
+  if (asset.kind === 'mesh') return asset.formats.glb ? 'glb' : 'gltf';
+  return ['spz', 'sog', 'ply'].find((format) => asset.formats[format]) || Object.keys(asset.formats)[0];
+}
+
+export function sceneLabel(asset: Asset) {
+  if (asset.kind === 'panorama') return '360° photo';
+  if (asset.kind === 'mesh') return '3D object';
+  return asset.formats.glb ? 'Depth photo' : '3D scene';
+}

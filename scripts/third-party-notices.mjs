@@ -333,7 +333,7 @@ export function collectViewer({ client = CLIENT } = {}) {
   }
   return {
     part: 'viewer',
-    title: 'The viewer: JavaScript and fonts in the web bundle (desktop and Android)',
+    title: 'The viewer: JavaScript and fonts in the web bundle (desktop and mobile)',
     packages,
   };
 }
@@ -787,8 +787,8 @@ async function main(argv) {
     const parts = files.map((f) => JSON.parse(readFileSync(f, 'utf8')));
     writeOut(outFile, render(parts));
     console.log(`third-party-notices: ${summary(parts)} -> ${outFile}`);
-  } else if (command === 'build' && ['desktop', 'android', 'all'].includes(args[0]) && outFile) {
-    const names = { desktop: ['viewer', 'desktop'], android: ['viewer', 'android'], all: ['viewer', 'desktop', 'android'] }[args[0]];
+  } else if (command === 'build' && ['viewer', 'desktop', 'android', 'all'].includes(args[0]) && outFile) {
+    const names = { viewer: ['viewer'], desktop: ['viewer', 'desktop'], android: ['viewer', 'android'], all: ['viewer', 'desktop', 'android'] }[args[0]];
     const parts = [];
     for (const n of names) parts.push(await collectors[n]());
     writeOut(outFile, render(parts));
@@ -796,7 +796,7 @@ async function main(argv) {
   } else {
     console.error('usage: third-party-notices.mjs collect viewer|desktop|android --out FILE [--gradle-deps FILE]');
     console.error('       third-party-notices.mjs render --out FILE PART.json...');
-    console.error('       third-party-notices.mjs build desktop|android|all --out FILE');
+    console.error('       third-party-notices.mjs build viewer|desktop|android|all --out FILE');
     process.exit(2);
   }
 }

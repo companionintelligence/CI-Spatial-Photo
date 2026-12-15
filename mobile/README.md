@@ -1,23 +1,33 @@
-# Photo Time Machine: Android app
+# Photo Time Machine mobile apps
 
-A [Capacitor 8](https://capacitorjs.com) shell around the viewer, for Android. `www/` is a copy
-of `web-server/client/build` as the root `npm run build` makes it, the same files
-photo.ci.computer serves, and the app adds nothing to them. It has no processing server of its
-own and no server address compiled in: on first start it asks for yours. iOS is not part of this
-shell.
+The Android and iOS apps bundle the same viewer. Connect the app to your Photo Time Machine
+processing server to create depth from photos or video, browse saved memories and use Magic
+Window. The browser and app do their own front-camera tracking. Video frames stay on the device.
 
-**A pre-release, not a store build.** The app is not listed on Google Play: the APK is sideloaded,
-and the [app bundle](#google-play-app-bundle) is for Play's internal testing. See
-[Signing](#signing).
+## iPhone and iPad
 
-| | |
-| --- | --- |
-| App ID | `com.companionintelligence.photo` (provisional until a Play listing exists) |
-| Name | Photo Time Machine |
-| Version | 2.1.0, versionCode 210 |
-| Capacitor | 8.6.2 (the CLI needs Node 22 or later) |
-| Android | minSdk 24 (Android 7), compileSdk and targetSdk 36, AGP 8.13.0, Gradle 8.14.3, JDK 21 |
-| Plugins | none beyond Capacitor core |
+Use Xcode 26 or later and the iOS 15+ simulator or device runtime. Install the CLI dependencies
+with `npm ci` in `mobile/` and `web-server/client/`, then run these commands in `mobile/`.
+
+```sh
+npm run build:ios
+npm run open:ios
+```
+
+The Capacitor project uses Swift Package Manager. It includes camera and local-network permission
+descriptions. Quick Look opens with the current **AR facing** direction for supported meshes.
+The default unauthenticated server allows `capacitor://localhost` from this branch. For an
+existing 2.2.0 server, add that exact origin to its `ALLOWED_ORIGINS` before connecting. Use HTTPS
+for a remote server.
+
+A simulator build needs no Apple team. A physical iPhone build needs a signing team and
+provisioning for `com.companionintelligence.photo`.
+
+## Android
+
+Android uses the same local build and Gradle release workflow below. **View in AR** opens Google
+Scene Viewer for HTTPS meshes it can fetch directly. The app itself can view memories from a
+plain HTTP server on the local network and meshes that require a server token.
 
 ## Build
 

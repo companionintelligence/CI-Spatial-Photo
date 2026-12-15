@@ -1,7 +1,7 @@
 {
   "name": "photo-time-machine-desktop",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.3.0",
   "license": "PolyForm-Noncommercial-1.0.0",
   "description": "Photo Time Machine desktop app (Tauri 2). A standalone npm project, not a workspace: it bundles the viewer build in web-server/client/build and never imports the viewer's code.",
   "engines": {

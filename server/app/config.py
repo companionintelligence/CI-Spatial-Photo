@@ -23,6 +23,7 @@ LOOPBACK_ORIGIN_REGEX = r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
 # Tauri's useHttpsScheme. The same reasoning as loopback: no web page can carry these. The
 # custom scheme exists only inside an installed app, and a browser resolves *.localhost to
 # this machine, so only software already on the user's own machine can present any of them.
+IOS_APP_ORIGIN = "capacitor://localhost"
 DESKTOP_APP_ORIGINS = ("tauri://localhost", "http://tauri.localhost", "https://tauri.localhost")
 
 
@@ -48,8 +49,9 @@ class Settings(BaseSettings):
     # key; passing an `owner` argument does not select an account there.
     ci_memory_mcp_url: str = ""
     ci_memory_mcp_token: str = ""
-    # The Photo principal that owns the key. Required with AUTH_DISABLED=0 so a
-    # shared key cannot expose its Memory account to every Photo user.
+    ci_memory_graphql_url: str = ""
+    ci_memory_token: str = ""
+    # Bind the configured Memory credentials to a single Photo principal.
     ci_memory_owner: str = ""
 
     # Engines
@@ -107,10 +109,12 @@ class Settings(BaseSettings):
 
     @property
     def memory_enabled(self) -> bool:
-        return bool(
-            self.ci_memory_mcp_url and self.ci_memory_mcp_token
-            and (self.auth_disabled or self.ci_memory_owner)
-        )
+        configured = self.memory_mcp_enabled or bool(self.ci_memory_graphql_url and self.ci_memory_token)
+        return bool(configured and (self.auth_disabled or self.ci_memory_owner))
+
+    @property
+    def memory_mcp_enabled(self) -> bool:
+        return bool(self.ci_memory_mcp_url and self.ci_memory_mcp_token)
 
     def share_url(self, asset_id: str) -> str:
         return f"{self.public_base_url.rstrip('/')}/view/{asset_id}"
@@ -143,7 +147,7 @@ class Settings(BaseSettings):
         """
         if self.auth_enabled:
             return {"allow_origins": ["*"]}
-        origins: list[str] = [HOSTED_VIEWER_ORIGIN, *DESKTOP_APP_ORIGINS]
+        origins: list[str] = [HOSTED_VIEWER_ORIGIN, IOS_APP_ORIGIN, *DESKTOP_APP_ORIGINS]
         base = urlsplit(self.public_base_url.strip())
         if base.scheme in ("http", "https") and base.netloc:
             origins.append(f"{base.scheme}://{base.netloc}")

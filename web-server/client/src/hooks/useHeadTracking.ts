@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 /*
   TYPE-ONLY. `import type` is erased at compile time, so naming FaceLandmarker
   in signatures below costs nothing at runtime — the actual module is fetched by
@@ -102,6 +102,8 @@ export interface HeadTracking {
   /** Stable references, safe to hand straight to `useSyncExternalStore`. */
   subscribe: (listener: () => void) => () => void;
   getSnapshot: () => HeadTrackingSnapshot;
+  /** Try the camera again after a recoverable failure. */
+  retry?: () => void;
   /** Treat wherever the head is now as dead centre, at the reference distance. */
   recenter: () => void;
   setSensitivity: (value: number) => void;
@@ -211,6 +213,8 @@ class HeadTrackingController implements HeadTracking {
     return this.snapshot;
   }
 
+  retry?: () => void;
+
   private patch(next: Partial<HeadTrackingSnapshot>): void {
     let changed = false;
     for (const key of Object.keys(next) as (keyof HeadTrackingSnapshot)[]) {
@@ -311,14 +315,14 @@ const clampSensitivity = (v: number) =>
   Number.isFinite(v) ? Math.min(Math.max(v, MIN_SENSITIVITY), MAX_SENSITIVITY) : DEFAULT_SENSITIVITY;
 
 /** Turn whatever `getUserMedia`/MediaPipe threw into something a person can act on. */
-const describeFailure = (err: unknown): { status: HeadTrackingStatus; message: string } => {
+const describeFailure = (err: unknown): { status: 'denied' | 'unavailable'; message: string } => {
   const name = (err as { name?: string })?.name || '';
   const detail = (err as { message?: string })?.message || String(err);
 
   if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
     return {
       status: 'denied',
-      message: 'Camera access was blocked. Allow the camera for this site, then turn XR on again.',
+      message: 'Camera access was blocked. Allow camera access in your browser or device settings, then try again.',
     };
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
@@ -330,52 +334,20 @@ const describeFailure = (err: unknown): { status: HeadTrackingStatus; message: s
   return { status: 'unavailable', message: detail };
 };
 
-/**
- * Build the FaceLandmarker, falling back from the GPU delegate to CPU.
- *
- * The GPU delegate needs a WebGL2 context of its own and fails outright on
- * machines with a blocklisted driver, inside some remote-desktop sessions, and
- * whenever the browser has already handed out its maximum number of contexts —
- * which this app makes likely, because the splat viewer is holding one. The old
- * code hard-coded `delegate: "GPU"` and reported the rejection to the console,
- * so on those machines XR was a button that turned green and did nothing.
- */
-const createLandmarker = async (
-  assets: HeadTrackingAssets,
-): Promise<FaceLandmarker> => {
-  /*
-    The one place the vision runtime is actually pulled over the wire. This sits
-    behind the same `await` chain that already asks for the camera, so the extra
-    round trip costs nothing a user can perceive: the permission prompt is the
-    slow step, and it happens first (deliberately — see the camera-first comment
-    in `start`).
+const NO_FRAME_TIMEOUT_MS = 6000;
+const MODEL_START_TIMEOUT_MS = 30000;
+const INFERENCE_ERROR_LIMIT = 3;
 
-    A rejection here is a genuine failure mode, not a theoretical one: the chunk
-    is served from this origin, so an offline PWA-style reload or a stale
-    service worker can 404 it while the rest of the app runs fine. Let it
-    propagate — `start` classifies it into the 'unavailable' status with an
-    actionable message, which is strictly better than the old behaviour of
-    failing at page load for everyone.
-  */
+const createLandmarker = async (assets: HeadTrackingAssets, delegate = assets.delegate) => {
   const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
   const vision = await FilesetResolver.forVisionTasks(assets.wasmBase);
-  const build = (delegate: 'GPU' | 'CPU') =>
-    FaceLandmarker.createFromOptions(vision, {
-      baseOptions: { modelAssetPath: assets.modelUrl, delegate },
-      runningMode: 'VIDEO',
-      numFaces: 1,
-      // Blendshapes and the facial transform matrix are extra work per frame and
-      // nothing here consumes them. The previous code asked for blendshapes.
-      outputFaceBlendshapes: false,
-      outputFacialTransformationMatrixes: false,
-    });
-
-  if (assets.delegate === 'CPU') return build('CPU');
-  try {
-    return await build('GPU');
-  } catch {
-    return build('CPU');
-  }
+  return FaceLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: assets.modelUrl, delegate },
+    runningMode: 'VIDEO',
+    numFaces: 1,
+    outputFaceBlendshapes: false,
+    outputFacialTransformationMatrixes: false,
+  });
 };
 
 export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions = {}) => {
@@ -393,179 +365,198 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
   }
   const controller = controllerRef.current;
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  if (!controller.retry) controller.retry = () => setAttempt((previous) => previous + 1);
 
   useEffect(() => {
-    if (!enabled) {
-      controller.reset();
-      return;
-    }
+    if (!enabled) return;
 
     const assets = assetsRef.current as HeadTrackingAssets;
-
-    /*
-      Every teardown path runs through `cancelled` plus these four locals.
-
-      The previous implementation leaked on the two paths that matter. It never
-      called `FaceLandmarker.close()`, so each XR toggle stranded an ~11 MB WASM
-      heap and a WebGL context; and because `init()` was fired and forgotten,
-      unmounting or toggling off DURING the `await` left `getUserMedia` to
-      resolve into nothing — the camera light stayed on with no reference left
-      to stop the track. The cleanup below runs against whatever has been
-      acquired so far, and each `await` re-checks `cancelled` and disposes what
-      it just built if the answer changed while it was suspended.
-    */
-    let cancelled = false;
+    let delegate = assets.delegate;
+    let stopped = false;
     let stream: MediaStream | null = null;
+    let track: MediaStreamTrack | undefined;
     let landmarker: FaceLandmarker | null = null;
     let video: HTMLVideoElement | null = null;
     let raf = 0;
-
-    const stopStream = (s: MediaStream | null) => s?.getTracks().forEach((t) => t.stop());
-
+    let modelTimer = 0;
+    let lastFrameAt = 0;
     let lastVideoTime = -1;
     let lastTimestamp = 0;
     let consecutiveErrors = 0;
 
-    const loop = () => {
-      raf = requestAnimationFrame(loop);
-      if (cancelled || !video || !landmarker) return;
-      // HAVE_CURRENT_DATA. Below this `detectForVideo` throws on the texture upload.
-      if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
-
-      // Detecting the same frame twice costs a full inference pass and returns
-      // the identical landmarks, which then feed the 1€ filter a zero-velocity
-      // sample and make it smooth harder than it should. rAF runs at the
-      // display's refresh rate; the camera is typically 30 fps.
-      if (video.currentTime === lastVideoTime) return;
-      lastVideoTime = video.currentTime;
-
-      const nowMs = performance.now();
-      // MediaPipe rejects a timestamp that is not strictly greater than the
-      // last one, and two rAF ticks can share a millisecond.
-      const timestamp = Math.max(nowMs, lastTimestamp + 1);
-      lastTimestamp = timestamp;
-
-      let results;
-      try {
-        results = landmarker.detectForVideo(video, timestamp);
-      } catch (err) {
-        consecutiveErrors += 1;
-        // One-off failures happen when the track is renegotiated mid-stream.
-        // A persistent one means the graph is dead and every frame from here on
-        // is a wasted inference pass against a broken runtime.
-        if (consecutiveErrors > 30) {
-          cancelAnimationFrame(raf);
-          raf = 0;
-          controller.setStatus('unavailable', describeFailure(err).message);
-        }
-        return;
-      }
-      consecutiveErrors = 0;
-
-      const landmarks = results.faceLandmarks?.[0];
-      const raw = estimateHeadPose(landmarks, {
-        aspect: video.videoWidth / video.videoHeight,
-        cameraHFovDeg,
-      });
-      if (raw) controller.publish(raw, nowMs);
-      else controller.missed(nowMs);
+    const disposeLandmarker = () => {
+      const previous = landmarker;
+      landmarker = null;
+      try { previous?.close(); } catch { /* A lost GPU context may already be disposed. */ }
     };
 
-    const start = async () => {
-      controller.setStatus('starting', null);
-
-      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-        // Almost always the secure-context rule rather than a missing feature:
-        // browsers hide `mediaDevices` entirely on plain http, and this app is
-        // routinely opened at `http://<box>:3000` on a LAN.
-        controller.setStatus(
-          'unavailable',
-          'This browser only shares a camera over HTTPS or on localhost.',
-        );
-        return;
-      }
-
-      try {
-        /*
-          Camera first, model second — the reverse of the previous order, and
-          not just for tidiness. The model plus its WASM runtime is roughly
-          12 MB on a cold cache. Fetching that before asking for consent means
-          the permission prompt appears several seconds after the click (so the
-          button reads as broken), and it means a user who says no has already
-          paid for the download. Asking first also puts the prompt inside the
-          gesture that caused it, which is what browsers show the friendlier
-          dialog for.
-        */
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            // 640x480 is plenty: the face spans a few hundred pixels and the
-            // model downsamples to 192x192 anyway. Asking for 1080p costs
-            // inference time and battery for no accuracy.
-            width: { ideal: 640 },
-            height: { ideal: 480 },
-            frameRate: { ideal: 30 },
-            facingMode: 'user',
-          },
-          audio: false,
-        });
-        if (cancelled) return stopStream(stream);
-
-        landmarker = await createLandmarker(assets);
-        if (cancelled) {
-          landmarker.close();
-          landmarker = null;
-          return stopStream(stream);
-        }
-
-        video = document.createElement('video');
-        video.muted = true;
-        video.playsInline = true;
-        video.autoplay = true;
-        video.srcObject = stream;
-        // `autoplay` alone is not reliable for an element that is never inserted
-        // into the document, and the previous code depended on it: if the
-        // element never played, `loadeddata` never fired and the whole feature
-        // silently did nothing. The rejection is ignored because the rAF loop
-        // already tolerates a video that is not ready yet.
-        await video.play().catch(() => undefined);
-        if (cancelled) {
-          video.srcObject = null;
-          video = null;
-          landmarker.close();
-          landmarker = null;
-          return stopStream(stream);
-        }
-
-        videoRef.current = video;
-        controller.setStatus('searching', null);
-        raf = requestAnimationFrame(loop);
-      } catch (err) {
-        if (cancelled) return stopStream(stream);
-        const { status, message } = describeFailure(err);
-        controller.setStatus(status, message);
-        stopStream(stream);
-        stream = null;
-      }
-    };
-
-    start();
-
-    return () => {
-      cancelled = true;
-      if (raf) cancelAnimationFrame(raf);
+    const stop = () => {
+      stopped = true;
+      cancelAnimationFrame(raf);
+      window.clearTimeout(modelTimer);
+      document.removeEventListener('visibilitychange', resumeVideo);
+      track?.removeEventListener('ended', onCameraEnded);
       if (video) {
         video.pause();
         video.srcObject = null;
+        video.remove();
       }
       if (videoRef.current === video) videoRef.current = null;
-      stopStream(stream);
-      // Releases the WASM heap and, on the GPU delegate, the WebGL context. The
-      // splat viewer wants that context back.
-      landmarker?.close();
-      landmarker = null;
+      stream?.getTracks().forEach((item) => item.stop());
+      stream = null;
+      disposeLandmarker();
+    };
+
+    const fail = (status: 'denied' | 'unavailable', message: string) => {
+      if (stopped) return;
+      stop();
+      controller.reset();
+      controller.setStatus(status, message);
+    };
+    const onCameraEnded = () => fail('unavailable', 'The camera disconnected. Check it and try again.');
+
+    async function playVideo() {
+      try {
+        await video?.play();
+      } catch {
+        fail('unavailable', 'The camera opened but video playback did not start. Try the camera again.');
+      }
+    }
+
+    function resumeVideo() {
+      lastFrameAt = performance.now();
+      if (!document.hidden && video?.paused) void playVideo();
+    }
+
+    const loadModel = async () => {
+      controller.setStatus('starting', 'Loading the face tracker…');
+      modelTimer = window.setTimeout(() => {
+        fail('unavailable', 'The face tracker took too long to load. Check your connection and try again.');
+      }, MODEL_START_TIMEOUT_MS);
+      try {
+        let next: FaceLandmarker;
+        try {
+          next = await createLandmarker(assets, delegate);
+        } catch (error) {
+          if (stopped || delegate === 'CPU') throw error;
+          delegate = 'CPU';
+          next = await createLandmarker(assets, delegate);
+        }
+        if (stopped) {
+          next.close();
+          return;
+        }
+        landmarker = next;
+        consecutiveErrors = 0;
+        lastFrameAt = performance.now();
+        controller.setStatus('starting', 'Waiting for camera video…');
+        raf = requestAnimationFrame(loop);
+      } catch {
+        fail('unavailable', 'The face tracker could not load. Check your connection and try again.');
+      } finally {
+        window.clearTimeout(modelTimer);
+      }
+    };
+
+    function loop() {
+      if (stopped || !video || !landmarker) return;
+      raf = requestAnimationFrame(loop);
+      if (document.hidden) return;
+
+      const now = performance.now();
+      const hasFrame = video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 &&
+        video.currentTime !== lastVideoTime;
+      if (!hasFrame) {
+        if (now - lastFrameAt >= NO_FRAME_TIMEOUT_MS) {
+          fail('unavailable', 'The camera stopped sending video. Close any other app using it and try again.');
+        }
+        return;
+      }
+      lastFrameAt = now;
+      lastVideoTime = video.currentTime;
+      // The camera and the animation loop run at different rates. Detect once per frame.
+      lastTimestamp = Math.max(now, lastTimestamp + 1);
+
+      let landmarks;
+      try {
+        landmarks = landmarker.detectForVideo(video, lastTimestamp).faceLandmarks?.[0];
+        consecutiveErrors = 0;
+      } catch {
+        if (++consecutiveErrors < INFERENCE_ERROR_LIMIT) return;
+        cancelAnimationFrame(raf);
+        if (delegate === 'GPU') {
+          disposeLandmarker();
+          controller.reset();
+          delegate = 'CPU';
+          void loadModel();
+        } else {
+          fail('unavailable', 'Face tracking stopped while processing video. Try the camera again.');
+        }
+        return;
+      }
+
+      if (controller.getSnapshot().status === 'starting') controller.setStatus('searching');
+      const pose = estimateHeadPose(landmarks, {
+        aspect: video.videoWidth / video.videoHeight,
+        cameraHFovDeg,
+      });
+      if (pose) controller.publish(pose, now);
+      else controller.missed(now);
+    }
+
+    const start = async () => {
+      controller.setStatus('starting', 'Waiting for camera access…');
+      if (!navigator.mediaDevices?.getUserMedia) {
+        fail('unavailable', window.isSecureContext === false
+          ? 'Camera access needs HTTPS or localhost. Open this memory through a secure address to use Magic Window.'
+          : 'This browser does not provide camera access. Try a browser with camera support.');
+        return;
+      }
+      try {
+        const incoming = await navigator.mediaDevices.getUserMedia({
+          video: {
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+            frameRate: { ideal: 30 },
+            facingMode: { ideal: 'user' },
+          },
+          audio: false,
+        });
+        if (stopped) {
+          incoming.getTracks().forEach((item) => item.stop());
+          return;
+        }
+        stream = incoming;
+        track = stream.getVideoTracks()[0];
+        track?.addEventListener('ended', onCameraEnded);
+
+        // WebKit can suspend video elements that are detached or display:none.
+        video = document.createElement('video');
+        video.className = 'viewer-camera-source';
+        video.setAttribute('aria-hidden', 'true');
+        video.setAttribute('playsinline', '');
+        video.muted = true;
+        video.playsInline = true;
+        video.srcObject = stream;
+        document.body.append(video);
+        videoRef.current = video;
+        document.addEventListener('visibilitychange', resumeVideo);
+        // The frame watchdog covers play() promises that hang without settling.
+        void playVideo();
+        await loadModel();
+      } catch (error) {
+        const { status, message } = describeFailure(error);
+        fail(status, message);
+      }
+    };
+
+    void start();
+    return () => {
+      stop();
       controller.reset();
     };
-  }, [enabled, controller, cameraHFovDeg]);
+  }, [enabled, attempt, controller, cameraHFovDeg]);
 
   return {
     /** The live handle. Stable for the lifetime of the component. */

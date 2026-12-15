@@ -114,25 +114,26 @@ describe('browsing Companion memory', () => {
     // Both used to look the same to a user, and they need opposite actions:
     // import some photos, versus go and configure the Companion connection.
     await mount({ media: [] });
-    expect(screen.getByText(/No media in Companion memory/)).toBeInTheDocument();
+    expect(screen.getByText('No photos in this Memory library.')).toBeInTheDocument();
 
     route.mediaFails = true;
     fireEvent.click(screen.getByText('Videos'));
-    await screen.findByText('Companion memory is not connected.');
-    expect(screen.queryByText(/No media in Companion memory/)).not.toBeInTheDocument();
+    await screen.findByRole('alert');
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not reach Companion Memory.');
+    expect(screen.queryByText('No photos in this Memory library.')).not.toBeInTheDocument();
   });
 
   it('clears the empty-memory note once media actually arrives', async () => {
     await mount({ media: [] });
-    expect(screen.getByText(/No media in Companion memory/)).toBeInTheDocument();
+    expect(screen.getByText('No photos in this Memory library.')).toBeInTheDocument();
 
     route.media = [media({ ref: 'mem:9', title: 'Kitchen' })];
     fireEvent.click(screen.getByText('Videos'));
     await screen.findByText('Kitchen');
-    expect(screen.queryByText(/No media in Companion memory/)).not.toBeInTheDocument();
+    expect(screen.queryByText('No photos in this Memory library.')).not.toBeInTheDocument();
   });
 
-  it('captions each tile with the memory title, falling back to the ref', async () => {
+  it('captions each tile with the memory title, falling back to a human-readable kind', async () => {
     // Without the caption the user's own photo library renders as anonymous
     // squares — indistinguishable from a placeholder grid, and impossible to
     // pick from without hovering every one of them.
@@ -144,13 +145,11 @@ describe('browsing Companion memory', () => {
     });
 
     expect(screen.getByText('Porch, summer 1998')).toBeInTheDocument();
-    expect(screen.getByText('mem:2')).toBeInTheDocument();
-    expect(screen.getByAltText('Porch, summer 1998')).toHaveAttribute(
+    expect(screen.getByText('Untitled video')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Porch, summer 1998' }).querySelector('img')).toHaveAttribute(
       'src',
       'https://companion.test/t/0001.webp',
     );
-    // No thumbnail: the tile still has to say what it is rather than be blank.
-    expect(screen.getByText('video')).toBeInTheDocument();
   });
 });
 
@@ -162,6 +161,8 @@ describe('creating from a memory item', () => {
     await screen.findByText('Porch, summer 1998');
 
     fireEvent.click(screen.getByText('Porch, summer 1998').closest('button')!);
+    expect((global.fetch as jest.Mock).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Create private scene' }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith('a1'));
 
     const post = (global.fetch as jest.Mock).mock.calls.find(
@@ -191,6 +192,7 @@ describe('creating from a memory item', () => {
     await screen.findByText('Porch, summer 1998');
 
     fireEvent.click(screen.getByText('Porch, summer 1998').closest('button')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Create private scene' }));
     // jobStatus.ts collapses the duplicate word; what must never appear is
     // "Status: running — running …".
     await screen.findByText('Status: running — reconstructing with preview');
@@ -211,6 +213,7 @@ describe('creating from a memory item', () => {
     await screen.findByText('Porch, summer 1998');
 
     fireEvent.click(screen.getByText('Porch, summer 1998').closest('button')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Create private scene' }));
     await screen.findByText('Status: error — failed');
     expect(onCreated).not.toHaveBeenCalled();
   });
@@ -222,9 +225,10 @@ describe('creating from a memory item', () => {
     await screen.findByText('Porch, summer 1998');
 
     fireEvent.click(screen.getByText('Porch, summer 1998').closest('button')!);
-    await screen.findByText('Failed to create from memory item.');
+    fireEvent.click(screen.getByRole('button', { name: 'Create private scene' }));
+    await screen.findByText('memory ref not found');
     expect(onCreated).not.toHaveBeenCalled();
     // The tiles stay clickable: this is a retryable failure, not a dead panel.
-    expect(screen.getByText('Porch, summer 1998').closest('button')).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Create private scene' })).toBeEnabled();
   });
 });

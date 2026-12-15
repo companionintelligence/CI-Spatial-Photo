@@ -73,7 +73,7 @@ const PRESETS: { label: string; value: string; hint: string }[] = [
 export function presetsFor(shell: NativeShell | null, sameHostUnavailable: boolean) {
   return PRESETS.filter((preset) => {
     if (preset.value === SAME_ORIGIN) return shell === null && !sameHostUnavailable;
-    if (preset.value === THIS_MACHINE) return shell !== 'android';
+    if (preset.value === THIS_MACHINE) return shell === null || shell === 'desktop';
     return true;
   });
 }
@@ -242,12 +242,12 @@ function ServerConnection({ footer, autoFocus, ...props }: ServerFormProps & { f
       )}
       {!portalActive && (
         <>
-          {hasPortal && (
-            <p className="flex items-center gap-3 text-xs text-gray-400 before:h-px before:flex-1 before:bg-gray-700 after:h-px after:flex-1 after:bg-gray-700">
-              or enter an address
-            </p>
-          )}
-          <ServerForm {...props} autoFocus={autoFocus && !hasPortal} />
+          {hasPortal ? (
+            <details className="postcard-advanced">
+              <summary>Connect another way</summary>
+              <ServerForm {...props} autoFocus={false} />
+            </details>
+          ) : <ServerForm {...props} autoFocus={autoFocus} />}
           {footer}
         </>
       )}
@@ -289,10 +289,10 @@ export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boole
     to the top edge when there is not, so the whole card is always reachable.
   */
   <div className="flex min-h-0 flex-1 overflow-y-auto px-6 py-4">
-    <div className="pointer-events-auto m-auto w-full max-w-md rounded-lg border border-gray-700 bg-gray-900 p-5">
+    <div className="pointer-events-auto m-auto w-full max-w-md rounded-xl border border-gray-700 bg-ground p-5">
       <div className="mb-3 flex items-center gap-2">
         <HardDrive size={18} className="text-primary-400" aria-hidden="true" />
-        <h2 className="text-base font-semibold text-white">Point this at your server</h2>
+        <h2 className="text-base font-semibold text-white">Connect to your server</h2>
       </div>
 
       {sharedLink && (
@@ -325,10 +325,8 @@ export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boole
                   same network works; the two ports are docker compose's and the Hub's.
                 */
                 <>
-                  No server yet? It runs on a computer you control, not on this phone. On the
-                  same network, enter that computer&rsquo;s address and the server&rsquo;s port
-                  (8000 with docker compose, 18831 on a Companion Hub). Anywhere else it needs
-                  an HTTPS address, and a tunnel is the usual way. The{' '}
+                  On your local network, use the server address and port (8000 for Docker Compose or
+                  18831 for Companion Hub). Use an HTTPS address when connecting remotely. The{' '}
                 </>
               ) : (
                 <>

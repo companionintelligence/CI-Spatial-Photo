@@ -1,6 +1,6 @@
 [project]
 name = "ci-photo-time-machine-server"
-version = "2.2.0"
+version = "2.3.0"
 description = "Containerized, MCP-native image/video -> 3D processing server for the Companion Intelligence suite."
 readme = "README.md"
 requires-python = ">=3.10"

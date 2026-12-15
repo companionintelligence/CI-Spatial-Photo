@@ -13,14 +13,14 @@ macOS one. See [Publishing](#publishing).
 | --- | --- |
 | Name | Photo Time Machine |
 | Identifier | `computer.ci.photo`, **provisional** (see [Before a store build](#before-a-store-build)) |
-| Version | 2.1.0 (`tauri.conf.json`, `Cargo.toml` and `package.json` agree; `tests/` checks) |
+| Version | 2.3.0 (`tauri.conf.json`, `Cargo.toml` and `package.json` agree; `tests/` checks) |
 | Tauri | crate 2.12.5, tauri-build 2.7.4, tauri-plugin-opener 2.7.3, CLI 2.12.4; `src-tauri/Cargo.lock` is committed |
 | Installers | Windows NSIS `.exe` and `.msi`; macOS `.dmg` (universal); Linux `.deb` and `.rpm`. Never an AppImage |
 | macOS | 12 or later; builds are ad hoc signed (`signingIdentity: "-"`) unless the release workflow signs them |
 
 ## Build
 
-You need Node 22 or later, a Rust toolchain (1.90 or later) and
+You need Node 22 or later, a Rust toolchain and
 [Tauri's system prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
 Install the viewer's dependencies once (`npm ci` in `web-server/client`), then:
 
@@ -29,6 +29,8 @@ cd desktop
 npm ci
 npm run build      # viewer build, notices, icons, then `tauri build`
 ```
+
+The Apple Silicon 2.3.0 preview was built with Rust 1.99.1.
 
 `npm run build` runs four steps, and each can be run on its own:
 

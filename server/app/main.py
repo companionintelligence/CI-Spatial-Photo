@@ -16,13 +16,14 @@ from .storage import Store
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("ptm")
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Core (Store + JobManager) is created once in create_app(); just report readiness here.
     settings = get_settings()
+    app.state.jobs.recover()
     log.info(
         "CI Photo Time Machine server ready (auth=%s, memory=%s, default_engine=%s)",
         "on" if settings.auth_enabled else "off",

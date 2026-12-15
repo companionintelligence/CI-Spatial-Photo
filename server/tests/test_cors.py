@@ -6,7 +6,7 @@ preflight, that `create_app()` actually applies it.
 """
 
 import pytest
-from app.config import DESKTOP_APP_ORIGINS, HOSTED_VIEWER_ORIGIN, Settings, get_settings
+from app.config import DESKTOP_APP_ORIGINS, HOSTED_VIEWER_ORIGIN, IOS_APP_ORIGIN, Settings, get_settings
 from app.main import create_app
 from fastapi.testclient import TestClient
 
@@ -48,6 +48,7 @@ def test_auth_off_allows_the_hosted_viewer_and_the_public_base_url_only_by_name(
     ).cors_policy
     assert policy["allow_origins"] == [
         HOSTED_VIEWER_ORIGIN,
+        IOS_APP_ORIGIN,
         *DESKTOP_APP_ORIGINS,
         "https://viewer.example.org",
     ]
@@ -63,6 +64,7 @@ def test_auth_off_adds_the_operators_extra_origins_without_duplicates():
     ).cors_policy
     assert policy["allow_origins"] == [
         HOSTED_VIEWER_ORIGIN,
+        IOS_APP_ORIGIN,
         *DESKTOP_APP_ORIGINS,
         "http://localhost:3000",
         "http://192.168.1.20:3000",
@@ -72,7 +74,7 @@ def test_auth_off_adds_the_operators_extra_origins_without_duplicates():
 def test_a_malformed_public_base_url_does_not_break_the_policy():
     """A PUBLIC_BASE_URL that is not a URL is skipped rather than raising."""
     policy = Settings(auth_disabled=True, public_base_url="not a url").cors_policy
-    assert policy["allow_origins"] == [HOSTED_VIEWER_ORIGIN, *DESKTOP_APP_ORIGINS]
+    assert policy["allow_origins"] == [HOSTED_VIEWER_ORIGIN, IOS_APP_ORIGIN, *DESKTOP_APP_ORIGINS]
 
 
 def test_auth_off_preflight_answers_the_allowed_origins_and_refuses_the_rest(monkeypatch):
@@ -113,7 +115,7 @@ def test_auth_off_names_the_desktop_app_on_every_platform():
         assert origin in policy["allow_origins"], origin
 
 
-def test_auth_off_preflight_answers_the_desktop_and_android_apps(monkeypatch):
+def test_auth_off_preflight_answers_the_native_apps(monkeypatch):
     """Through create_app(): a stock server (no ALLOWED_ORIGINS) answers both apps.
 
     The desktop app's origins are listed by exact name. The Android app's page is
@@ -124,7 +126,8 @@ def test_auth_off_preflight_answers_the_desktop_and_android_apps(monkeypatch):
     client = _app(
         monkeypatch, AUTH_DISABLED="1", PUBLIC_BASE_URL="http://localhost:3000", ALLOWED_ORIGINS=""
     )
-    for origin in (*DESKTOP_APP_ORIGINS, "http://localhost", "https://localhost"):
+    assert IOS_APP_ORIGIN == "capacitor://localhost"
+    for origin in (*DESKTOP_APP_ORIGINS, IOS_APP_ORIGIN, "http://localhost", "https://localhost"):
         r = _preflight(client, origin)
         assert r.status_code == 200, origin
         assert r.headers.get("access-control-allow-origin") == origin, origin
@@ -143,6 +146,8 @@ def test_auth_off_refuses_lookalikes_of_the_app_origins(monkeypatch):
         "http://evil.example.tauri.localhost.example",
         "http://tauri.localhost:8080",
         "capacitor://evil.example",
+        "capacitor://localhost.evil.example",
+        "capacitor://localhost:8080",
     ):
         r = _preflight(client, origin)
         assert r.status_code == 400, origin

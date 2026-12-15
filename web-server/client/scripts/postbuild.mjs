@@ -31,7 +31,7 @@
  *     unreachable googletagmanager.com costs the page nothing.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -125,6 +125,12 @@ function main() {
     }
   }
 
+  // Ship the WASM that belongs to the bundled JS, including SIMD and module variants.
+  const vision = join(root, 'node_modules', '@mediapipe', 'tasks-vision');
+  const { version } = JSON.parse(readFileSync(join(vision, 'package.json'), 'utf8'));
+  const runtime = join(build, 'static', 'mediapipe', version);
+  mkdirSync(runtime, { recursive: true });
+  cpSync(join(vision, 'wasm'), runtime, { recursive: true });
   writeFileSync(join(build, 'version.txt'), versionLine(process.env, root));
 }
 

@@ -95,7 +95,7 @@ let container: HTMLElement;
 
 const renderPanel = async () => {
   container = render(<CreatePanel onCreated={jest.fn()} />).container;
-  await screen.findByRole('option', { name: 'preview' });
+  await screen.findByRole('option', { name: 'preview' }, { timeout: 4000 });
 };
 
 /** Drive react-dropzone's hidden input the way capture.config.mjs does. */

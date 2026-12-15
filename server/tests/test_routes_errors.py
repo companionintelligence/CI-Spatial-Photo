@@ -371,7 +371,7 @@ def test_browsing_memory_with_memory_disabled_returns_an_empty_list_not_an_error
     """
     response = client.get("/api/v1/memory/media")
     assert response.status_code == 200
-    assert response.json() == {"media": []}
+    assert response.json() == {"status": "disconnected", "media": []}
 
 
 @pytest.mark.parametrize("media_type", ["image", "video"])
