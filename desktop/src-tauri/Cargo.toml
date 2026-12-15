@@ -1,6 +1,6 @@
 [package]
 name = "photo-time-machine"
-version = "2.1.0"
+version = "2.3.0"
 description = "Photo Time Machine desktop app: a Tauri 2 shell around the viewer"
 authors = ["Companion Intelligence"]
 license = "PolyForm-Noncommercial-1.0.0"

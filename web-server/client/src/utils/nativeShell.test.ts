@@ -46,11 +46,16 @@ describe('nativeShell', () => {
     expect(nativeShell()).toBe('android');
   });
 
-  it('is not fooled by a Capacitor object that is not the Android app', () => {
+  it('recognises the iOS app by its native Capacitor bridge', () => {
+    globals.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios' };
+    expect(nativeShell()).toBe('ios');
+  });
+
+  it('ignores web and unknown Capacitor shells', () => {
     // Capacitor's web build, a page's own variable, or a platform this repo does not ship.
     globals.Capacitor = { isNativePlatform: () => false, getPlatform: () => 'web' };
     expect(nativeShell()).toBeNull();
-    globals.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios' };
+    globals.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'unknown' };
     expect(nativeShell()).toBeNull();
     globals.Capacitor = { isNativePlatform: () => { throw new Error('nope'); } };
     expect(nativeShell()).toBeNull();

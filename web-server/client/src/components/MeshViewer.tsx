@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { nativeShell } from "../utils/nativeShell";
 import { isIOSLike } from "../utils/webxrSession";
 
 // Lightweight wrapper around Google's <model-viewer> web component for glTF/GLB meshes.
@@ -9,9 +10,23 @@ interface MeshViewerProps {
   src: string;
   className?: string;
   poster?: string;
+  sceneViewerUrl?: string;
   relief?: boolean;
   /** What a screen reader says for the model. */
   alt?: string;
+}
+
+function encodedModel(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const data = typeof reader.result === "string" && reader.result.split(",", 2)[1];
+      if (data) resolve(data);
+      else reject(new Error("The AR model could not be prepared."));
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
 }
 
 const FACING_ANGLES = [-90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 180];
@@ -26,13 +41,20 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
   src,
   className,
   poster,
+  sceneViewerUrl,
   relief,
   alt = "Interactive 3D memory. Drag to rotate, scroll or pinch to zoom.",
 }) => {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
   const [arFacing, setArFacing] = useState(0);
-  const canAdjustFacing = relief && isIOSLike();
+  const shell = nativeShell();
+  const nativeIOS = shell === "ios";
+  const nativeAndroid = shell === "android";
+  const sceneViewerSource = nativeAndroid && sceneViewerUrl?.startsWith("https://") ? sceneViewerUrl : undefined;
+  const [arBusy, setArBusy] = useState(false);
+  const [arError, setArError] = useState("");
+  const canAdjustFacing = relief && (nativeIOS || isIOSLike());
   const model = useRef<HTMLElement | null>(null);
   const handleError = useCallback(() => setError(true), []);
   const attachModel = useCallback((element: HTMLElement | null) => {
@@ -51,6 +73,40 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
       cancelled = true;
     };
   }, []);
+
+  const openNativeAR = async () => {
+    const bridge = (window as Window & {
+      Capacitor?: { nativePromise?: (
+        plugin: "PhotoQuickLook" | "PhotoSceneViewer",
+        method: "open",
+        options: { model: string } | { url: string },
+      ) => Promise<unknown> };
+    }).Capacitor;
+    // Use model-viewer's own Quick Look export so its facing, scale and textures match Safari.
+    const element = model.current as (HTMLElement & { prepareUSDZ?: () => Promise<string> }) | null;
+    setArError("");
+    setArBusy(true);
+    let url = "";
+    try {
+      if (!bridge?.nativePromise) throw new Error("The native AR viewer is unavailable in this app build.");
+      if (nativeAndroid) {
+        if (!sceneViewerSource) throw new Error("Scene Viewer needs an HTTPS mesh that it can reach directly.");
+        await bridge.nativePromise("PhotoSceneViewer", "open", { url: sceneViewerSource });
+        return;
+      }
+      if (!element?.prepareUSDZ) throw new Error("The mesh is not ready for Quick Look.");
+      url = await element.prepareUSDZ();
+      if (!url) throw new Error("The AR model could not be prepared.");
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("The AR model could not be read.");
+      await bridge.nativePromise("PhotoQuickLook", "open", { model: await encodedModel(await response.blob()) });
+    } catch (failure) {
+      setArError(failure instanceof Error ? failure.message : "The AR preview could not open.");
+    } finally {
+      if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+      setArBusy(false);
+    }
+  };
 
   if (!ready || error) {
     return (
@@ -76,15 +132,15 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
     "camera-orbit": relief ? "0deg 90deg auto" : undefined,
     "min-camera-orbit": relief ? "-50deg 45deg auto" : undefined,
     "max-camera-orbit": relief ? "50deg 135deg auto" : undefined,
-    ar: true,
+    ar: !nativeIOS && !nativeAndroid,
     "ar-modes": src.startsWith("blob:") ? "webxr quick-look" : "webxr scene-viewer quick-look",
     "ar-placement": "floor",
     style: { width: "100%", height: "100%", backgroundColor: "#0c1018" },
     className,
-  }, <button
+  }, !nativeIOS && !nativeAndroid && <button
     type="button"
     slot="ar-button"
-    className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] rounded bg-primary-600 px-4 py-2 text-sm text-white hover:bg-primary-500"
+    className="absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] rounded bg-primary-600 px-4 py-2 text-sm text-white hover:bg-primary-500"
   >
     View in AR
   </button>);
@@ -92,11 +148,23 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
   return (
     <>
       {viewer}
+      {(nativeIOS || nativeAndroid) && (
+        <button
+          type="button"
+          onClick={openNativeAR}
+          disabled={arBusy}
+          className="absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] rounded bg-primary-600 px-4 py-2 text-sm text-white hover:bg-primary-500 disabled:opacity-60"
+        >
+          {arBusy ? "Preparing AR…" : "View in AR"}
+        </button>
+      )}
+      {arError && <p role="alert" className="absolute bottom-20 right-4 max-w-xs rounded bg-ground px-3 py-2 text-sm text-red-300">{arError}</p>}
       {canAdjustFacing && (
-        <label className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] flex items-center gap-2 rounded border border-gray-600 bg-ground px-2 py-1.5 text-xs text-white">
+        <label className="absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] left-[max(1rem,env(safe-area-inset-left,0px))] flex items-center gap-2 rounded border border-gray-600 bg-ground px-2 py-1.5 text-xs text-white">
           AR facing
           <select
             value={arFacing}
+            disabled={arBusy}
             onChange={(event) => setArFacing(Number(event.target.value))}
             className="rounded bg-gray-800 px-1.5 py-1 text-white"
           >

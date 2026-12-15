@@ -33,6 +33,7 @@ interface TopBarProps {
   setIsXREnabled: (enabled: boolean) => void;
   showControls: boolean;
   showHeadTracking?: boolean;
+  showWorkspaceControls?: boolean;
   setShowControls: (show: boolean) => void;
   /**
    * The live head-tracking handle. Both names accept the same object;
@@ -66,7 +67,7 @@ const STATUS_UI: Record<HeadTrackingStatus, { label: string; dot: string }> = {
   unavailable: { label: 'Camera unavailable', dot: 'bg-red-400' },
 };
 
-const DOCK_BUTTON = 'flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-gray-200 hover:bg-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400';
+const DOCK_BUTTON = 'relative flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-gray-200 hover:bg-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400';
 const PANEL_ACTION = 'inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-gray-600 px-2.5 py-1.5 text-gray-100 hover:bg-gray-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400';
 
 type Panel = 'tracking' | 'menu' | 'server';
@@ -85,12 +86,14 @@ const TopBar: React.FC<TopBarProps> = ({
   setIsXREnabled,
   showControls,
   showHeadTracking = true,
+  showWorkspaceControls = true,
   setShowControls,
   headPosition,
   headTracking,
   videoRef,
   serverTarget = null,
 }) => {
+  const toolbarRef = useRef<HTMLElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [panel, setPanel] = useState<Panel | null>('tracking');
@@ -132,13 +135,24 @@ const TopBar: React.FC<TopBarProps> = ({
   const cameraError = status === 'denied' || status === 'unavailable';
   const activePanel = collapsed || (panel === 'tracking' && !isXREnabled) ||
     (panel === 'server' && serverTarget === null) ? null : panel;
-  const showPreview = adjustmentsOpen && activePanel === 'tracking' && (status === 'searching' || status === 'tracking');
+  const showPreview = activePanel === 'tracking' && (status === 'searching' || status === 'tracking');
 
   useEffect(() => {
     const onChange = () => setFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
+
+  useEffect(() => {
+    if (!activePanel) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !toolbarRef.current?.contains(event.target)) {
+        setPanel(null);
+      }
+    };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [activePanel]);
 
   const toggleFullscreen = async () => {
     setFullscreenError(false);
@@ -306,9 +320,9 @@ const TopBar: React.FC<TopBarProps> = ({
   */
   const trueToLife = Math.abs(snapshot.sensitivity - 1) < 0.005;
   const calibrationBadge = !calibrated
-    ? { text: 'relative', tone: 'text-gray-400', title: 'Parallax is proportional, but not matched to a real display' }
+    ? { text: 'relative', tone: 'text-gray-400', title: 'Uses estimated screen size' }
     : trueToLife
-      ? { text: 'calibrated 1:1', tone: 'text-emerald-300', title: 'Parallax matches real head movement one to one' }
+      ? { text: 'calibrated 1:1', tone: 'text-emerald-300', title: 'Uses your screen measurement and the camera distance estimate' }
       : {
           text: `calibrated, ${snapshot.sensitivity.toFixed(2)}x`,
           tone: 'text-amber-300',
@@ -343,6 +357,7 @@ const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header
+      ref={toolbarRef}
       className="viewer-dock pointer-events-none relative z-20 w-fit max-w-full shrink-0"
       onKeyDown={(event) => {
         if (event.key === 'Escape' && activePanel) {
@@ -351,7 +366,7 @@ const TopBar: React.FC<TopBarProps> = ({
         }
       }}
     >
-      <div className="pointer-events-auto flex w-fit max-w-full items-center rounded-lg border border-gray-600 bg-ground/95 shadow-lg">
+      <div className="viewer-dock-strip pointer-events-auto flex w-fit max-w-full items-center rounded-xl border border-gray-600 bg-ground">
         <button
           ref={collapseButton}
           type="button"
@@ -379,23 +394,29 @@ const TopBar: React.FC<TopBarProps> = ({
                 aria-label="Magic Window"
                 aria-pressed={isXREnabled}
                 aria-expanded={activePanel === 'tracking'}
+                aria-describedby={activePanel === 'tracking' ? `${panelId}-camera-state` : undefined}
                 aria-controls={activePanel === 'tracking' ? panelId : undefined}
                 className={`${DOCK_BUTTON} ${isXREnabled && !cameraError ? 'text-primary-300' : ''}`}
                 title={isXREnabled ? 'Magic Window settings' : 'Start Magic Window'}
               >
                 <Eye size={19} aria-hidden="true" />
+                {isXREnabled && (
+                  <span className={`absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full ${statusUi.dot}`} aria-hidden="true" />
+                )}
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => { setPanel(null); setShowControls(!showControls); }}
-              aria-label="Controls"
-              aria-expanded={showControls}
-              className={DOCK_BUTTON}
-              title="Toggle Controls"
-            >
-              {showControls ? <X size={18} aria-hidden="true" /> : <Settings size={18} aria-hidden="true" />}
-            </button>
+            {showWorkspaceControls && (
+              <button
+                type="button"
+                onClick={() => { setPanel(null); setShowControls(!showControls); }}
+                aria-label="Controls"
+                aria-expanded={showControls}
+                className={DOCK_BUTTON}
+                title="Toggle Controls"
+              >
+                {showControls ? <X size={18} aria-hidden="true" /> : <Settings size={18} aria-hidden="true" />}
+              </button>
+            )}
             <button
               ref={menuButton}
               type="button"
@@ -413,12 +434,21 @@ const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {activePanel && (
-        <div id={panelId} className="viewer-popover pointer-events-auto absolute left-0 top-full mt-1.5 overflow-y-auto rounded-lg border border-gray-600 bg-ground p-3 text-xs shadow-xl">
+        <div id={panelId} className="viewer-popover pointer-events-auto absolute left-0 top-full mt-2 overflow-y-auto rounded-xl border border-gray-700 bg-ground p-3 text-xs shadow-xl">
           {activePanel === 'server' && serverTarget !== null && (
-            <ServerPanel target={serverTarget} onClose={closePanel} />
+            <section aria-labelledby={`${panelId}-server`}>
+              <div className="mb-3 flex items-center gap-2">
+                <button type="button" onClick={() => togglePanel('menu')} aria-label="Back to More" className={PANEL_ACTION}>
+                  <ChevronLeft size={15} aria-hidden="true" />
+                </button>
+                <h2 id={`${panelId}-server`} className="text-sm font-semibold">Processing server</h2>
+              </div>
+              <ServerPanel target={serverTarget} onClose={closePanel} />
+            </section>
           )}
           {activePanel === 'menu' && (
-            <>
+            <section aria-label="More options">
+              <h2 className="mb-2 text-sm font-semibold">More</h2>
               {(fullscreenAvailable || serverTarget !== null) && (
                 <div className="mb-2 flex flex-wrap gap-2">
                   {fullscreenAvailable && fullscreenAction}
@@ -431,7 +461,7 @@ const TopBar: React.FC<TopBarProps> = ({
                 </div>
               )}
               <SiteMenuLinks />
-            </>
+            </section>
           )}
           {activePanel === 'tracking' && (
             <section aria-label="Magic Window settings" className="space-y-3">
@@ -441,15 +471,26 @@ const TopBar: React.FC<TopBarProps> = ({
                   Turn off
                 </button>
               </div>
-              <p className="flex items-center gap-2 text-gray-200" role="status">
-                <span className={`h-2 w-2 shrink-0 rounded-full ${statusUi.dot}`} aria-hidden="true" />
-                {statusUi.label}
-              </p>
-              {snapshot.message && (
-                <p className={cameraError ? 'text-red-300' : 'text-gray-300'} role={cameraError ? 'alert' : undefined}>
-                  {snapshot.message}
-                </p>
-              )}
+              <div className="flex items-center gap-3 rounded-lg border border-gray-700 px-2.5 py-2">
+                {showPreview && (
+                  <canvas ref={previewCanvasRef} width={160} height={120} className="h-auto w-24 shrink-0 rounded-md bg-gray-800" aria-hidden="true" />
+                )}
+                <div className="min-w-0 space-y-1">
+                  <p id={`${panelId}-camera-state`} className="flex items-center gap-2 font-semibold text-gray-100" role="status">
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${statusUi.dot}`} aria-hidden="true" />
+                    {statusUi.label}
+                  </p>
+                  {snapshot.message ? (
+                    <p className={cameraError ? 'text-red-300' : 'text-gray-300'} role={cameraError ? 'alert' : undefined}>
+                      {snapshot.message}
+                    </p>
+                  ) : (
+                    <p className="text-gray-400">
+                      {status === 'tracking' ? 'Lean gently to look around.' : 'Face the front camera in even light.'}
+                    </p>
+                  )}
+                </div>
+              </div>
 
               {fullscreenAvailable && !fullscreen && offerFullscreen && !cameraError && (
                 <div className="space-y-2 rounded-md border border-gray-700 p-2">
@@ -466,6 +507,10 @@ const TopBar: React.FC<TopBarProps> = ({
               {!fullscreenAvailable && !cameraError && (
                 <p className="text-gray-300">This browser uses the available display area.</p>
               )}
+              <div className="flex flex-wrap gap-2">
+                {cameraError && tracker?.retry && window.isSecureContext !== false && (
+                  <button type="button" onClick={tracker.retry} className={PANEL_ACTION}>Retry camera</button>
+                )}
               <button
                 type="button"
                 onClick={() => tracker?.recenter()}
@@ -477,12 +522,11 @@ const TopBar: React.FC<TopBarProps> = ({
                 Recentre
               </button>
 
+              </div>
+
               {!cameraError && (
                 <details open={adjustmentsOpen} onToggle={(event) => setAdjustmentsOpen(event.currentTarget.open)} className="space-y-2 border-t border-gray-700 pt-2">
                   <summary className="cursor-pointer font-semibold text-gray-200">Adjust parallax and screen size</summary>
-                  {showPreview && (
-                    <canvas ref={previewCanvasRef} width={160} height={120} className="mx-auto block rounded-md bg-gray-800" aria-hidden="true" />
-                  )}
                   <label className="block">
                     <span className="flex items-baseline justify-between text-gray-400">
                       {/*

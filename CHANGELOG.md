@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Add the iOS Capacitor app with native Quick Look. Update the Android app to open eligible
+  HTTPS meshes in Scene Viewer, and share the viewer with the desktop shell.
+- Keep camera status and the live preview visible in Magic Window. Recover from GPU tracking
+  failures on CPU, release the camera when it stops, and provide a retry action.
+- Bundle the MediaPipe runtime with its matching JavaScript. Dismiss viewer panels when tapping
+  outside them and simplify mobile server setup.
+
 ## [2.2.0] - 2026-12-14
 
 ### Added

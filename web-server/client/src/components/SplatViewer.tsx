@@ -1667,7 +1667,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
           type="button"
           onClick={enterAr}
           title="View in AR"
-          className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] flex items-center gap-2 rounded bg-primary-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-500"
+          className="absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] flex items-center gap-2 rounded bg-primary-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-500"
         >
           <Boxes size={18} aria-hidden="true" />
           View in your room
@@ -1675,7 +1675,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       )}
 
       {iosNote && (
-        <details className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] max-w-xs rounded-lg bg-ground/70 px-3 py-2 text-xs text-gray-300">
+        <details className="absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] max-w-xs rounded-lg bg-ground/70 px-3 py-2 text-xs text-gray-300">
           <summary className="cursor-pointer list-none text-gray-200">
             AR is not available on iPhone or iPad
           </summary>
@@ -1686,7 +1686,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       {arError && (
         <p
           role="alert"
-          className="absolute bottom-[max(4rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] max-w-xs rounded-lg bg-red-950/90 px-3 py-2 text-xs leading-snug text-red-200"
+          className="absolute bottom-[max(4rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] max-w-xs rounded-lg bg-red-950/90 px-3 py-2 text-xs leading-snug text-red-200"
         >
           {arError}
         </p>
@@ -1707,7 +1707,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
           data-splat-status={loading ? 'loading' : error ? 'error' : 'ready'}
           className={
             loading || error
-              ? 'absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] bg-ground/70 text-white p-2 rounded text-sm pointer-events-none'
+              ? 'absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] left-[max(1rem,env(safe-area-inset-left,0px))] bg-ground/70 text-white p-2 rounded text-sm pointer-events-none'
               : 'sr-only'
           }
           role={error ? 'alert' : undefined}

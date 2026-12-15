@@ -254,16 +254,16 @@ same head movement. Entering the panel diagonal (**Screen size**, below) makes i
 life-sized. The full derivation, the known error cases, and why the two projection matrices are
 deliberately **not** equal are in [`AR.md`](AR.md#2-display-calibration).
 
-### The XR panel
+### Magic Window controls
 
 | Element | Behavior |
 | --- | --- |
-| **Webcam preview** | Live mirrored feed. A green reticle marks the eye midpoint the geometry actually uses. The border colour follows the status |
+| **Webcam preview** | Live mirrored feed. A green reticle marks the eye midpoint the geometry actually uses. It appears as soon as the camera sends frames |
 | **Status** | `Starting camera…` (sky) → `Looking for your face` (amber) → `Tracking` (green); `Camera blocked` / `Camera unavailable` (red) with the reason spelled out |
 | **Recentre** | Treats your current head position and distance as dead centre. Enabled only while tracking. Use it after you move your chair, or if the view feels off-axis at rest |
 | **Parallax** | Sensitivity, 0.25×–3×, default 1.5×. **1.00× is physically true to life**; above it the parallax is deliberately exaggerated, which most people prefer at a laptop where head movement is small |
 | **Screen size** | The display's diagonal in inches — the number printed on the box. Optional, persisted (`ptm:display-diagonal-inches`), and applied as you type. The badge beside it says which projection is actually live: **calibrated 1:1** or **relative**. Anything outside 4–150 inches is refused inline *and* clears the stored value, so the badge can never claim a calibration the viewer is not using. There is no browser API for physical display size, which is why the app has to ask |
-| **Eye button (green)** | Click again to disable: the camera stream stops, the landmark model is `close()`d, the camera is restored to the exact orbit pose it left, and orbit/zoom/pan take back over |
+| **Turn off** | Releases the camera and returns to the orbit view. **Retry camera** starts a new session after an interruption |
 
 Orbit controls and head tracking never run at the same time. `OrbitControls.update()` rewrites
 the camera position and orientation on every call regardless of its `enabled` flag, so while a
@@ -309,42 +309,27 @@ Two things about that chain are worth stating because the obvious shortcuts are 
 All tracking runs **in the browser**: webcam frames are decoded into a WebGL texture, measured,
 and discarded. No image data is uploaded, and the app never records or stores video.
 
-By default, however, the landmark model and its WASM runtime (~12 MB, cached after first use)
-are fetched from public CDNs. On an air-gapped appliance that is not a leak so much as a feature
-that will not start, so both locations are configurable at build time
-(`utils/headTrackingConfig.ts`):
+The production viewer ships the WASM runtime under `/static/mediapipe/<version>`.
+It uses the matching JavaScript from the same installed MediaPipe package. The face model
+downloads the first time Magic Window runs. To use it offline, serve the model from the
+appliance and set the model URL when building the viewer.
 
-| Env var | Default | Purpose |
+| Build variable | Default | Purpose |
 | --- | --- | --- |
-| `REACT_APP_MEDIAPIPE_WASM_BASE` | `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@<version>/wasm` | Directory holding `vision_wasm_internal.{js,wasm}`. Trailing slashes are trimmed |
-| `REACT_APP_FACE_LANDMARKER_MODEL_URL` | `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task` | The `.task` bundle |
-| `REACT_APP_FACE_LANDMARKER_DELEGATE` | `GPU` | `GPU` or `CPU`. `GPU` already falls back to `CPU` automatically; set `CPU` to skip the attempt on a machine where the WebGL context is contended |
+| `REACT_APP_MEDIAPIPE_WASM_BASE` | Bundled runtime in production, pinned jsDelivr runtime in development | Override the directory that contains the WASM and its JavaScript loaders |
+| `REACT_APP_FACE_LANDMARKER_MODEL_URL` | `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task` | Override the face model |
+| `REACT_APP_FACE_LANDMARKER_DELEGATE` | `GPU` | Try GPU first and fall back to CPU, or set `CPU` to start there |
 
-These are Create React App variables, so they are **baked in at build time**, exactly like
-`REACT_APP_API_BASE`. Setting them at container runtime has no effect — pass them as build args.
-
-To serve both from the appliance itself:
+From `web-server/client/`, put the model in your static files and build with a local URL.
 
 ```bash
-# from web-server/client/, after npm install
 mkdir -p public/mediapipe
-cp -R node_modules/@mediapipe/tasks-vision/wasm public/mediapipe/wasm
 curl -Lo public/mediapipe/face_landmarker.task \
   https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
-
-REACT_APP_MEDIAPIPE_WASM_BASE=/mediapipe/wasm \
-REACT_APP_FACE_LANDMARKER_MODEL_URL=/mediapipe/face_landmarker.task \
-  npm run build
+REACT_APP_FACE_LANDMARKER_MODEL_URL=/mediapipe/face_landmarker.task npm run build
 ```
 
-`nginx.conf` already serves `.wasm` from the static root; `.task` falls through the SPA rule and
-is served as a file because `try_files $uri /index.html` matches the file first. When both
-point at this origin the panel's footnote changes to say so.
-
-The WASM version in the default URL is pinned to the installed `@mediapipe/tasks-vision`
-(`MEDIAPIPE_TASKS_VISION_VERSION`). The JS bundle and the WASM are one program split across two
-files and do not version-negotiate; a mismatch aborts inside the Emscripten runtime with no
-usable error. `headTrackingConfig.test.ts` fails if the constant and `package.json` drift apart.
+The viewer checks that its WASM version and MediaPipe JavaScript dependency agree.
 
 ---
 

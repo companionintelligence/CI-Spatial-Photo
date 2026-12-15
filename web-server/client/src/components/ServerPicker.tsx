@@ -71,7 +71,7 @@ const PRESETS: { label: string; value: string; hint: string }[] = [
 export function presetsFor(shell: NativeShell | null, sameHostUnavailable: boolean) {
   return PRESETS.filter((preset) => {
     if (preset.value === SAME_ORIGIN) return shell === null && !sameHostUnavailable;
-    if (preset.value === THIS_MACHINE) return shell !== 'android';
+    if (preset.value === THIS_MACHINE) return shell === null || shell === 'desktop';
     return true;
   });
 }
@@ -247,7 +247,10 @@ const ServerForm: React.FC<ServerFormProps> = ({
 export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boolean }> = ({
   onConnected,
   sharedLink = false,
-}) => (
+}) => {
+  const shell = nativeShell();
+  const onPhone = shell === 'ios' || shell === 'android';
+  return (
   /*
     `m-auto` on the card, not `items-center` on the row. Centring with align-items clips the
     TOP of anything taller than its scroll container — the overflow goes above the scroll
@@ -257,10 +260,10 @@ export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boole
     to the top edge when there is not, so the whole card is always reachable.
   */
   <div className="flex min-h-0 flex-1 overflow-y-auto px-6 py-4">
-    <div className="pointer-events-auto m-auto w-full max-w-md rounded-lg border border-gray-700 bg-gray-900 p-5">
+    <div className="pointer-events-auto m-auto w-full max-w-md rounded-xl border border-gray-700 bg-ground p-5">
       <div className="mb-3 flex items-center gap-2">
         <HardDrive size={18} className="text-primary-400" aria-hidden="true" />
-        <h2 className="text-base font-semibold text-white">Point this at your server</h2>
+        <h2 className="text-base font-semibold text-white">Connect to your server</h2>
       </div>
 
       {sharedLink && (
@@ -274,32 +277,24 @@ export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boole
       )}
 
       <p className="mb-4 text-xs leading-relaxed text-gray-400">
-        {nativeShell() === null
-          ? 'Photos are turned into 3D on a machine you control — this page is static and never ' +
-            'handles them. Give it the address of your Photo Time Machine server and it is ' +
-            'remembered in this browser only.'
-          : 'Photos are turned into 3D on a machine you control — this app never handles them. ' +
-            'Give it the address of your Photo Time Machine server and it is remembered in this ' +
-            'app only.'}
+        Enter the address of the machine that processes your photos and video. This {shell ? 'app' : 'browser'} remembers the connection.
       </p>
 
       <ServerForm
         onConnected={onConnected}
-        autoFocus
+        autoFocus={!onPhone}
         footer={
           <div className="space-y-3 border-t border-gray-800 pt-3">
             <p className="text-xs leading-snug text-gray-400">
-              {nativeShell() === 'android' ? (
+              {onPhone ? (
                 /*
                   "This machine" is not offered here (presetsFor), so the copy that points at it
                   says what to type instead. The app allows plain HTTP, so an address on the
                   same network works; the two ports are docker compose's and the Hub's.
                 */
                 <>
-                  No server yet? It runs on a computer you control, not on this phone. On the
-                  same network, enter that computer&rsquo;s address and the server&rsquo;s port
-                  (8000 with docker compose, 18831 on a Companion Hub). Anywhere else it needs
-                  an HTTPS address, and a tunnel is the usual way. The{' '}
+                  On your local network, use the server address and port (8000 for Docker Compose or
+                  18831 for Companion Hub). Use an HTTPS address when connecting remotely. The{' '}
                 </>
               ) : (
                 <>
@@ -322,7 +317,8 @@ export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boole
       />
     </div>
   </div>
-);
+  );
+};
 
 /**
  * The change-it-later popover, opened from the TopBar.

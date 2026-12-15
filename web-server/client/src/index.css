@@ -47,9 +47,9 @@
 
 /* Keep the projection edge-to-edge and inset only the viewer controls. */
 .viewer-viewport {
-  --viewer-top: max(0.625rem, env(safe-area-inset-top));
-  --viewer-left: max(0.625rem, env(safe-area-inset-left));
-  --viewer-right: max(0.625rem, env(safe-area-inset-right));
+  --viewer-top: max(0.625rem, env(safe-area-inset-top,0px));
+  --viewer-left: max(0.625rem, env(safe-area-inset-left,0px));
+  --viewer-right: max(0.625rem, env(safe-area-inset-right,0px));
   height: 100vh;
   height: 100dvh;
 }
@@ -74,4 +74,31 @@
 
 @media (min-width: 42rem) {
   .viewer-asset-actions { top: var(--viewer-top); }
+}
+
+/* Keep the camera decoder attached and inside the viewport for WebKit. */
+.viewer-camera-source {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.viewer-dock-strip, .viewer-workspace-floating {
+  box-shadow: 0 8px 26px rgb(5 12 16 / 40%);
+}
+
+.viewer-workspace-floating {
+  margin: 0.5rem var(--viewer-right) max(0.75rem, env(safe-area-inset-bottom,0px)) var(--viewer-left);
+}
+
+@media (max-width: 41.99rem) {
+  .viewer-asset-actions { top: calc(var(--viewer-top) + 3.25rem); }
+  .viewer-viewport:has(.viewer-workspace-floating) .viewer-asset-actions {
+    top: auto;
+    bottom: calc(max(1rem, env(safe-area-inset-bottom,0px)) + 3rem);
+  }
 }

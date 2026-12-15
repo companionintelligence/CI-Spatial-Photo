@@ -4,7 +4,7 @@ import CreatePanel from './components/CreatePanel';
 import Gallery from './components/Gallery';
 import MemoryPicker from './components/MemoryPicker';
 import { useHeadTracking } from './hooks/useHeadTracking';
-import { Asset, api, fetchAssetAsFile, viewerSplatFormat } from './api';
+import { Asset, api, fetchAssetAsFile, sceneViewerAssetUrl, viewerSplatFormat } from './api';
 import { ServerSetup } from './components/ServerPicker';
 import { CompanionCallouts } from './components/SiteLinks';
 import { getApiTarget, subscribeApiTarget } from './utils/apiTarget';
@@ -234,12 +234,12 @@ function App() {
   */
   const renderPanel = (placement: string) => (
     <div
-      className={`pointer-events-auto rounded-lg bg-gray-900 border border-gray-700 overflow-hidden ${placement}`}
+      className={`viewer-workspace pointer-events-auto flex min-h-0 flex-col overflow-hidden rounded-xl border border-gray-700 bg-ground ${placement}`}
     >
       <div
         role="tablist"
         aria-label="Photo Time Machine sections"
-        className="flex border-b border-gray-700 text-sm"
+        className="flex shrink-0 border-b border-gray-700 text-sm"
       >
         {TABS.map((t, i) => (
           /*
@@ -289,10 +289,13 @@ function App() {
         role="tabpanel"
         id="tabpanel-main"
         aria-labelledby={`tab-${tab}`}
-        className="max-h-[60vh] overflow-y-auto"
+        className="min-h-0 max-h-[60dvh] overflow-y-auto overscroll-contain"
       >
         {tab === 'create' && <CreatePanel onCreated={handleCreated} />}
-        {tab === 'explore' && <Gallery onSelect={(a) => loadAsset(a.asset_id)} refreshKey={refreshKey} />}
+        {tab === 'explore' && <Gallery onSelect={(a) => {
+          setShowControls(false);
+          void loadAsset(a.asset_id);
+        }} refreshKey={refreshKey} />}
         {tab === 'memory' && <MemoryPicker onCreated={handleCreated} />}
       </div>
 
@@ -303,7 +306,7 @@ function App() {
         above the button below `sm` gives it the full panel width.
       */}
       {asset && (
-        <div className="flex flex-col items-stretch gap-2 p-3 border-t border-gray-700 text-xs sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex shrink-0 flex-col items-stretch gap-2 p-3 border-t border-gray-700 text-xs sm:flex-row sm:items-center sm:justify-between">
           <span ref={shareUrlRef} className="min-w-0 select-all truncate text-gray-400">
             {asset.share_url}
           </span>
@@ -347,6 +350,7 @@ function App() {
               key={asset.asset_id}
               src={meshUrl ?? api.assetFileUrl(asset.asset_id, 'gltf')}
               poster={api.thumbnailUrl(asset.asset_id)}
+              sceneViewerUrl={asset.formats.glb ? sceneViewerAssetUrl(asset.asset_id) : undefined}
               relief={hasArMesh}
               className="w-full h-full"
             />
@@ -372,6 +376,7 @@ function App() {
           setIsXREnabled={setIsXREnabled}
           showHeadTracking={splatActive}
           showControls={showControls}
+          showWorkspaceControls={configured}
           setShowControls={setShowControls}
           headPosition={headPosition}
           videoRef={videoRef}
@@ -381,7 +386,7 @@ function App() {
           <div className="viewer-asset-actions absolute flex flex-wrap justify-end gap-2 text-xs">
             <button
               type="button"
-              onClick={() => { setLoadError(null); setShowArMesh((show) => !show); }}
+              onClick={() => { setLoadError(null); setIsXREnabled(false); setShowArMesh((show) => !show); }}
               className="pointer-events-auto rounded border border-gray-600 bg-ground px-3 py-2 text-white hover:bg-gray-800"
             >
               {meshActive ? 'Open splat' : 'Open AR mesh'}
@@ -419,7 +424,7 @@ function App() {
             the flex item stretch sizes it to the container MINUS its margins,
             and `max-w-md` (448px) still clamps every desktop layout.
           */
-          showControls && renderPanel('max-w-md m-4')
+          showControls && renderPanel('viewer-workspace-floating max-w-md')
         ) : (
           /*
             Empty state. The panel and the hero are now one centred

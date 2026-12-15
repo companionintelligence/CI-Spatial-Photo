@@ -23,6 +23,7 @@ LOOPBACK_ORIGIN_REGEX = r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
 # Tauri's useHttpsScheme. The same reasoning as loopback: no web page can carry these. The
 # custom scheme exists only inside an installed app, and a browser resolves *.localhost to
 # this machine, so only software already on the user's own machine can present any of them.
+IOS_APP_ORIGIN = "capacitor://localhost"
 DESKTOP_APP_ORIGINS = ("tauri://localhost", "http://tauri.localhost", "https://tauri.localhost")
 
 
@@ -136,7 +137,7 @@ class Settings(BaseSettings):
         """
         if self.auth_enabled:
             return {"allow_origins": ["*"]}
-        origins: list[str] = [HOSTED_VIEWER_ORIGIN, *DESKTOP_APP_ORIGINS]
+        origins: list[str] = [HOSTED_VIEWER_ORIGIN, IOS_APP_ORIGIN, *DESKTOP_APP_ORIGINS]
         base = urlsplit(self.public_base_url.strip())
         if base.scheme in ("http", "https") and base.netloc:
             origins.append(f"{base.scheme}://{base.netloc}")

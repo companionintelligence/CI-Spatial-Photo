@@ -31,13 +31,13 @@ function lockedVersions(name) {
     .map((m) => m[2]);
 }
 
-test('the app is Photo Time Machine 2.1.0 under its provisional identifier', () => {
+test('the app is Photo Time Machine 2.3.0 under its provisional identifier', () => {
   assert.equal(config.productName, 'Photo Time Machine');
   // Provisional: desktop/README.md says so. Changing it later orphans installed copies' data.
   assert.equal(config.identifier, 'computer.ci.photo');
-  assert.equal(config.version, '2.1.0');
+  assert.equal(config.version, '2.3.0');
   assert.equal(pkg.version, config.version);
-  assert.match(cargoToml, /^version = "2\.1\.0"$/m);
+  assert.match(cargoToml, /^version = "2\.3\.0"$/m);
 });
 
 test('it bundles the viewer that the root `npm run build` makes, not a remote page', () => {

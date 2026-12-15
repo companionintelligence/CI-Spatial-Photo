@@ -74,7 +74,8 @@ export interface HeadTrackingAssetOverrides {
  * can be unit-tested without a build.
  */
 const readEnv = (): HeadTrackingAssetOverrides => ({
-  wasmBase: process.env.REACT_APP_MEDIAPIPE_WASM_BASE,
+  wasmBase: process.env.REACT_APP_MEDIAPIPE_WASM_BASE ||
+    (process.env.NODE_ENV === 'production' ? `/static/mediapipe/${MEDIAPIPE_TASKS_VISION_VERSION}` : undefined),
   modelUrl: process.env.REACT_APP_FACE_LANDMARKER_MODEL_URL,
   delegate: process.env.REACT_APP_FACE_LANDMARKER_DELEGATE,
 });

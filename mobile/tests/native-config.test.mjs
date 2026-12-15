@@ -30,14 +30,14 @@ function pngSize(file) {
 /** The `<uses-permission>` names in the manifest. */
 const permissions = [...manifest.matchAll(/<uses-permission\s+android:name="([^"]+)"/g)].map((m) => m[1]);
 
-test('the app is Photo Time Machine 2.1.0, com.companionintelligence.photo', () => {
+test('the app is Photo Time Machine 2.3.0, com.companionintelligence.photo', () => {
   assert.match(config, /appId:\s*'com\.companionintelligence\.photo'/);
   assert.match(config, /appName:\s*'Photo Time Machine'/);
   assert.match(gradle, /namespace = "com\.companionintelligence\.photo"/);
   assert.match(gradle, /applicationId "com\.companionintelligence\.photo"/);
-  assert.match(gradle, /versionCode 210\b/);
-  assert.match(gradle, /versionName "2\.1\.0"/);
-  assert.equal(pkg.version, '2.1.0');
+  assert.match(gradle, /versionCode 230\b/);
+  assert.match(gradle, /versionName "2\.3\.0"/);
+  assert.equal(pkg.version, '2.3.0');
   assert.match(read(res, 'values', 'strings.xml'), /<string name="app_name">Photo Time Machine<\/string>/);
   // The Java package follows the app id.
   assert.ok(existsSync(path.join(app, 'src', 'main', 'java', 'com', 'companionintelligence', 'photo', 'MainActivity.java')));
@@ -120,11 +120,15 @@ test('targets Android 16 (API 36) and runs from Android 7 (API 24)', () => {
   assert.match(variables, /targetSdkVersion = 36\b/);
 });
 
-test('Capacitor 8, Android only', () => {
+test('Capacitor 8 on both mobile platforms', () => {
   for (const name of ['@capacitor/android', '@capacitor/core']) assert.match(pkg.dependencies[name], /^\^8\./, name);
   assert.match(pkg.devDependencies['@capacitor/cli'], /^\^8\./);
-  assert.equal(pkg.dependencies['@capacitor/ios'], undefined);
-  assert.ok(!existsSync(path.join(mobile, 'ios')), 'iOS is out of scope');
+  assert.equal(pkg.dependencies['@capacitor/ios'], '8.6.2');
+  assert.match(read(mobile, 'ios', 'App', 'App', 'Info.plist'), /NSCameraUsageDescription/);
+  assert.match(read(mobile, 'ios', 'App', 'App', 'Info.plist'), /NSLocalNetworkUsageDescription/);
+  assert.match(read(mobile, 'ios', 'App', 'App', 'AppDelegate.swift'), /registerPluginInstance\(PhotoQuickLookPlugin\(\)\)/);
+  assert.match(read(mobile, 'ios', 'App', 'App', 'SceneDelegate.swift'), /rootViewController = PhotoBridgeViewController\(\)/);
+  assert.match(read(mobile, 'ios', 'App', 'App.xcodeproj', 'project.pbxproj'), /MARKETING_VERSION = 2\.3\.0;/);
 });
 
 /*

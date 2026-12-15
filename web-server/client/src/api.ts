@@ -211,6 +211,13 @@ function authHeaders(): Record<string, string> {
   }
 }
 
+/** Direct HTTPS access lets Android Scene Viewer fetch without app credentials. */
+export function sceneViewerAssetUrl(id: string): string | undefined {
+  if (authHeaders().Authorization) return undefined;
+  const url = apiUrl(`/api/v1/assets/${encodeURIComponent(id)}/file?format=glb`);
+  return url.startsWith("https://") ? url : undefined;
+}
+
 /**
  * Options every request needs: the bearer token, plus whatever the configured target
  * requires of the browser.

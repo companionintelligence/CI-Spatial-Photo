@@ -146,6 +146,9 @@ function main() {
   for (const [dir, width, height] of SPLASHES) {
     written.push(write(`${dir}/splash.png`, render(splashSvg(parts, width, height), width)));
   }
+  const ios = join(mobile, 'ios', 'App', 'App', 'Assets.xcassets');
+  writeFileSync(join(ios, 'AppIcon.appiconset', 'AppIcon-512@2x.png'), render(iconSvg(parts, 0), 1024));
+  writeFileSync(join(ios, 'Splash.imageset', 'splash-2732x2732.png'), render(splashSvg(parts, 1024, 1024), 1024));
   console.log(`native-art: ${written.length} files from assets/icon.svg (foreground scale ${foreground.scale.toFixed(3)})`);
 }
 
