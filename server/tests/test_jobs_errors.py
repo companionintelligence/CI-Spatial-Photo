@@ -223,10 +223,10 @@ async def test_memory_media_is_downloaded_and_named_before_routing(tmp_path: Pat
     remembered video into "image" and routes it to the wrong engine.
     """
     manager, store = _manager(tmp_path)
-    downloaded: list[str] = []
+    downloaded: list[tuple[str, str | None]] = []
 
-    async def fake_download(ref: str, dest_dir: Path) -> Path:
-        downloaded.append(ref)
+    async def fake_download(ref: str, dest_dir: Path, owner: str | None = None) -> Path:
+        downloaded.append((ref, owner))
         dest_dir.mkdir(parents=True, exist_ok=True)
         return _image(dest_dir / f"{ref}.png")
 
@@ -237,7 +237,7 @@ async def test_memory_media_is_downloaded_and_named_before_routing(tmp_path: Pat
     finished = await _finished(store, job.job_id)
 
     assert finished.status == "done", finished.error
-    assert downloaded == ["mem_a"]
+    assert downloaded == [("mem_a", "dev@local")]
     asset = store.get_asset(finished.asset_id)
     assert asset.source_filenames == ["mem_a.png"]
     assert asset.source_memory_refs == ["mem_a"]
@@ -249,7 +249,7 @@ async def test_a_download_failure_is_reported_as_an_internal_error_not_a_hang(tm
     host — neither is an EngineError, so this is the catch-all's job."""
     manager, store = _manager(tmp_path)
 
-    async def fail(ref: str, dest_dir: Path) -> Path:
+    async def fail(ref: str, dest_dir: Path, owner: str | None = None) -> Path:
         raise ValueError(f"Could not resolve memory ref '{ref}' to a media URL.")
 
     manager.memory.download_media = fail

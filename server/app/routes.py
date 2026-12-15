@@ -141,7 +141,7 @@ def list_assets(request: Request, principal: Principal = Depends(require_princip
 @router.get("/assets/{asset_id}")
 def get_asset(asset_id: str, request: Request, principal: Principal = Depends(require_principal)):
     asset = _store(request).get_asset(asset_id)
-    if not asset:
+    if not asset or asset.owner != principal.owner_key:
         raise HTTPException(404, "Asset not found")
     return asset.model_dump(mode="json")
 
@@ -151,11 +151,11 @@ def get_asset_file(
     asset_id: str,
     request: Request,
     format: Optional[str] = None,
-    _: Principal = Depends(require_principal),
+    principal: Principal = Depends(require_principal),
 ):
     store = _store(request)
     asset = store.get_asset(asset_id)
-    if not asset:
+    if not asset or asset.owner != principal.owner_key:
         raise HTTPException(404, "Asset not found")
     fmt = format or next(iter(asset.formats), None)
     if not fmt:
@@ -169,8 +169,12 @@ def get_asset_file(
 
 
 @router.get("/assets/{asset_id}/thumbnail")
-def get_thumbnail(asset_id: str, request: Request, _: Principal = Depends(require_principal)):
-    path = _store(request).thumbnail_file(asset_id)
+def get_thumbnail(asset_id: str, request: Request, principal: Principal = Depends(require_principal)):
+    store = _store(request)
+    asset = store.get_asset(asset_id)
+    if not asset or asset.owner != principal.owner_key:
+        raise HTTPException(404, "Asset not found")
+    path = store.thumbnail_file(asset_id)
     if not path:
         raise HTTPException(404, "No thumbnail")
     return FileResponse(path, media_type="image/webp")

@@ -75,7 +75,9 @@ class JobManager:
             if job_input.origin == "memory":
                 files: list[Path] = []
                 for ref in job_input.memory_refs:
-                    files.append(await self.memory.download_media(ref, workdir / "input"))
+                    files.append(await self.memory.download_media(
+                        ref, workdir / "input", owner=job_input.owner
+                    ))
                 if not files:
                     raise EngineError("No media could be pulled from Companion memory.")
                 job_input.files = files

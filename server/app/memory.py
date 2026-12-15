@@ -6,17 +6,20 @@ Two directions:
   turned into a splat ("explore your own memories in 3D").
 * **Write** — record each created 3D asset back into memory so the digital twin remembers it.
 
-The exact CI-memory MCP tool names vary by deployment, so they are configurable and every call
-is best-effort: if memory is unset or unreachable, reads return empty and writes are skipped —
-a job never fails because of memory.
+Companion Memory exposes GraphQL-backed ``query_contents`` / ``query_content`` tools and the
+``memory_remember`` intent. Its MCP endpoint requires a bearer key and derives the account from
+that key, so an owner field in tool arguments would not authorize a different account. Calls
+are best-effort: if memory is unset or unreachable, reads return empty and writes are skipped.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -34,6 +37,12 @@ class MemoryClient:
     def enabled(self) -> bool:
         return self.settings.memory_enabled
 
+    def may_access(self, owner: Optional[str]) -> bool:
+        """A static Memory key may serve only its configured Photo principal."""
+        return self.enabled and (
+            self.settings.auth_disabled or bool(owner and owner == self.settings.ci_memory_owner)
+        )
+
     async def _call_tool(self, tool: str, args: dict[str, Any]) -> Optional[Any]:
         """Call a tool on the Companion memory MCP server. Returns parsed content or None."""
         if not self.enabled:
@@ -44,6 +53,7 @@ class MemoryClient:
         try:
             from mcp import ClientSession
             from mcp.client.streamable_http import streamable_http_client
+            import httpx2
         except Exception as exc:  # noqa: BLE001
             # Log the reason rather than asserting a cause. Claiming "not installed" when the
             # package is installed but renamed is exactly how the /mcp surface stayed dead
@@ -56,10 +66,20 @@ class MemoryClient:
             return None
         try:
             # 2.x yields (read, write); 1.x yielded a third get_session_id callback.
-            async with streamable_http_client(self.settings.ci_memory_mcp_url) as (r, w):
-                async with ClientSession(r, w) as session:
-                    await session.initialize()
-                    result = await session.call_tool(tool, arguments=args)
+            # Memory's /mcp route requires a bearer on every POST/GET/DELETE.
+            async with httpx2.AsyncClient(
+                headers={"Authorization": f"Bearer {self.settings.ci_memory_mcp_token}"},
+                timeout=httpx2.Timeout(30.0, read=300.0),
+            ) as http_client:
+                async with streamable_http_client(
+                    self.settings.ci_memory_mcp_url, http_client=http_client
+                ) as (r, w):
+                    async with ClientSession(r, w) as session:
+                        await session.initialize()
+                        result = await session.call_tool(tool, arguments=args)
+            if getattr(result, "is_error", getattr(result, "isError", False)):
+                log.warning("memory tool %s returned an error", tool)
+                return None
             return _extract_content(result)
         except Exception as e:  # noqa: BLE001
             log.warning("memory tool %s failed: %s", tool, e)
@@ -67,36 +87,49 @@ class MemoryClient:
 
     # ── Read ────────────────────────────────────────────────────────────────
     async def list_media(self, owner: str, media_type: str = "image", limit: int = 50) -> list[MemoryMedia]:
+        if not self.may_access(owner):
+            return []
         data = await self._call_tool(
-            "search_memory",
-            {"owner": owner, "type": media_type, "limit": limit},
+            "query_contents",
+            {"first": max(1, min(limit, 100)), "types": ["media"]},
         )
         items: list[MemoryMedia] = []
-        for entry in _as_list(data):
+        for edge in data.get("edges", []) if isinstance(data, dict) else []:
+            entry = edge.get("node") if isinstance(edge, dict) else None
+            if not isinstance(entry, dict) or _media_kind(entry) != media_type:
+                continue
             try:
                 items.append(
                     MemoryMedia(
-                        ref=str(entry.get("ref") or entry.get("id") or entry.get("url")),
-                        kind="video" if media_type == "video" else "image",
+                        ref=str(entry["id"]),
+                        kind=media_type,
                         title=entry.get("title"),
-                        thumbnail_url=entry.get("thumbnail_url") or entry.get("url"),
+                        thumbnail_url=_first_url({"url": entry.get("previewUrl")}),
                     )
                 )
             except Exception:  # noqa: BLE001
                 continue
         return items
 
-    async def download_media(self, ref: str, dest_dir: Path) -> Path:
+    async def download_media(self, ref: str, dest_dir: Path, owner: Optional[str] = None) -> Path:
         """Resolve a memory ref to a local file. Supports URL refs directly; otherwise asks the
         memory server to resolve a URL via a tool."""
+        direct_url = ref.lower().startswith(("http://", "https://"))
+        if not direct_url and not self.may_access(owner):
+            raise ValueError("Companion Memory is not configured for this account.")
         dest_dir.mkdir(parents=True, exist_ok=True)
         url = ref
-        if not ref.lower().startswith(("http://", "https://")):
-            resolved = await self._call_tool("get_media_url", {"ref": ref})
+        if not direct_url:
+            resolved = await self._call_tool("query_content", {"id": _content_global_id(ref)})
             url = _first_url(resolved)
             if not url:
                 raise ValueError(f"Could not resolve memory ref '{ref}' to a media URL.")
-        name = url.split("?")[0].split("/")[-1] or "memory_media"
+        # Memory's own stored files are signed origin-relative paths (for example
+        # /files/...?signature=...). Resolve those against the configured server.
+        url = urljoin(self.settings.ci_memory_mcp_url, url)
+        name = Path(urlsplit(url).path).name
+        if name in ("", ".", ".."):
+            name = "memory_media"
         dest = dest_dir / name
         async with httpx.AsyncClient(timeout=120) as client:
             resp = await client.get(url)
@@ -106,29 +139,53 @@ class MemoryClient:
 
     # ── Write ─────────────────────────────────────────────────────────────────
     async def record_asset(self, asset: Asset) -> Optional[str]:
+        if not self.may_access(asset.owner):
+            return None
         source = asset.source_origin
         summary = (
             f"Created a 3D {asset.kind} with the {asset.engine} engine from "
             f"{asset.source_type} ({source}). View it at {asset.share_url}."
         )
-        payload = {
-            "owner": asset.owner,
-            "type": "3d_asset",
-            "text": summary,
-            "metadata": {
-                "asset_id": asset.asset_id,
+        result = await self._call_tool("memory_remember", {"operations": [{
+            "kind": "entity.create",
+            "entityType": "Concept",
+            "name": f"3D asset {asset.asset_id}",
+            "description": summary,
+            "properties": {
+                "assetId": asset.asset_id,
                 "kind": asset.kind,
                 "engine": asset.engine,
-                "share_url": asset.share_url,
+                "shareUrl": asset.share_url,
                 "formats": list(asset.formats.keys()),
-                "source_memory_refs": asset.source_memory_refs,
+                "sourceMemoryRefs": asset.source_memory_refs,
             },
-            "tags": asset.tags,
-        }
-        result = await self._call_tool(self.settings.ci_memory_write_tool, payload)
-        if isinstance(result, dict):
-            return result.get("id") or result.get("memory_id")
+        }]})
+        if isinstance(result, dict) and result.get("failures") == 0:
+            results = result.get("results")
+            if isinstance(results, list) and results and isinstance(results[0], dict):
+                return results[0].get("entityId")
         return None
+
+
+def _content_global_id(ref: str) -> str:
+    """Memory's query_content takes a GraphQL global id, not a bare content UUID."""
+    try:
+        decoded = base64.b64decode(ref, validate=True).decode("utf-8")
+        if decoded.startswith("content:"):
+            return ref
+    except (ValueError, UnicodeDecodeError):
+        pass
+    return base64.b64encode(f"content:{ref}".encode()).decode()
+
+
+def _media_kind(entry: dict[str, Any]) -> Optional[str]:
+    mime = entry.get("mimetype")
+    if isinstance(mime, str):
+        if mime.startswith("image/"):
+            return "image"
+        if mime.startswith("video/"):
+            return "video"
+    return None
 
 
 def _extract_content(result: Any) -> Optional[Any]:
@@ -162,8 +219,13 @@ def _as_list(data: Any) -> list[dict]:
 
 
 def _first_url(data: Any) -> Optional[str]:
-    if isinstance(data, str) and data.startswith(("http://", "https://")):
+    if isinstance(data, str) and (data.startswith(("http://", "https://")) or (data.startswith("/") and not data.startswith("//"))):
         return data
     if isinstance(data, dict):
-        return data.get("url") or data.get("media_url")
+        if "errors" in data:
+            return None
+        for key in ("mediaUrl", "media_url", "url", "sourceUrl"):
+            url = data.get(key)
+            if isinstance(url, str) and (url.startswith(("http://", "https://")) or (url.startswith("/") and not url.startswith("//"))):
+                return url
     return None
