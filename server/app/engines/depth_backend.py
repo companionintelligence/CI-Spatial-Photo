@@ -90,8 +90,6 @@ def _load(spec: DepthModelSpec, settings: Settings) -> tuple[Any, Any]:
             "pip install 'ci-photo-time-machine-server[depth]'."
         )
 
-    from transformers import AutoImageProcessor, AutoModelForDepthEstimation
-
     device = select_device()
     kwargs: dict[str, Any] = {"local_files_only": downloads_disabled()}
     cache_dir = _cache_dir(settings)
@@ -102,6 +100,10 @@ def _load(spec: DepthModelSpec, settings: Settings) -> tuple[Any, Any]:
     with _CACHE_LOCK:
         if key not in _MODEL_CACHE:
             try:
+                # Transformers resolves these exports lazily. Concurrent first imports can
+                # see a partially initialized module when photo and video jobs start together.
+                from transformers import AutoImageProcessor, AutoModelForDepthEstimation
+
                 processor = AutoImageProcessor.from_pretrained(spec.hf_repo, **kwargs)
                 model = AutoModelForDepthEstimation.from_pretrained(spec.hf_repo, **kwargs).to(device)
                 model.eval()
@@ -177,18 +179,20 @@ def predict_depth_pro_2(
 
     try:
         import torch
-        from depth_pro_2 import DepthPro2
-        from depth_pro_2.model import to_normalized_tensor
-        from depth_pro_2.network.fov import FOVEstimator
-        from huggingface_hub import hf_hub_download
-        from safetensors.torch import load_file
 
         device = torch.device(select_device())
         cache_dir = _cache_dir(settings)
         key = (spec.hf_repo, str(device), cache_dir)
         with _CACHE_LOCK:
+            from depth_pro_2.model import to_normalized_tensor
+
             entry = _DEPTH_PRO_2_MODELS.get(key)
             if entry is None:
+                from depth_pro_2 import DepthPro2
+                from depth_pro_2.network.fov import FOVEstimator
+                from huggingface_hub import hf_hub_download
+                from safetensors.torch import load_file
+
                 options = {"cache_dir": cache_dir, "local_files_only": downloads_disabled()}
                 model = DepthPro2.from_pretrained(spec.hf_repo, precision=torch.float32, strict=True, **options)
                 model.fov = FOVEstimator(torch.float32)

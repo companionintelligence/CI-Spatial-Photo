@@ -12,9 +12,12 @@ Anything that would need real inference semantics is out of scope here — that 
 `test_depth_geometry.py`, downstream of this module, on real numpy.
 """
 
+import builtins
 import contextlib
 import sys
+import threading
 import types
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -229,12 +232,34 @@ def test_weights_are_loaded_once_and_reused_for_every_subsequent_frame(fake_stac
     first = depth_backend._load(catalog.DEPTH_ANYTHING_V2_SMALL, settings)
     assert len(stack.calls) == 2
     for _ in range(5):
-        # Tuple equality, not `is`: the first call returns a freshly built tuple while later
-        # calls hand back the stored one. What must be identical is the processor and the
-        # model inside it — those are the hundreds of megabytes.
-        assert depth_backend._load(catalog.DEPTH_ANYTHING_V2_SMALL, settings) == first
+        assert depth_backend._load(catalog.DEPTH_ANYTHING_V2_SMALL, settings) is first
     assert len(stack.calls) == 2
     assert stack.model.eval_called, "a model left in train mode gives non-deterministic depth"
+
+
+def test_simultaneous_jobs_share_the_first_lazy_transformers_import(fake_stack, monkeypatch):
+    stack = fake_stack()
+    real_import = builtins.__import__
+    imports = []
+    start = threading.Barrier(2)
+    settings = _settings()
+
+    def record_import(name, *args, **kwargs):
+        if name == "transformers":
+            imports.append(name)
+        return real_import(name, *args, **kwargs)
+
+    def load():
+        start.wait(timeout=5)
+        return depth_backend._load(catalog.DEPTH_ANYTHING_V2_SMALL, settings)
+
+    monkeypatch.setattr(builtins, "__import__", record_import)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(load)
+        second = workers.submit(load)
+        assert first.result(timeout=5) is second.result(timeout=5)
+    assert imports == ["transformers"]
+    assert len(stack.calls) == 2
 
 
 def test_a_second_checkpoint_gets_its_own_cache_entry(fake_stack):
