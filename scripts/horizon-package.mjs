@@ -87,5 +87,7 @@ if (build) {
   if (!target.test(project)) throw new Error('Bubblewrap generated an unexpected target SDK.');
   writeFileSync(gradleFile, project.replace('compileSdkVersion 32', 'compileSdkVersion 34')
     .replace(target, '$1//noinspection ExpiredTargetSdkVersion\n$1targetSdkVersion 34'));
+  const rootGradle = join(output, 'build.gradle');
+  writeFileSync(rootGradle, readFileSync(rootGradle, 'utf8').replaceAll('jcenter()', 'mavenCentral()'));
   bubblewrap('build', ...(qa ? ['--skipSigning'] : []));
 }
