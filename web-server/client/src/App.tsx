@@ -68,6 +68,7 @@ function App() {
   const initialPageTitle = useRef(document.title);
   const panoramaInput = useRef<HTMLInputElement>(null);
   const controls = useRef<SceneControls | null>(null);
+  const headsetLaunchHandled = useRef(false);
   const homeTrigger = useRef<HTMLElement | null>(null);
   const homeScroll = useRef(0);
   const homeHeading = useRef<HTMLHeadingElement>(null);
@@ -187,9 +188,10 @@ function App() {
     setDialog(null);
   }, []);
 
-  const openHeadset = async () => {
+  const openHeadset = useCallback(async () => {
     const sceneControls = controls.current;
     if (!panoramaReady || !sceneControls?.enterHeadset) return;
+    headsetLaunchHandled.current = true;
     setTracking(false);
     setStartingHeadset(true);
     setHeadsetError('');
@@ -205,7 +207,16 @@ function App() {
     } finally {
       if (controls.current === sceneControls) setStartingHeadset(false);
     }
-  };
+  }, [panoramaReady]);
+
+  useEffect(() => {
+    if (!demo || !panoramaReady || !headsetSupported || sceneError || headsetLaunchHandled.current) return;
+    const launch = new URLSearchParams(window.location.search).get('launch');
+    // Horizon treats tapping the installed app icon as WebXR activation. Browser visits still use the button.
+    if (launch === 'headset' && 'getDigitalGoodsService' in window && typeof window.getDigitalGoodsService === 'function') {
+      void openHeadset();
+    }
+  }, [demo, headsetSupported, openHeadset, panoramaReady, sceneError]);
 
   const restoreExplore = useCallback(() => {
     window.requestAnimationFrame(() => {
