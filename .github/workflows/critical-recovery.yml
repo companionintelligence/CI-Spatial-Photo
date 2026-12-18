@@ -44,8 +44,8 @@ jobs:
           TESTS: ${{ steps.tests.outcome }}
         run: |
           {
-            printf '### Critical photo access and recovery\\n\\n'
-            printf 'Commit %s\\n' "$GITHUB_SHA"
-            printf 'Memory authentication, MCP authorization, Portal relay, processing error recovery and Worker routes: %s\\n' "${TESTS:-skipped}"
-            printf 'Physical devices and live production: skipped (isolated CI)\\n'
+            printf '### Critical photo access and recovery\n\n'
+            printf 'Commit %s\n' "$GITHUB_SHA"
+            printf 'Memory authentication, MCP authorization, Portal relay, processing error recovery and Worker routes: %s\n' "${TESTS:-skipped}"
+            printf 'Physical devices and live production: skipped (isolated CI)\n'
           } >> "$GITHUB_STEP_SUMMARY"
