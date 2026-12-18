@@ -1,0 +1,51 @@
+name: Critical photo access and recovery
+
+on:
+  pull_request:
+  schedule:
+    - cron: '31 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: critical-recovery-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  critical:
+    name: Spatial Photo access and processing recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install server dependencies including MCP
+        working-directory: server
+        run: pip install -e '.[mcp,dev]'
+      - name: Test access, recovery and Worker contracts
+        id: tests
+        run: |
+          (cd server && pytest -q tests/test_memory_and_auth.py tests/test_mcp_mount.py tests/test_mcp_auth.py tests/test_portal_relay.py tests/test_jobs_errors.py tests/test_transcode_errors.py)
+          node --test worker/index.test.mjs
+      - name: Record evidence
+        if: always()
+        env:
+          TESTS: ${{ steps.tests.outcome }}
+        run: |
+          {
+            printf '### Critical photo access and recovery\\n\\n'
+            printf 'Commit %s\\n' "$GITHUB_SHA"
+            printf 'Memory authentication, MCP authorization, Portal relay, processing error recovery and Worker routes: %s\\n' "${TESTS:-skipped}"
+            printf 'Physical devices and live production: skipped (isolated CI)\\n'
+          } >> "$GITHUB_STEP_SUMMARY"
