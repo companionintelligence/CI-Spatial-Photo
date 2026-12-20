@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.companionintelligence.photo.horizon",
+      "sha256_cert_fingerprints": [
+        "D4:B4:D2:5C:A8:2D:FB:7E:C7:BA:22:F1:4E:3A:94:39:06:ED:BB:96:AF:73:5E:16:49:1D:BD:38:5F:BB:22:BF"
+      ]
+    }
+  }
+]
