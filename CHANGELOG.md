@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
   HTTPS meshes in Scene Viewer, and share the viewer with the desktop shell.
 - Keep camera status and the live preview visible in Magic Window. Recover from GPU tracking
   failures on CPU, release the camera when it stops, and provide a retry action.
+- Accept Companion Portal sign-ins signed ML-DSA-65, a post-quantum signature.
+  `PORTAL_ML_DSA_REQUIRED=on` takes no other. The server now needs `cryptography` 48 or later.
 - Bundle the MediaPipe runtime with its matching JavaScript. Dismiss viewer panels when tapping
   outside them and simplify mobile server setup.
 

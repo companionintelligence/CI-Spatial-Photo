@@ -107,7 +107,8 @@ tags. Configured via `CI_MEMORY_MCP_URL`. If unset, memory writes are skipped (f
 Companion **OIDC** bearer‑token verification against a configured issuer's JWKS
 (`COMPANION_OIDC_ISSUER`, `COMPANION_OIDC_AUDIENCE`). A dev bypass (`AUTH_DISABLED=1`) keeps
 local hacking friction‑free. Standard OIDC so it works with whatever provider the Companion
-server runs.
+server runs. Companion Portal's post‑quantum signature, ML‑DSA‑65, is checked in
+`server/app/portal_ml_dsa.py`, because PyJWT does not know it yet.
 
 ### 2.5 Web viewer (`web-server/client/`, React + Three.js)
 Kept and evolved. A shareable `/view/:assetId` route loads an asset by id and renders it with

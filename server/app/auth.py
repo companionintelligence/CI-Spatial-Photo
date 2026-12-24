@@ -3,6 +3,10 @@
 Verifies a bearer token against a configured OIDC issuer's JWKS (standard OpenID Connect, so
 it works with whatever provider the Companion server runs). A dev bypass (``AUTH_DISABLED=1``)
 returns a local principal so hacking on the app locally needs no identity provider.
+
+Companion Portal can sign with ML-DSA-65, a post-quantum signature, instead of Ed25519
+(``portal_ml_dsa.py``). ``PORTAL_ML_DSA_REQUIRED=on`` takes no other: accepting both protects
+nothing, because whoever can forge Ed25519 just sends an Ed25519 token (Companion Hub ADR 004).
 """
 
 from __future__ import annotations
@@ -32,10 +36,7 @@ class Principal(BaseModel):
         return self.subject
 
 
-@lru_cache
-def _jwk_client(issuer: str):
-    import jwt
-
+def _jwks_uri(issuer: str) -> str:
     # Companion Portal publishes discovery below /api/auth, while the JWT's
     # issuer claim is the bare Hub origin. Also accept a standard OIDC provider.
     for path in ("/api/auth/.well-known/openid-configuration", "/.well-known/openid-configuration"):
@@ -46,8 +47,42 @@ def _jwk_client(issuer: str):
         disc = response.json()
         if disc.get("issuer", "").rstrip("/") != issuer.rstrip("/"):
             raise ValueError("OIDC discovery issuer does not match configured issuer")
-        return jwt.PyJWKClient(disc["jwks_uri"])
+        return disc["jwks_uri"]
     raise ValueError("OIDC discovery endpoint not found")
+
+
+@lru_cache
+def _jwk_client(issuer: str):
+    import jwt
+
+    return jwt.PyJWKClient(_jwks_uri(issuer))
+
+
+@lru_cache
+def _ml_dsa_keys(issuer: str):
+    from .portal_ml_dsa import PortalMlDsaKeys
+
+    return PortalMlDsaKeys(_jwks_uri(issuer))
+
+
+def _key_and_algorithms(token: str, settings: Settings):
+    """The issuer's key for this token, and the signatures that key may have made."""
+    import jwt
+
+    from .portal_ml_dsa import ML_DSA_65
+
+    header = jwt.get_unverified_header(token)
+    if header.get("alg") == ML_DSA_65:
+        # The Portal sets no critical header, and an older PyJWT would not refuse one.
+        if "crit" in header:
+            raise jwt.InvalidTokenError("Unsupported critical header")
+        return _ml_dsa_keys(settings.companion_oidc_issuer).key(header.get("kid")), [ML_DSA_65]
+    if settings.ml_dsa_required:
+        raise jwt.InvalidTokenError(
+            "it is not signed ML-DSA-65; sign in again to get one that is (PORTAL_ML_DSA_REQUIRED)"
+        )
+    signing_key = _jwk_client(settings.companion_oidc_issuer).get_signing_key_from_jwt(token)
+    return signing_key.key, ["RS256", "ES256", "EdDSA"]
 
 
 def _verify(token: str, settings: Settings) -> Principal:
@@ -59,11 +94,11 @@ def _verify(token: str, settings: Settings) -> Principal:
             detail="OIDC issuer and audience must be configured when authentication is enabled",
         )
     try:
-        signing_key = _jwk_client(settings.companion_oidc_issuer).get_signing_key_from_jwt(token)
+        key, algorithms = _key_and_algorithms(token, settings)
         claims = jwt.decode(
             token,
-            signing_key.key,
-            algorithms=["RS256", "ES256", "EdDSA"],
+            key,
+            algorithms=algorithms,
             audience=settings.companion_oidc_audience or None,
             issuer=settings.companion_oidc_issuer or None,
             options={"verify_aud": bool(settings.companion_oidc_audience)},
