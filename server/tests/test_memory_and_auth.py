@@ -253,7 +253,8 @@ def test_portal_eddsa_access_token_is_accepted_and_audience_is_checked(monkeypat
 
     monkeypatch.setattr(auth_module, "_jwk_client", lambda _: Jwks())
     settings = _settings(auth_disabled=False, companion_oidc_issuer="https://hub.example.test",
-                         companion_oidc_audience="ci-photo-time-machine")
+                         companion_oidc_audience="ci-photo-time-machine",
+                         portal_ml_dsa_required="off")
     claims = {"iss": "https://hub.example.test", "aud": "ci-photo-time-machine",
               "sub": "wearer", "exp": 4102444800}
     token = jwt.encode(claims, key, algorithm="EdDSA")

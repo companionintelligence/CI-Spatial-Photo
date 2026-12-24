@@ -21,9 +21,9 @@ Authorization: Bearer <access token>
 
 Verification is standard OIDC: the server fetches `<COMPANION_OIDC_ISSUER>/api/auth/.well-known/openid-configuration`,
 resolves the JWKS, and validates signature, issuer, expiry and audience (`COMPANION_OIDC_AUDIENCE`).
-Portal signs access tokens with Ed25519 (`EdDSA`) or ML-DSA-65, a post-quantum signature, and the
-server takes both. With `PORTAL_ML_DSA_REQUIRED=on` it takes only ML-DSA-65
-(`server/tests/test_portal_ml_dsa.py`). The token's stable `sub` becomes the **owner key** that scopes
+The signature must be ML-DSA-65, the post-quantum one Portal uses for this app
+(`server/tests/test_portal_ml_dsa.py`). `PORTAL_ML_DSA_REQUIRED=off` takes Ed25519, RS256 and ES256
+too, for a Portal without an ML-DSA-65 key or another OIDC provider. The token's stable `sub` becomes the **owner key** that scopes
 jobs and asset listings, whether or not `email` was granted. With
 `AUTH_DISABLED=1` every request runs as the local principal `dev@local`.
 Implementation: [`server/app/auth.py`](../server/app/auth.py).
@@ -293,7 +293,7 @@ Every setting is an environment variable (see [`.env.example`](../.env.example))
 | `POSTCARD_VIEWER_ORIGIN` | — | Optional HTTPS viewer origin for guest links. The Hub API stays at `PUBLIC_BASE_URL`. |
 | `AUTH_DISABLED` | `1` | `1` = local dev principal; `0` = require Companion OIDC. |
 | `COMPANION_OIDC_ISSUER` / `COMPANION_OIDC_AUDIENCE` | — | OIDC verification parameters. |
-| `PORTAL_ML_DSA_REQUIRED` | — | `on` takes only tokens signed ML-DSA-65; unset takes Ed25519 too. |
+| `PORTAL_ML_DSA_REQUIRED` | — | Only tokens signed ML-DSA-65 are taken; `off` takes Ed25519, RS256 and ES256 too. |
 | `CI_MEMORY_MCP_URL` | — | Companion memory MCP endpoint; empty disables memory. |
 | `CI_MEMORY_WRITE_TOOL` | `create_memory` | Memory-write tool name (deployment-specific). |
 | `DEFAULT_ENGINE` | `triposplat` | Router default for single images. |

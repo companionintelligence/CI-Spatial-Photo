@@ -227,7 +227,7 @@ docker-compose.yml      Viewer + server stack
 | `AUTH_DISABLED` | Disable Companion OIDC (local dev) | `1` in `.env.example` |
 | `COMPANION_OIDC_ISSUER` | Bare JWT issuer for token verification (Portal discovery under `/api/auth`) | — |
 | `COMPANION_OIDC_AUDIENCE` | Expected token audience | — |
-| `PORTAL_ML_DSA_REQUIRED` | `on` takes only Portal tokens signed ML-DSA-65 (post-quantum). Turn it on once Portal signs this app's tokens that way | — (Ed25519 is taken too) |
+| `PORTAL_ML_DSA_REQUIRED` | Only tokens signed ML-DSA-65 (post-quantum) are taken. `off` takes Ed25519, RS256 and ES256 too, for a Portal without an ML-DSA-65 key or another OIDC provider | — (required) |
 | `CI_MEMORY_MCP_URL` | Companion Memory MCP endpoint | — (memory off) |
 | `CI_MEMORY_MCP_TOKEN` | Full-authority Memory API key for MCP reads and writes | — (memory off) |
 | `CI_MEMORY_OWNER` | Portal subject (`sub`) allowed to use that Memory key when auth is on | — (memory off when auth is on) |

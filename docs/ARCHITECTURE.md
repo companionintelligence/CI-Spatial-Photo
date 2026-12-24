@@ -106,9 +106,9 @@ tags. Configured via `CI_MEMORY_MCP_URL`. If unset, memory writes are skipped (f
 ### 2.4 Auth (`server/app/auth.py`)
 Companion **OIDC** bearer‑token verification against a configured issuer's JWKS
 (`COMPANION_OIDC_ISSUER`, `COMPANION_OIDC_AUDIENCE`). A dev bypass (`AUTH_DISABLED=1`) keeps
-local hacking friction‑free. Standard OIDC so it works with whatever provider the Companion
-server runs. Companion Portal's post‑quantum signature, ML‑DSA‑65, is checked in
-`server/app/portal_ml_dsa.py`, because PyJWT does not know it yet.
+local hacking friction‑free. Only Companion Portal's post‑quantum signature, ML‑DSA‑65, is
+taken; `server/app/portal_ml_dsa.py` checks it, because PyJWT does not know it yet. The rest is
+standard OIDC, so with `PORTAL_ML_DSA_REQUIRED=off` it works with another provider.
 
 ### 2.5 Web viewer (`web-server/client/`, React + Three.js)
 Kept and evolved. A shareable `/view/:assetId` route loads an asset by id and renders it with

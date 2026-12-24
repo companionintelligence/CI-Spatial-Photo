@@ -56,8 +56,9 @@ class Settings(BaseSettings):
     auth_disabled: bool = True
     companion_oidc_issuer: str = ""
     companion_oidc_audience: str = ""
-    # `on` takes only tokens signed ML-DSA-65 (post-quantum). Turn it on once Companion Portal signs
-    # this app's tokens that way: the viewer does not ask for it itself.
+    # Only tokens signed ML-DSA-65 (post-quantum) are taken, as Companion Portal signs all of this
+    # app's. `off` takes Ed25519, RS256 and ES256 too, for a Portal without an ML-DSA-65 key or
+    # another OIDC provider.
     portal_ml_dsa_required: str = ""
 
     # Companion Memory MCP uses a bearer key. Its tools derive the user from that
@@ -124,7 +125,7 @@ class Settings(BaseSettings):
 
     @property
     def ml_dsa_required(self) -> bool:
-        return self.portal_ml_dsa_required.strip().lower() == "on"
+        return self.portal_ml_dsa_required.strip().lower() != "off"
 
     @property
     def memory_enabled(self) -> bool:

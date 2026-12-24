@@ -93,21 +93,23 @@ def _ed25519_token(portal: Portal) -> str:
     return jwt.encode(CLAIMS, portal.ed, algorithm="EdDSA", headers={"kid": "ed-1"})
 
 
-def test_both_signatures_are_taken_until_ml_dsa_is_required(portal):
-    assert auth_module._verify(_token(portal.pq), _settings()).owner_key == "wearer"
-    assert auth_module._verify(_ed25519_token(portal), _settings()).owner_key == "wearer"
+@pytest.mark.parametrize("value", ["off", " OFF "])
+def test_both_signatures_are_taken_when_ml_dsa_is_not_required(portal, value):
+    settings = _settings(portal_ml_dsa_required=value)
+    assert auth_module._verify(_token(portal.pq), settings).owner_key == "wearer"
+    assert auth_module._verify(_ed25519_token(portal), settings).owner_key == "wearer"
 
 
-@pytest.mark.parametrize("value", ["on", " ON "])
-def test_requiring_ml_dsa_refuses_a_valid_ed25519_token(portal, value):
+@pytest.mark.parametrize("value", ["", "on", "a typo"])
+def test_a_valid_ed25519_token_is_refused_unless_turned_off(portal, value):
     settings = _settings(portal_ml_dsa_required=value)
     assert auth_module._verify(_token(portal.pq), settings).owner_key == "wearer"
     assert "not signed ML-DSA-65" in _refused(_ed25519_token(portal), settings)
 
 
 def test_the_setting_is_read_from_the_environment(monkeypatch):
-    monkeypatch.setenv("PORTAL_ML_DSA_REQUIRED", "on")
-    assert Settings().ml_dsa_required is True
+    monkeypatch.setenv("PORTAL_ML_DSA_REQUIRED", "off")
+    assert Settings().ml_dsa_required is False
 
 
 def test_a_token_portals_own_code_signed_is_taken(portal):
@@ -143,12 +145,13 @@ def test_a_changed_or_foreign_signature_is_refused(portal):
 
 def test_an_ml_dsa_token_cannot_be_checked_with_another_kind_of_key(portal):
     """Neither key may stand in for the other, whatever the token's header names."""
-    _refused(_token(portal.pq, kid="ed-1"), _settings())
-    _refused(jwt.encode(CLAIMS, portal.ed, algorithm="EdDSA", headers={"kid": "pq-1"}), _settings())
+    settings = _settings(portal_ml_dsa_required="off")
+    _refused(_token(portal.pq, kid="ed-1"), settings)
+    _refused(jwt.encode(CLAIMS, portal.ed, algorithm="EdDSA", headers={"kid": "pq-1"}), settings)
     signed_ed = jwt.encode(CLAIMS, portal.ed, algorithm="EdDSA", headers={"kid": "pq-1"})
     claims, signature = signed_ed.split(".")[1:]
     head = _b64(json.dumps({"alg": "ML-DSA-65", "kid": "pq-1"}).encode())
-    _refused(f"{head}.{claims}.{signature}", _settings())
+    _refused(f"{head}.{claims}.{signature}", settings)
 
 
 @pytest.mark.parametrize("header", [{"kid": None}, {"kid": "unknown"}, {"crit": ["exp"]}])
