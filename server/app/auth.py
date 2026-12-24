@@ -5,8 +5,9 @@ it works with whatever provider the Companion server runs). A dev bypass (``AUTH
 returns a local principal so hacking on the app locally needs no identity provider.
 
 Companion Portal can sign with ML-DSA-65, a post-quantum signature, instead of Ed25519
-(``portal_ml_dsa.py``). ``PORTAL_ML_DSA_REQUIRED=on`` takes no other: accepting both protects
-nothing, because whoever can forge Ed25519 just sends an Ed25519 token (Companion Hub ADR 004).
+(``portal_ml_dsa.py``). This server takes no other unless ``PORTAL_ML_DSA_REQUIRED=off``: accepting
+both protects nothing, because whoever can forge Ed25519 just sends an Ed25519 token (Companion Hub
+ADR 004).
 """
 
 from __future__ import annotations
@@ -79,7 +80,8 @@ def _key_and_algorithms(token: str, settings: Settings):
         return _ml_dsa_keys(settings.companion_oidc_issuer).key(header.get("kid")), [ML_DSA_65]
     if settings.ml_dsa_required:
         raise jwt.InvalidTokenError(
-            "it is not signed ML-DSA-65; sign in again to get one that is (PORTAL_ML_DSA_REQUIRED)"
+            "it is not signed ML-DSA-65. Sign in again to get one that is. If your sign-in "
+            "provider cannot sign that way, set PORTAL_ML_DSA_REQUIRED=off"
         )
     signing_key = _jwk_client(settings.companion_oidc_issuer).get_signing_key_from_jwt(token)
     return signing_key.key, ["RS256", "ES256", "EdDSA"]
