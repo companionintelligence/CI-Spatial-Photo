@@ -33,6 +33,7 @@ __pycache__/
 
 # Claude Code on the web: session-start venv (see .claude/hooks/session-start.sh)
 /.venv
+/pyvenv.cfg
 
 # wrangler's local state and dev-server cache
 /.wrangler
