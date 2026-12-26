@@ -415,7 +415,7 @@ function App() {
   const canUseView = !isPanorama || panoramaReady;
   const backLabel = sections.find(({ id }) => id === section)?.label ?? 'Explore';
   const sceneType = asset ? sceneLabel(asset) : isPanorama ? '360° photo' : 'Scene';
-  const hint = isPanorama ? 'Drag to look around' : 'Drag to rotate';
+  const hint = isPanorama ? 'Drag to look around' : asset?.depth_camera && !isMesh ? 'Drag to lean' : 'Drag to rotate';
 
   return (
     <div className={`postcard-shell ${scene ? 'viewer-viewport postcard-immersive' : ''}`}

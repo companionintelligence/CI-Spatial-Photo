@@ -146,6 +146,23 @@ def test_edge_rejection_removes_the_occlusion_boundary():
     assert len(z_values) == 2, f"expected two clean planes, got {len(z_values)} z levels"
 
 
+@pytest.mark.parametrize("axis", [0, 1])
+def test_edge_coverage_only_widens_across_the_gap(axis):
+    depth = np.full((40, 40), 6.0, dtype=np.float32)
+    depth[:, 20:] = 1.0
+    if axis == 0:
+        depth = depth.T
+    xyz, _, scales, _ = depth_to_gaussian_cloud(_rgb(40, 40), depth, edge_drop_percent=10.0)
+    assert xyz.shape == (40 * 38, 3)
+    widths = scales.reshape((40, 38, 3) if axis else (38, 40, 3))
+    across = widths[0] if axis else widths[:, 0]
+    # The last retained sample on the far plane borders a two-pixel gap.
+    assert across[18, 1 - axis] > across[17, 1 - axis]
+    assert across[18, axis] == across[17, axis]
+    assert across[18, 2] == across[17, 2]
+    np.testing.assert_array_equal(across[0], across[17])
+
+
 def test_max_points_downsamples_instead_of_truncating():
     h, w = 200, 200
     depth = np.linspace(1.0, 4.0, h * w, dtype=np.float32).reshape(h, w)

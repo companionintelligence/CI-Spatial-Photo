@@ -7,6 +7,19 @@ export function depthPhotoFov(camera: DepthCamera, viewportAspect: number): numb
   return THREE.MathUtils.radToDeg(2 * Math.atan(halfHeight / camera.distance));
 }
 
+/** Allow a gentle lean. Nearer foreground reveals missing background faster. */
+export function depthPhotoOrbit(camera: DepthCamera, bounds: THREE.Box3) {
+  const { distance, aspect } = camera;
+  // For a small orbit angle a, a point at depth d shifts by approximately
+  // distance * a * (distance / d - 1) on the median plane.
+  const shift = (z: number) => Math.abs(distance / Math.max(distance - z, 0.01 * distance) - 1);
+  const gain = Math.max(shift(bounds.min.z), shift(bounds.max.z), 0.1);
+  const limit = (halfSize: number) => THREE.MathUtils.clamp(0.12 * halfSize / (distance * gain), 0.008, 0.16);
+  const yaw = limit(aspect);
+  const pitch = limit(1);
+  return { yaw, pitch, speed: 0.45 * Math.max(yaw, pitch) };
+}
+
 export const makeAxisFlipCvToGl = () =>
   new THREE.Matrix4().set(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1);
 

@@ -213,6 +213,25 @@ def _edge_mask(depth: np.ndarray, drop_percent: float) -> np.ndarray:
     return finite & (mag <= cutoff)
 
 
+def _edge_footprint(gaps: np.ndarray, axis: int) -> np.ndarray:
+    """Extend a surviving splat along an image axis bordering a removed depth edge.
+
+    The two sides of a gap cover roughly half its width each. Cap the extension at
+    four missing samples so a large occlusion cannot turn into a smear. Padding
+    prevents the opposite edge of a photo from contributing to a border pixel.
+    """
+    grid = np.swapaxes(gaps, 0, axis)
+    padded = np.pad(grid, ((4, 4), (0, 0)))
+    count = np.zeros_like(grid, dtype=np.uint8)
+    for direction in (-1, 1):
+        adjacent = np.ones_like(grid)
+        for offset in range(1, 5):
+            start = 4 + direction * offset
+            adjacent &= padded[start:start + len(grid)]
+            count[adjacent] = np.maximum(count[adjacent], offset)
+    return 1.0 + 0.65 * np.swapaxes(count, 0, axis).astype(np.float32)
+
+
 def _cloud_size(w: int, h: int, max_points: int) -> tuple[int, int]:
     if h * w <= max_points or max_points <= 0:
         return w, h
@@ -280,7 +299,8 @@ def depth_to_gaussian_cloud(
     fy = fx  # square pixels; no model here predicts an aspect-distorted focal
     cx, cy = (w - 1) / 2.0, (h - 1) / 2.0
 
-    valid = np.isfinite(depth) & (depth > 0) & _edge_mask(depth, edge_drop_percent)
+    measured = np.isfinite(depth) & (depth > 0)
+    valid = measured & _edge_mask(depth, edge_drop_percent)
     if not valid.any():
         raise ValueError("no valid depth samples remain after filtering")
 
@@ -306,6 +326,12 @@ def depth_to_gaussian_cloud(
     # constant radius leaves visible holes in the background and mush in the foreground.
     radius = (0.75 * s * z_norm / fx).ravel()[sel].astype(np.float32)
     scales = np.stack([radius, radius, radius * 0.25], axis=1)
+    # Keep silhouettes continuous at the source viewpoint without adding any
+    # points at interpolated depths or thickening splats along the Z axis.
+    gaps = measured & ~valid
+    if gaps.any():
+        scales[:, 0] *= _edge_footprint(gaps, axis=1)[valid]
+        scales[:, 1] *= _edge_footprint(gaps, axis=0)[valid]
     opacity = np.ones(xyz.shape[0], dtype=np.float32)
     return xyz, rgb01, scales, opacity
 

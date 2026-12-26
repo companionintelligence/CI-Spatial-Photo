@@ -1,5 +1,19 @@
 import * as THREE from 'three';
-import { depthPhotoFov, fitDistanceToBox, Vec3Tuple } from './cameraUtils';
+import { depthPhotoFov, depthPhotoOrbit, fitDistanceToBox, Vec3Tuple } from './cameraUtils';
+
+it('slows a short drag when a photo has objects close to the source camera', () => {
+  const source = { distance: 3, aspect: 1.8 };
+  const box = new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 0.5));
+  const shallow = depthPhotoOrbit(source, box);
+  box.max.z = 2.25;
+  const close = depthPhotoOrbit(source, box);
+  expect(close.speed).toBeLessThan(shallow.speed);
+  expect(close.yaw).toBeGreaterThan(close.pitch);
+  const angle = 2 * Math.PI * close.speed * 10 / 720;
+  const foregroundShift = source.distance * angle * 3 / (2 * source.aspect);
+  expect(foregroundShift).toBeGreaterThan(0);
+  expect(foregroundShift).toBeLessThan(0.005);
+});
 
 it.each([360 / 740, 1280 / 720, 740 / 360])('fits a depth photo at viewport aspect %f without shifting its viewpoint', (aspect) => {
   const source = { aspect: 1.8, distance: 3.1 };

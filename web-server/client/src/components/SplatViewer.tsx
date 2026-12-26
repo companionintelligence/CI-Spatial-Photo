@@ -15,6 +15,7 @@ import {
   makeProjectionFromIntrinsics,
   fitDistanceToBox,
   depthPhotoFov,
+  depthPhotoOrbit,
 } from '../utils/cameraUtils';
 import {
   calibrationDistanceMeters,
@@ -1185,11 +1186,15 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
         if (camera && orbit) {
           const initial = new THREE.Spherical().setFromVector3(camera.position.clone().sub(orbit.target));
           if (frontFacing) {
+            const limits = photoCamera.current && photoBounds.current
+              ? depthPhotoOrbit(photoCamera.current, photoBounds.current)
+              : { speed: 0.75, yaw: 0.65, pitch: 0.45 };
             orbit.enablePan = false;
-            orbit.minAzimuthAngle = initial.theta - 0.65;
-            orbit.maxAzimuthAngle = initial.theta + 0.65;
-            orbit.minPolarAngle = Math.max(0.15, initial.phi - 0.45);
-            orbit.maxPolarAngle = Math.min(Math.PI - 0.15, initial.phi + 0.45);
+            orbit.rotateSpeed = limits.speed;
+            orbit.minAzimuthAngle = initial.theta - limits.yaw;
+            orbit.maxAzimuthAngle = initial.theta + limits.yaw;
+            orbit.minPolarAngle = Math.max(0.15, initial.phi - limits.pitch);
+            orbit.maxPolarAngle = Math.min(Math.PI - 0.15, initial.phi + limits.pitch);
           }
           const target = orbit.target.clone();
           const apply = (view?: SceneView) => {
