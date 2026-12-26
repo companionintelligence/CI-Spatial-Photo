@@ -1,5 +1,5 @@
 [Unit]
-Description=Verify offline Photo depth and adopt compatible installed server updates
+Description=Verify Photo viewer, offline depth and installed releases
 
 [Service]
 Type=oneshot

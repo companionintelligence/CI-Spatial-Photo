@@ -2,7 +2,17 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import vm from 'node:vm';
-import { gaBlock, gaInitSource, injectGa, readMeasurementId, stripGa, versionLine } from './postbuild.mjs';
+import { gaBlock, gaInitSource, injectGa, readMeasurementId, stripGa, versionLine, viewerProfile } from './postbuild.mjs';
+
+describe('Hub viewer profile', () => {
+  it('distinguishes the standard image from the isolated bundle', () => {
+    assert.deepEqual(viewerProfile({ REACT_APP_API_BASE: 'prompt' }), { schema: 1, mode: 'prompt', localTracker: false });
+    assert.deepEqual(viewerProfile({ REACT_APP_API_BASE: '', REACT_APP_FACE_LANDMARKER_MODEL_URL: '/static/mediapipe/face_landmarker.task' }),
+      { schema: 1, mode: 'same-origin', localTracker: true });
+    assert.equal(viewerProfile({ REACT_APP_BUNDLE_FACE_LANDMARKER: '1' }).localTracker, true);
+    assert.equal(viewerProfile({ REACT_APP_API_BASE: 'https://other.invalid' }).mode, 'external');
+  });
+});
 
 const PAGE = '<!doctype html><html><head><title>t</title></head><body><div id="root"></div></body></html>';
 const ID = 'G-TEST123456';

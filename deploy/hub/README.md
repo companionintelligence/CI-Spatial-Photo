@@ -26,29 +26,47 @@ This optional [Compose overlay](docker-compose.yml) belongs in the Hub's per-app
 
 ## Update and rollback
 
-The local tags have `pull_policy: never`. They survive compatible marketplace updates while the override remains enabled and the images and cache remain on disk. **Rebuild the viewer to pick up fixes, including security updates.** Rebuild the server too unless the optional timer below has verified and adopted the new server. Before any upgrade compare the rendered services, authentication, storage and ports. To remove the profile, restore the previous user configuration and reapply the installed release in Hub. Preserve the data and model directories.
+The overlay uses local images with `pull_policy: never`. Leave the overlay enabled, keep both images and preserve the model cache. Before a marketplace upgrade compare the rendered services, authentication, storage and ports. To remove the profile, restore the previous user configuration and reapply the installed release in Hub. Preserve the data and model directories.
 
-### Opt in to daily server updates
+### Opt in to automatic updates
 
-Use the Hub owner's account with Docker Compose v2, Python 3, PyYAML and a systemd user manager. The timer follows the release already installed by the Hub. It never installs marketplace apps or changes the Hub's routes, catalog or user configuration. It requires a published stable version from 2.3.0 onward, newer than the last promotion, with a matching version and SHA-256 digest on the official GHCR server image. It skips prereleases and quarantined releases. The timer can fetch that exact digest. Remove `--fetch-installed` from the unit to require a locally available image.
+Run the following commands from the repository root as the Hub owner. This requires Docker Compose v2, Python 3.10 or newer, PyYAML and a systemd user manager. Use an account with an existing boot-time user manager for unattended startup. Check with `loginctl show-user "$USER" -p Linger`.
 
-From the repository root, after installing the profile, run the offline preflight and install the units.
+The timer checks at boot and daily with a randomized delay. It follows the version already installed by Hub, leaving the catalog, routes and marketplace settings alone. Both official GHCR images must match the same published stable release, at least 2.3.0, with independent SHA-256 digests. Older releases, prereleases and quarantined releases keep the local images. Remove `--fetch-installed` to require both digests to be available locally.
+
+Choose the same viewer profile that you installed. The default uses the Portal sign-in prompt. **For a same-origin viewer behind an existing private access gate**, add `--private-viewer` to the preflight, service command and manual runs. This uses the matching private build in the release and copies the existing verified face tracker with networking disabled. The updater checks the compiled sign-in mode, JavaScript, WebAssembly and pinned tracker digest. An older image can remain active without a profile marker. A new release missing the expected variant fails preflight.
 
 ```sh
 python3 -m unittest discover -s deploy/hub
 python3 deploy/hub/update_depth.py
 install -d -m 700 ~/.local/share/ci-photo-depth ~/.config/systemd/user
-install -m 600 deploy/hub/{probe.py,update_depth.py} ~/.local/share/ci-photo-depth/
+install -m 600 deploy/hub/{probe.py,viewer.py,model_cache.py,update_depth.py} ~/.local/share/ci-photo-depth/
 install -m 600 deploy/hub/ci-photo-depth.{service,timer} ~/.config/systemd/user/
+```
+
+For example, to enable same-origin mode and public depth model updates together, use `systemctl --user edit ci-photo-depth.service` and add this override before starting the timer. For another isolated project sharing the same tags and model cache, append `--private-compose /absolute/path/to/compose.yml` to every invocation. That project needs `photo-engine`, `photo` and a sibling `library` directory.
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/python3 %h/.local/share/ci-photo-depth/update_depth.py --apply --fetch-installed --private-viewer --follow-model
+```
+
+```sh
 systemctl --user daemon-reload
 systemctl --user enable --now ci-photo-depth.timer
 systemctl --user start ci-photo-depth.service
 journalctl --user -u ci-photo-depth.service -n 12
 ```
 
-The probe reconstructs a generated frame and clip offline as an unprivileged user with read-only model storage and no library or Memory credentials. Both must produce private depth, PLY, GLB and SPZ. Promotion checks existing mounts, the active image and queued or running jobs. It recreates only the processing service and verifies health. Schedule for quiet periods because submissions during restart can be interrupted. To include a second isolated project with the same tag and cache, append `--private-compose /absolute/path/to/compose.yml` to the service command and any manual run. The service must be named `photo-engine` with a sibling `library` directory.
+### What changes
 
-On failed activation the updater tries to restore all affected servers. Check the journal after any failure. For a manual return to the last working server, stop the timer and run `python3 ~/.local/share/ci-photo-depth/update_depth.py --apply --rollback`. The release record stays in `~/.local/state/ci-photo-depth` to prevent immediate reinstallation. The previous image is tagged `ci-photo-hub:server-depth-previous`. Keep it during any manual recovery. This process never replaces model weights.
+- With `--follow-model`, the host checks the public `xingyang1/Distill-Any-Depth-Small-hf` repository over HTTPS. It downloads only the two JSON configurations and safetensors from the exact revision. It checks file sizes, Git blob IDs, the weight SHA-256 and architecture. This trusts the published repository metadata. Leave the flag off to keep a manually reviewed snapshot. When the repository is unreachable the installed offline revision stays in use. Reconstruction remains offline.
+- The probe generates a frame and clip in a network-disabled, read-only container with no customer data or Memory credentials. A new snapshot is mounted separately. Both engines must produce private PLY, GLB and SPZ before the live model reference or tags can change.
+- Promotion checks both service images, local ports, storage, upstream and jobs. It recreates only affected services and verifies their health. Keep a quiet window because a new submission can race with the restart. Hub can briefly report a stopped app during recreation. Check both containers, the viewer and `/healthz` and allow one status reconciliation cycle.
+- On failure the updater restores the previous tags, model reference and affected services. If interrupted, the next applied run reads `pending.json` in `~/.local/state/ci-photo-depth` and finishes recovery. Check the journal before retrying. Preserve the previous snapshots and the two `ci-photo-hub` tags ending in `-depth-previous`.
+
+For a manual rollback, stop the timer and run `python3 ~/.local/share/ci-photo-depth/update_depth.py --apply --rollback` with the same viewer and private project options. The release record holds back the reverted version and model revision. Verify the viewer, existing scenes and fresh image and video depth before restarting the timer. Review any custom changes to the tags or model reference before rollback.
 
 ## Optional public postcards
 

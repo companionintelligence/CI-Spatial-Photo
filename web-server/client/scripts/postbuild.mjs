@@ -95,6 +95,15 @@ export function versionLine(env = process.env, cwd = process.cwd()) {
   return `${sha}${dirty ? '-dirty' : ''}\n`;
 }
 
+/** Describe the compiled choices to the offline installer without publishing endpoints. */
+export function viewerProfile(env = process.env) {
+  const api = env.REACT_APP_API_BASE;
+  const mode = api === '' ? 'same-origin' : api === undefined || api === 'prompt' ? 'prompt' : 'external';
+  const localTracker = env.REACT_APP_BUNDLE_FACE_LANDMARKER === '1' ||
+    env.REACT_APP_FACE_LANDMARKER_MODEL_URL === '/static/mediapipe/face_landmarker.task';
+  return { schema: 1, mode, localTracker };
+}
+
 function main() {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const build = join(root, 'build');
@@ -135,6 +144,7 @@ function main() {
     }
     writeFileSync(join(build, 'static', 'mediapipe', 'face_landmarker.task'), model);
   }
+  writeFileSync(join(build, 'hub-viewer.json'), JSON.stringify(viewerProfile()));
   writeFileSync(join(build, 'version.txt'), versionLine(process.env, root));
 }
 
