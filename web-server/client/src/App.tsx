@@ -489,7 +489,7 @@ function App() {
                 <h2>{section === 'memory' ? 'From Memory' : 'Activity'}</h2>
                 {!connected ? <div className="postcard-form">
                   <p role="status">{wrongHub ? 'This memory belongs to a different Hub. Connect to ' + window.location.host + ' to continue.' :
-                    eventId ? 'Connect to this Hub to review the selected photo.' : 'Your Hub session ended. Reconnect to continue.'}</p>
+                    eventId ? 'Connect to this Hub to review the selected memory.' : 'Your Hub session ended. Reconnect to continue.'}</p>
                   <button className="postcard-primary" onClick={() => choose(section)}>Reconnect Hub</button>
                 </div> : section === 'memory'
                   ? <MemoryPicker key={`${connection}:${eventId || ''}`} eventId={eventId} onBrowse={clearIncoming} onCreated={openCreated} onJobQueued={onQueued} />

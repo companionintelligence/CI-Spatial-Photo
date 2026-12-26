@@ -15,6 +15,8 @@ COPY . .
 # the visitor's own device, so every browser but the one on the server machine fails.
 ARG REACT_APP_API_BASE=prompt
 ENV REACT_APP_API_BASE=$REACT_APP_API_BASE
+# Opt in with the pinned face_landmarker.task in the client build context.
+ARG REACT_APP_BUNDLE_FACE_LANDMARKER=0
 RUN npm run build
 
 FROM nginx:1.27-alpine

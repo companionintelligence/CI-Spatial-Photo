@@ -14,6 +14,17 @@ describe('resolveHeadTrackingAssets', () => {
     expect(assets.selfHosted).toBe(false);
   });
 
+  it('uses the bundled face model on an offline Hub', () => {
+    const previous = process.env.REACT_APP_BUNDLE_FACE_LANDMARKER;
+    try {
+      process.env.REACT_APP_BUNDLE_FACE_LANDMARKER = '1';
+      expect(resolveHeadTrackingAssets().modelUrl).toBe('/static/mediapipe/face_landmarker.task');
+    } finally {
+      if (previous === undefined) delete process.env.REACT_APP_BUNDLE_FACE_LANDMARKER;
+      else process.env.REACT_APP_BUNDLE_FACE_LANDMARKER = previous;
+    }
+  });
+
   it('pins the WASM to the installed JS bundle version', () => {
     /*
       The bug this guards. The previous code asked jsDelivr for the 0.10.0 WASM
@@ -27,15 +38,12 @@ describe('resolveHeadTrackingAssets', () => {
       is exactly what went stale last time.
     */
     // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const pkg = require('../../package.json');
-    const declared: string = pkg.dependencies['@mediapipe/tasks-vision'];
+    const lock = require('../../package-lock.json');
+    const installed: string = lock.packages['node_modules/@mediapipe/tasks-vision'].version;
     expect(DEFAULT_MEDIAPIPE_WASM_BASE).toContain(
       `@mediapipe/tasks-vision@${MEDIAPIPE_TASKS_VISION_VERSION}/wasm`,
     );
-    // `^0.10.22-rc.x` and `0.10.35` must at least agree on the minor line; the
-    // exact installed patch is not knowable from the range alone.
-    const declaredMinor = declared.replace(/^[^\d]*/, '').split('.').slice(0, 2).join('.');
-    expect(MEDIAPIPE_TASKS_VISION_VERSION.startsWith(declaredMinor)).toBe(true);
+    expect(MEDIAPIPE_TASKS_VISION_VERSION).toBe(installed);
   });
 
   it('lets an appliance serve both assets from its own origin', () => {

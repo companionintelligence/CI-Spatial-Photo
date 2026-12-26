@@ -20,7 +20,7 @@ import logging
 import re
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 from uuid import UUID
 
 import httpx
@@ -43,6 +43,10 @@ query PostcardMedia($after: String, $first: Int!) {
   }
 }
 """
+
+
+def _presigned(url: str) -> bool:
+    return any(key.lower() == "x-amz-signature" and bool(value) for key, value in parse_qsl(urlsplit(url).query))
 
 
 class MemoryClient:
@@ -122,7 +126,7 @@ class MemoryClient:
         # Memory's FileService returns the signed S3 path /<bucket>/<key>.
         # Its gateway serves those objects under /static. Preserve the signature.
         if (raw.startswith("/") and not raw.startswith(("//", "/static/"))
-                and "x-amz-signature=" in urlsplit(raw).query.lower()):
+                and _presigned(raw)):
             raw = "/static" + raw
         resolved = urljoin(base, raw)
         site, target = urlsplit(base), urlsplit(resolved)
@@ -151,7 +155,7 @@ class MemoryClient:
             return None
 
     def _event_media(self, event: dict | None, media_type: str) -> MemoryMedia | None:
-        if not event or not event.get("mediaUrl") or not str(event.get("mediaContentType")).startswith(media_type + "/"):
+        if not event or not event.get("mediaUrl") or _media_kind(event) != media_type:
             return None
         return MemoryMedia(
             ref=f'memory-event:{event["id"]}', kind=media_type,
@@ -179,7 +183,8 @@ class MemoryClient:
         event = data.get("event")
         if not event or event.get("id") != gid:
             return None
-        return self._event_media(event, "image")
+        kind = _media_kind(event)
+        return self._event_media(event, kind) if kind else None
 
     async def library(self, owner: str, media_type: str = "image", limit: int = 50):
         status, items, _ = await self.media_page(owner, media_type, limit)
@@ -258,11 +263,15 @@ class MemoryClient:
             """, id=event_id)
             event = data.get("event")
             if (event and event.get("id") == event_id and event.get("mediaUrl") and
-                    str(event.get("mediaContentType")).startswith(("image/", "video/"))):
+                    _media_kind(event)):
                 url = self._memory_url(event["mediaUrl"])
                 dest_dir.mkdir(parents=True, exist_ok=True)
                 filename = Path(urlsplit(url).path).name
                 dest = dest_dir / (filename if filename not in ("", ".", "..") else "memory_media")
+                # A presigned object URL already authenticates the request. The
+                # gateway rejects an additional GraphQL bearer token with 403.
+                if _presigned(url):
+                    client.headers.pop("Authorization", None)
                 async with client.stream("GET", url) as response:
                     response.raise_for_status()
                     total = 0
@@ -316,7 +325,9 @@ class MemoryClient:
             f"{asset.source_type} ({source}). View it at {asset.share_url}."
         )
         if self.settings.ci_memory_graphql_url and self.settings.ci_memory_token:
-            if asset.source_type == "image" and asset.source_memory_refs:
+            if asset.source_type == "video" and asset.source_memory_refs:
+                summary = "Open this spatial photo and move your viewpoint to explore a still frame from your video."
+            elif asset.source_type == "image" and asset.source_memory_refs:
                 summary = "Open this spatial photo and move your viewpoint to explore the depth of the original image."
             async with httpx.AsyncClient(
                 headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=12,
@@ -379,12 +390,9 @@ def _content_global_id(ref: str) -> str:
 
 
 def _media_kind(entry: dict[str, Any]) -> Optional[str]:
-    mime = entry.get("mimetype")
-    if isinstance(mime, str):
-        if mime.startswith("image/"):
-            return "image"
-        if mime.startswith("video/"):
-            return "video"
+    mime = entry.get("mediaContentType", entry.get("mimetype"))
+    if isinstance(mime, str) and re.fullmatch(r"(image|video)/[^/\s]+", mime, re.IGNORECASE):
+        return mime.partition("/")[0].lower()
     return None
 
 

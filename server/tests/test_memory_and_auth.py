@@ -130,7 +130,7 @@ async def test_older_graphql_photo_resolves_by_event_id_with_a_fresh_signed_url(
         observed.append(body["variables"])
         if "PhotoSource" in body["query"]:
             return httpx.Response(200, json={"data": {"event": {
-                "id": "old", "mediaUrl": "/media/photo.jpg?fresh=1", "mediaContentType": "image/jpeg",
+                "id": "old", "mediaUrl": "/media/photo.jpg?fresh=1&note=x-amz-signature=not-an-auth-field", "mediaContentType": "image/jpeg",
             }}})
         older = body["variables"]["after"] is not None
         return httpx.Response(200, json={"data": {"search": {
@@ -379,7 +379,11 @@ def test_healthz_stays_open_when_auth_is_on(auth_on):
     assert auth_on.head("/healthz").status_code == 200
 
 
-async def test_portal_selection_is_an_owner_scoped_event_and_does_not_search(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("mime", "kind"), [
+    ("image/jpeg", "image"), ("video/mp4", "video"), ("VIDEO/QuickTime", "video"),
+    ("audio/mpeg", None), ("video/", None),
+])
+async def test_portal_selection_is_an_owner_scoped_event_and_does_not_search(monkeypatch, tmp_path, mime, kind):
     from uuid import uuid4
 
     source = uuid4()
@@ -392,14 +396,15 @@ async def test_portal_selection_is_an_owner_scoped_event_and_does_not_search(mon
         import json
 
         calls.append(request.url.path)
-        assert request.headers["Authorization"] == "Bearer local-only"
         if request.method == "GET":
+            assert "Authorization" not in request.headers
             assert str(request.url) == "https://memory.test/static/files/raw?X-Amz-Signature=a%2Bb"
             return httpx.Response(200, content=b"picture")
+        assert request.headers["Authorization"] == "Bearer local-only"
         body = json.loads(request.content)
         assert body["variables"] == {"id": gid}
         return httpx.Response(200, json={"data": {"event": {
-            "id": gid, "mediaContentType": "image/jpeg", "title": "Dinner",
+            "id": gid, "mediaContentType": mime, "title": "Dinner",
             "previewUrl": "/files/thumb?X-Amz-Signature=preview",
             "mediaUrl": "/files/raw?X-Amz-Signature=a%2Bb",
         }}})
@@ -411,6 +416,10 @@ async def test_portal_selection_is_an_owner_scoped_event_and_does_not_search(mon
     assert await client.selected_photo("bob", source) is None
     assert calls == []
     selection = await client.selected_photo("alice", source)
+    if not kind:
+        assert selection is None
+        return
+    assert selection.kind == kind
     assert selection.ref == f"memory-event:{gid}"
     assert selection.thumbnail_url == "https://memory.test/static/files/thumb?X-Amz-Signature=preview"
     dest, title = await client.download_event_with_title("alice", selection.ref, tmp_path)
