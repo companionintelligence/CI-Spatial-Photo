@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { HardDrive, Loader2, Check, AlertTriangle, Server } from 'lucide-react';
+import { Loader2, Check, AlertTriangle, Server } from 'lucide-react';
 import {
   ProbeResult,
   SAME_ORIGIN,
   TargetInfo,
+  canUseManualCredentials,
   describeTarget,
   normalizeTarget,
   probeServer,
@@ -134,13 +135,14 @@ const ServerForm: React.FC<ServerFormProps> = ({
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!probing && value.trim()) connect(value);
+    if (!probing && normalizeTarget(value) !== null) connect(value);
   };
 
   const disabled = probing || normalizeTarget(value) === null;
 
   return (
-    <form onSubmit={submit} className="space-y-3">
+    // normalizeTarget also accepts a bare host, which type="url" would otherwise reject.
+    <form onSubmit={submit} className="space-y-3" noValidate>
       <label className="block">
         <span className="text-xs uppercase tracking-wide text-gray-400">Server address</span>
         <input
@@ -256,7 +258,7 @@ function ServerConnection({ footer, autoFocus, ...props }: ServerFormProps & { f
 }
 
 /**
- * The first-run screen: shown instead of the app when no server is configured.
+ * Connection options inside the Hub dialog.
  *
  * Deliberately says what the edge does and does not do. Someone arriving at a hosted URL
  * and being asked for a server address has every reason to wonder what they have landed
@@ -280,21 +282,7 @@ export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boole
   const hasPortal = canDiscoverPortalBackend();
   const onPhone = shell === 'ios' || shell === 'android';
   return (
-  /*
-    `m-auto` on the card, not `items-center` on the row. Centring with align-items clips the
-    TOP of anything taller than its scroll container — the overflow goes above the scroll
-    origin, where no scrolling can reach it — and on a 360x640 phone this card, which now
-    carries the Buy and Download callouts, is taller than the space the header and footer
-    leave it: the heading was gone. Auto margins centre it when there is room and fall back
-    to the top edge when there is not, so the whole card is always reachable.
-  */
-  <div className="flex min-h-0 flex-1 overflow-y-auto px-6 py-4">
-    <div className="pointer-events-auto m-auto w-full max-w-md rounded-xl border border-gray-700 bg-ground p-5">
-      <div className="mb-3 flex items-center gap-2">
-        <HardDrive size={18} className="text-primary-400" aria-hidden="true" />
-        <h2 className="text-base font-semibold text-white">Connect to your server</h2>
-      </div>
-
+    <div className="postcard-setup">
       {sharedLink && (
         <p
           role="note"
@@ -305,19 +293,20 @@ export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boole
         </p>
       )}
 
-      <p className="mb-4 text-xs leading-relaxed text-gray-400">
+      <p className="postcard-muted mb-4">
         {hasPortal
           ? 'Find your paired Companion Hub with CI Portal or enter a server address.'
           : 'Enter the address of the machine that processes your photos and video.'}{' '}
-        The server address is remembered in this {shell ? 'app' : 'browser'} only.
+        A manually entered server address is remembered in this {shell ? 'app' : 'browser'} only.
+        {hasPortal && ' Portal sign-in lasts for this session.'}
       </p>
 
       <ServerConnection
         onConnected={onConnected}
         autoFocus={!onPhone}
         footer={
-          <div className="space-y-3 border-t border-gray-800 pt-3">
-            <p className="text-xs leading-snug text-gray-400">
+          <div className="space-y-4 border-t border-stone-600 pt-4">
+            <p className="postcard-muted">
               {onPhone ? (
                 /*
                   "This machine" is not offered here (presetsFor), so the copy that points at it
@@ -330,9 +319,8 @@ export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boole
                 </>
               ) : (
                 <>
-                  No server yet? It runs on a computer you control: start it there, then choose
-                  &ldquo;This machine&rdquo;. To reach it from a phone or a headset it needs an
-                  HTTPS address, and a tunnel is the usual way. The{' '}
+                  Running a local server? Choose &ldquo;This machine&rdquo; on that computer.
+                  For a phone or headset, use a reachable HTTPS address. The{' '}
                 </>
               )}
               <a
@@ -348,7 +336,6 @@ export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boole
         }
       />
     </div>
-  </div>
   );
 };
 
@@ -364,6 +351,7 @@ export const ServerPanel: React.FC<{ target: string; onClose: () => void }> = ({
 }) => {
   const [editing, setEditing] = useState(false);
   const info = describeTarget(target);
+  const viaPortal = !canUseManualCredentials();
   const label = target === SAME_ORIGIN ? 'this host' : target;
 
   return (
@@ -373,6 +361,7 @@ export const ServerPanel: React.FC<{ target: string; onClose: () => void }> = ({
         <span className="min-w-0 break-all font-medium">{label}</span>
       </div>
 
+      {viaPortal && <p className="postcard-muted mb-3">Signed in with CI Portal for this session. Sign out to disconnect this viewer.</p>}
       {info.warnings.length > 0 && (
         <ul className="mb-2 space-y-1.5">
           {info.warnings.map((warning) => (
@@ -412,7 +401,7 @@ export const ServerPanel: React.FC<{ target: string; onClose: () => void }> = ({
             }}
             className="rounded border border-gray-700 px-2.5 py-1.5 text-gray-400 transition-colors hover:border-gray-600 hover:text-gray-200"
           >
-            Forget
+            {viaPortal ? 'Sign out' : 'Forget'}
           </button>
         </div>
       )}

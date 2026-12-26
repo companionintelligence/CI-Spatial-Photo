@@ -57,15 +57,13 @@ port 3000), which you start first.
   `tauri-plugin-opener`, and the window stays where it was.
 - **Files can be dropped.** `dragDropEnabled` is off, because Tauri's own drop handler would
   otherwise swallow file drops on Windows and the Create panel's dropzone is HTML5 drag and drop.
-- **The camera, for head tracking: not on Linux yet, untested elsewhere.** `Info.plist` adds
-  `NSCameraUsageDescription` (macOS ends an app that opens the camera without it) and
-  `Entitlements.plist` the camera entitlement the hardened runtime asks for. With no permission
-  handler in `main.rs`, WebView2 shows its own prompt on Windows, and on macOS wry grants the
-  page's request and macOS asks for the camera once. WebKitGTK does not ask: it refuses every
-  camera request the app does not answer, so on Linux head tracking cannot start. Making it work
-  needs a Linux-only `on_permission_request` that allows the camera, possibly WebKitGTK's
-  `enable-media-stream` setting as well (wry does not turn it on), and a test on a Linux machine
-  with a webcam. Until then the release notes say it does not work in the Linux app.
+- **Camera access for Magic Window.** Windows uses the WebView2 prompt. On macOS, `Info.plist`
+  includes the camera usage description and `Entitlements.plist` includes the camera entitlement.
+  On Linux, [camera.rs](src-tauri/src/camera.rs) enables WebKitGTK media streams and handles
+  [permission requests](https://webkitgtk.org/reference/webkit2gtk/stable/signal.WebView.permission-request.html)
+  with an explicit GTK prompt. Only the bundled viewer or the configured development origin
+  can ask for video alone. Cancel is the default and each new capture requires approval.
+  Check Allow, Cancel, Retry, backgrounding and exit on a machine with a physical webcam.
 - **Plain HTTP on the local network is allowed on macOS.** `NSAllowsLocalNetworking` lets the app
   reach `http://localhost:8000` and a LAN server; everything else keeps App Transport Security.
 - **Zoom.** Ctrl and Cmd plus and minus zoom the page (`zoomHotkeysEnabled`).
@@ -143,7 +141,7 @@ Verified on Windows 11 (local build): the NSIS and MSI installers build; the MSI
 `LICENSE.txt` and `THIRD-PARTY-NOTICES.txt`; the app starts and stays up; from
 `http://tauri.localhost` it connects to a local server through **This machine**, creates a splat
 with the preview engine and renders it; the setup card offers only **This machine**. Not run:
-the macOS and Linux builds (they run in the release workflow only), the camera in any of the
+the macOS and Linux installers, the camera in any of the
 three webviews, a plain-HTTP LAN server from macOS or Linux, and the link handlers on a real
 click (their rules have unit tests in `main.rs`). Signing and notarization have not been run with
 real certificates.

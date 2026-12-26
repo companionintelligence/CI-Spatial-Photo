@@ -2,17 +2,25 @@
 
 ## First headset release
 
-Open a bundled 360° scene, a saved panorama, or a guest panorama link in a browser that reports
+Open a bundled 360° scene, a saved panorama, a generated depth photo, or a guest link in a browser that reports
 immersive WebXR support. Choose **Enter headset view** after the photo loads. The installed Horizon
 app opens Warm Restaurant and makes one attempt to enter immersive view from the launcher. The
 button remains available if the automatic request is declined. Look around from the
-capture point, then aim at **Exit headset view** and select it, or use the headset's system exit.
-The 360° image keeps a level horizon and uses the saved opening heading. The browser viewer still
+capture point. Select the photo away from either button to bring the controls in front of you
+without rotating the photo. **Recenter** brings the saved opening heading to the direction you
+are facing and keeps the horizon level. Aim at **Exit headset view** and select it, or use the
+headset's system exit. The browser viewer still
 supports drag and keyboard controls. Library browsing, scene creation, and link management happen
 in the browser. [Meta's WebXR PWA guide](https://developers.meta.com/vr/documentation/web/pwa-webxr-gs/)
 
+For a depth photo, choose **Enter headset view** to see the photo fixed in space. Lean gently
+to see depth. **Recenter** places it in front of you again. Headset view needs immersive VR
+support. **View in your room** separately requests immersive AR and surface hit testing.
+Verify both flows independently on supported hardware, including exit and a return to touch or mouse controls.
+
 Start with Warm Restaurant and Dinner by the Fire. Validate seated viewing, readability, selection
-and exit with either controller, system exit and re-entry, and a guest link from a Hub with live
+and exit with either controller. Turn away, recall the controls, and confirm that only selecting
+**Recenter** rotates the scene. Check system exit and re-entry, and a guest link from a Hub with live
 HTTPS sharing. Repeat on each headset before naming it in a listing. Keep the public demos
 available to reviewers and supply a review Hub account for private-library and creation flows.
 [Apple App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)

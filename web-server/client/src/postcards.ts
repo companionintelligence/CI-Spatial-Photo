@@ -5,6 +5,7 @@ export const DEFAULT_VIEW: SceneView = { yaw: 0, pitch: 0, zoom: 1 };
 
 export interface SceneControls {
   readView: () => SceneView;
+  focus?: () => void;
   reset: () => void;
   cover?: () => Promise<Blob>;
   enterHeadset?: () => Promise<XrSessionHandle>;
@@ -50,6 +51,24 @@ export interface Destination {
   ar: boolean;
 }
 
+/** Portal sends only a Memory event UUID. Never accept an arbitrary file or return URL. */
+export function incomingPhoto(): string | undefined {
+  if (window.location.pathname !== '/' || window.location.search) return;
+  return /^#memory-event=([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i
+    .exec(window.location.hash)?.[1];
+}
+
+export function savedMemoryLink(value?: string): string | undefined {
+  if (!value) return;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) return;
+    if (url.username || url.password || url.search || url.hash || !/^\/events\/[a-f0-9-]{36}$/.test(url.pathname)) return;
+    return url.href;
+  } catch { return; }
+}
+
 export function readDestination(): Destination {
   const path = window.location.pathname;
   const query = new URLSearchParams(window.location.search);
@@ -71,7 +90,7 @@ export function humanTitle(name: string) {
 
 export function postcardFor(asset: Asset): Postcard {
   return asset.postcard ?? {
-    title: humanTitle(asset.source_filenames[0] || 'Spatial memory'),
+    title: asset.source_title || humanTitle(asset.source_filenames[0] || 'Spatial memory'),
     story: '',
     opening: DEFAULT_VIEW,
   };

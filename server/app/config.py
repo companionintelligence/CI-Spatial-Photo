@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     ci_memory_mcp_url: str = ""
     ci_memory_mcp_token: str = ""
     ci_memory_graphql_url: str = ""
+    ci_memory_web_origin: str = ""
     ci_memory_token: str = ""
     # Bind the configured Memory credentials to a single Photo principal.
     ci_memory_owner: str = ""

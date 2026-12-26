@@ -46,6 +46,8 @@ accept a `model` field on `POST /api/v1/jobs`.
 | `model` | Weights | Licence | Download | Notes |
 | --- | --- | --- | --- | --- |
 | `depth-anything-v2-small` **(default)** | ViT-S, 24M | Apache-2.0 | ~100 MB | General-purpose relative depth on CPU. |
+| `distill-any-depth-small` | [Distill Any Depth Small](https://huggingface.co/xingyang1/Distill-Any-Depth-Small-hf) | MIT | ~100 MB | An alternative relative-depth estimate for the same photo. Runs on CPU. |
+| `zoedepth-nyu-kitti` | [ZoeDepth NYU + KITTI](https://huggingface.co/Intel/zoedepth-nyu-kitti) | MIT | ~1.38 GB | Indoor and outdoor metric depth. Runs on CPU. The processor removes its input padding before reconstruction. |
 | `depth-anything-v2-metric-indoor-small` | [Hypersim Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Hypersim-Small) | Apache-2.0 | ~100 MB | Metric depth for rooms and indoor scenes, up to 20 m. |
 | `depth-anything-v2-metric-outdoor-small` | [Virtual KITTI Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-VKITTI-Small) | Apache-2.0 | ~100 MB | Metric depth tuned for streets and outdoor scenes, up to 80 m. |
 | `depth-anything-v2-base` | ViT-B, 97M | CC-BY-NC-4.0 | ~390 MB | Cleaner object boundaries. |
@@ -54,6 +56,15 @@ accept a `model` field on `POST /api/v1/jobs`.
 | `midas-dpt-large` | Intel DPT-Large | Apache-2.0 | ~1.4 GB | Same family, more capacity. |
 | `depth-pro` | [Apple Depth Pro](https://huggingface.co/apple/DepthPro-hf) | **Terms require verification** | ~1.9 GB | Metric depth and a predicted focal length. The Hub metadata and model card give different license labels. |
 | `depth-pro-2-small` | Apple Depth Pro 2 Small | Apple ML Research (research only) | ~192 MB | Metric depth and a separate focal-length estimator. |
+
+Choose **Create → Make a depth photo → Advanced settings** and select `depth-image`, or
+select one photo in **From Memory** and choose a **Depth model**. The Hub runs the model
+and serves the same scene to phones, desktop browsers and headsets. The first use may
+download weights to the Hub. Both models use the existing `[depth]` extra.
+
+The viewer starts at the original projection recorded in `depth_camera`. Keep movements small.
+A single photo only contains the visible surfaces. Moving far to one side can expose gaps.
+Metric estimates are scaled for display and room placement, so the scene cannot be used to measure distances.
 
 ### `depth-video`
 
@@ -88,7 +99,6 @@ checkpoints from Hugging Face. The standard Docker build uses Depth Anything V2 
 | --- | --- | --- |
 | [Depth Anything 3 Small and Base](https://github.com/ByteDance-Seed/Depth-Anything-3#-model-cards) | Apache-2.0 | Single-image depth or estimated camera poses across a photo set. |
 | [Depth Anything 3 Metric Large](https://huggingface.co/depth-anything/DA3METRIC-LARGE) | Apache-2.0 | Single-image metric depth. The upstream API needs the camera's focal length to recover metres. |
-| [ZoeDepth NYU–KITTI](https://huggingface.co/Intel/zoedepth-nyu-kitti) | MIT | Metric single-image depth for indoor and outdoor scenes. |
 | [Depth Anything 3 Large 1.1 and Nested 1.1](https://github.com/ByteDance-Seed/Depth-Anything-3#-model-cards) | **CC BY-NC 4.0** | Non-commercial use. Larger models offer depth and camera poses, with Gaussian reconstruction on the Nested model. |
 | [MoGe-2 and MoGe-3](https://github.com/microsoft/MoGe#license) | **CC BY-NC-SA 4.0 weights** | Non-commercial use. Share-alike applies when sharing adapted weights. These models estimate single-image metric geometry, depth and camera field of view. |
 

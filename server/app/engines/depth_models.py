@@ -76,6 +76,8 @@ class DepthModelSpec:
     cli_encoder: str = ""        # external-cli loader only: --encoder value
     temporal: bool = False       # true = the checkpoint itself is temporally consistent
     prefers_gpu: bool = True
+    # ZoeDepth pads its input. Its processor needs the original size to undo this.
+    padded_input: bool = False
     license_warning: str | None = None
     license_url: str | None = None
 
@@ -128,6 +130,35 @@ DEPTH_ANYTHING_V2_METRIC_OUTDOOR_SMALL = DepthModelSpec(
     approx_download_mb=100,
     hf_repo="depth-anything/Depth-Anything-V2-Metric-Outdoor-Small-hf",
     prefers_gpu=False,
+)
+
+DISTILL_ANY_DEPTH_SMALL = DepthModelSpec(
+    id="distill-any-depth-small",
+    label="Distill Any Depth — Small",
+    description="A compact relative depth model for a second interpretation of a single photo.",
+    loader="transformers",
+    kind="relative",
+    license="MIT",
+    commercial=True,
+    approx_download_mb=100,
+    hf_repo="xingyang1/Distill-Any-Depth-Small-hf",
+    license_url="https://huggingface.co/xingyang1/Distill-Any-Depth-Small-hf",
+    prefers_gpu=False,
+)
+
+ZOEDEPTH_NYU_KITTI = DepthModelSpec(
+    id="zoedepth-nyu-kitti",
+    label="ZoeDepth — NYU + KITTI",
+    description="Estimates metric depth for indoor and outdoor photos. The viewer scales the scene for display.",
+    loader="transformers",
+    kind="metric",
+    license="MIT",
+    commercial=True,
+    approx_download_mb=1380,
+    hf_repo="Intel/zoedepth-nyu-kitti",
+    license_url="https://huggingface.co/Intel/zoedepth-nyu-kitti",
+    prefers_gpu=False,
+    padded_input=True,
 )
 
 DEPTH_ANYTHING_V2_BASE = DepthModelSpec(
@@ -219,6 +250,8 @@ IMAGE_MODELS: tuple[DepthModelSpec, ...] = (
     DEPTH_ANYTHING_V2_SMALL,
     DEPTH_ANYTHING_V2_METRIC_INDOOR_SMALL,
     DEPTH_ANYTHING_V2_METRIC_OUTDOOR_SMALL,
+    DISTILL_ANY_DEPTH_SMALL,
+    ZOEDEPTH_NYU_KITTI,
     DEPTH_ANYTHING_V2_BASE,
     DEPTH_ANYTHING_V2_LARGE,
     MIDAS_DPT_HYBRID,

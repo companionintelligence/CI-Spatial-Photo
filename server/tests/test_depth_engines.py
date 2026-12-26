@@ -150,6 +150,13 @@ def test_image_run_writes_a_parallax_ply(fake_depth_model, tmp_path):
     assert result.kind == "splat" and result.master_format == "ply"
     cloud = read_gaussian_ply(result.master_path)
     assert cloud.count > 0
+    camera = result.depth_camera
+    assert camera is not None and camera.aspect == pytest.approx(64 / 48)
+    # Reproject all depths through the recorded pinhole. The image should reach every edge.
+    xyz = cloud.positions
+    projected = xyz[:, :2] * camera.distance / (camera.distance - xyz[:, 2:3])
+    assert np.max(np.abs(projected[:, 0])) == pytest.approx(63 / 48, abs=1e-4)
+    assert np.max(np.abs(projected[:, 1])) == pytest.approx(47 / 48, abs=1e-4)
     assert np.ptp(cloud.positions[:, 2]) > 0.5, "output must have depth, not be a flat plane"
     assert result.thumbnail_path is not None and result.thumbnail_path.exists()
 

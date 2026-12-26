@@ -90,7 +90,7 @@ class DepthImageEngine(Engine):
             output_kind="splat",
             output_formats=["ply", "glb"],
             # The engine ships nothing non-commercial itself; individual checkpoints do, and say
-            # so per-model. With the default settings only Apache-2.0 weights can run.
+            # so per-model. The default settings allow the Apache-2.0 and MIT checkpoints.
             commercial=True,
             requires_gpu=False,
             license="Per-model — see models[].license (Apache-2.0 for the defaults)",

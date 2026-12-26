@@ -1,5 +1,8 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeft, ArrowRight, Bookmark, Clock3, Compass, GalleryHorizontalEnd, Glasses, Plus, RotateCcw, Share2, Smartphone } from 'lucide-react';
+import {
+  ArrowLeft, ArrowRight, Bookmark, Box, Clock3, Compass, Download, GalleryHorizontalEnd, Glasses,
+  Globe, Image, Info, Plus, RotateCcw, Share2, Smartphone, X,
+} from 'lucide-react';
 import TopBar from './components/TopBar';
 import CreatePanel from './components/CreatePanel';
 import MemoryPicker from './components/MemoryPicker';
@@ -7,13 +10,13 @@ import PostcardActivity from './components/PostcardActivity';
 import PostcardExplore from './components/PostcardExplore';
 import PostcardDialog from './components/PostcardDialog';
 import { EditPostcard, SharePostcard } from './components/PostcardActions';
-import { ServerSetup } from './components/ServerPicker';
+import { ServerPanel, ServerSetup } from './components/ServerPicker';
 import { useHeadTracking } from './hooks/useHeadTracking';
 import { Asset, Intent, Job, Postcard, PostcardAccess, api, fetchAssetAsFile, sceneViewerAsset } from './api';
-import { getApiTarget, probeServer, SAME_ORIGIN, setApiTarget, subscribeApiTarget } from './utils/apiTarget';
+import { getApiTarget, getConnectionRevision, probeServer, SAME_ORIGIN, setApiTarget, subscribeApiTarget } from './utils/apiTarget';
 import { detectXrCapabilities, isIOSLike, XrSessionHandle } from './utils/webxrSession';
 import {
-  DEFAULT_VIEW, DEMOS, DemoScene, SceneControls, humanTitle, postcardFor, readDestination, sceneFormat, sceneLabel,
+  DEFAULT_VIEW, DEMOS, DemoScene, SceneControls, humanTitle, incomingPhoto, postcardFor, readDestination, savedMemoryLink, sceneFormat, sceneLabel,
 } from './postcards';
 
 const SplatViewer = lazy(() => import('./components/SplatViewer'));
@@ -44,7 +47,8 @@ const sections = [
 ] as const;
 
 function App() {
-  const [section, setSection] = useState<Section>('explore');
+  const [eventId, setEventId] = useState(incomingPhoto);
+  const [section, setSection] = useState<Section>(eventId ? 'memory' : 'explore');
   const [scene, setScene] = useState<Scene | null>(currentRoute);
   const [item, setItem] = useState<Asset | null>(null);
   const [fileEntry, setFileEntry] = useState<{ key: string; file: File; url?: string } | null>(null);
@@ -53,12 +57,15 @@ function App() {
   const [sceneError, setSceneError] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [reopen, setReopen] = useState(0);
-  const [draftJob, setDraftJob] = useState<Job>();
+  const [draftJob, setDraftJob] = useState<{ connection: number; job: Job }>();
   const [intent, setIntent] = useState<Intent>('scene');
-  const [dialog, setDialog] = useState<'connect' | 'save' | 'share' | 'ar' | null>(null);
+  const [dialog, setDialog] = useState<'connect' | 'save' | 'share' | 'ar' | 'details' | null>(null);
+  const [controlsHidden, setControlsHidden] = useState(false);
   const [pendingAction, setPendingAction] = useState<'create' | 'memory' | 'activity' | 'save' | null>(null);
   const [tracking, setTracking] = useState(false);
   const [panoramaReady, setPanoramaReady] = useState(false);
+  const [depthHeadsetAvailable, setDepthHeadsetAvailable] = useState(false);
+  const stopCamera = useCallback(() => setTracking(false), []);
   const [headsetSupported, setHeadsetSupported] = useState(false);
   const [startingHeadset, setStartingHeadset] = useState(false);
   const [headset, setHeadset] = useState<XrSessionHandle | null>(null);
@@ -73,14 +80,19 @@ function App() {
   const homeScroll = useRef(0);
   const homeHeading = useRef<HTMLHeadingElement>(null);
   const sceneHeading = useRef<HTMLHeadingElement>(null);
-  const arToggleRef = useRef<HTMLButtonElement>(null);
   const browserInScene = useRef(false);
 
   const server = useSyncExternalStore(subscribeApiTarget, getApiTarget, getApiTarget);
-  const connected = server !== null;
+  const connection = useSyncExternalStore(subscribeApiTarget, getConnectionRevision, getConnectionRevision);
+  // A link was addressed to this install. A previous session may point to another Hub.
+  const fromMemory = Boolean(eventId) || window.location.hash === '#from-memory';
+  const wrongHub = fromMemory && server !== null && server !== SAME_ORIGIN && server !== window.location.origin;
+  const connected = server !== null && !wrongHub;
+  const initialConnection = useRef(connection);
   const asset = scene?.type === 'asset' && item?.asset_id === scene.id ? item : null;
   const grant = scene?.type === 'asset' ? scene.grant : undefined;
   const assetId = scene?.type === 'asset' ? scene.id : undefined;
+  const returnUrl = !grant && connected && savedMemoryLink(asset?.memory_url);
   const requestedAr = scene?.type === 'asset' && scene.ar;
   const isPanorama = scene?.type === 'demo' || scene?.type === 'local' || asset?.kind === 'panorama';
   const canMesh = Boolean(asset?.formats.glb);
@@ -90,10 +102,15 @@ function App() {
   const fileKey = demo ? demo.id : assetId && format ? `${assetId}:${format}:${grant?.hub || ''}:${grant?.key || ''}` : '';
   const activeFile = scene?.type === 'local' ? scene.file : fileEntry?.key === fileKey ? fileEntry.file : null;
   const activeUrl = fileEntry?.key === fileKey ? fileEntry.url : undefined;
-  const allowTracking = Boolean(!sceneError && (isPanorama ? panoramaReady : activeFile && !isMesh));
+  const allowTracking = Boolean(!sceneError && !startingHeadset && !headset &&
+    (isPanorama ? panoramaReady : activeFile && !isMesh));
+  const canEnterHeadset = isPanorama ? panoramaReady && headsetSupported : !isMesh && depthHeadsetAvailable;
   const head = useHeadTracking(tracking && allowTracking);
   const viewerKey = scene?.type === 'local' ? scene.file.name : fileKey;
-  const title = asset ? postcardFor(asset).title : demo?.title || (scene?.type === 'local' ? humanTitle(scene.file.name) : 'Opening scene');
+  const needsHub = scene?.type === 'asset' && !grant && !connected;
+  const pendingTitle = needsHub ? 'Hub connection needed' : sceneError ? 'Scene unavailable' : 'Opening scene';
+  const title = asset ? postcardFor(asset).title : demo?.title ||
+    (scene?.type === 'local' ? humanTitle(scene.file.name) : pendingTitle);
   const story = asset?.postcard?.story || demo?.story || '';
   const cover = demo?.cover;
   const sameWebOrigin = /^https?:$/.test(window.location.protocol);
@@ -108,17 +125,21 @@ function App() {
   }, [isPanorama]);
 
   useEffect(() => {
-    if (!assetId || grant || connected || !/^https?:$/.test(window.location.protocol)) return;
+    // A sign-out or expiry must not silently switch a private scene to a different Hub.
+    if ((!assetId && !eventId) || grant || server !== null || connection !== initialConnection.current ||
+      !/^https?:$/.test(window.location.protocol)) return;
     const attempt = new AbortController();
     void probeServer(SAME_ORIGIN, { signal: attempt.signal }).then((result) => {
-      if (!attempt.signal.aborted && result.ok && getApiTarget() === null) setApiTarget(SAME_ORIGIN);
+      if (!attempt.signal.aborted && result.ok && getApiTarget() === null &&
+        getConnectionRevision() === connection) setApiTarget(SAME_ORIGIN);
     });
     return () => attempt.abort();
-  }, [assetId, connected, grant]);
+  }, [assetId, eventId, server, connection, grant]);
 
   useEffect(() => {
     if (!connected || grant) {
       setAssets([]);
+      setGalleryError('');
       return;
     }
     const attempt = new AbortController();
@@ -130,7 +151,15 @@ function App() {
       if (!attempt.signal.aborted) setGalleryError(errorText(reason, 'Could not load your Hub library.'));
     });
     return () => attempt.abort();
-  }, [connected, grant, server, refresh]);
+  }, [connected, grant, server, connection, refresh]);
+
+  useEffect(() => {
+    if (!connected) {
+      setDraftJob(undefined);
+      if (assetId && !grant) setTracking(false);
+      setDialog((open) => open === 'save' || open === 'ar' || (open === 'share' && assetId) ? null : open);
+    }
+  }, [connected, assetId, grant]);
 
   useEffect(() => {
     setItem(null);
@@ -150,7 +179,7 @@ function App() {
       }
     });
     return () => attempt.abort();
-  }, [assetId, connected, grant, requestedAr, server, reopen]);
+  }, [assetId, connected, grant, requestedAr, server, connection, reopen]);
 
   useEffect(() => {
     setFileEntry(null);
@@ -179,6 +208,7 @@ function App() {
 
   const resetSceneControls = useCallback(() => {
     setTracking(false);
+    setControlsHidden(false);
     setPanoramaReady(false);
     setMeshMode(false);
     setStartingHeadset(false);
@@ -190,7 +220,7 @@ function App() {
 
   const openHeadset = useCallback(async () => {
     const sceneControls = controls.current;
-    if (!panoramaReady || !sceneControls?.enterHeadset) return;
+    if (!canEnterHeadset || !sceneControls?.enterHeadset) return;
     headsetLaunchHandled.current = true;
     setTracking(false);
     setStartingHeadset(true);
@@ -207,7 +237,7 @@ function App() {
     } finally {
       if (controls.current === sceneControls) setStartingHeadset(false);
     }
-  }, [panoramaReady]);
+  }, [canEnterHeadset]);
 
   useEffect(() => {
     if (!demo || !panoramaReady || !headsetSupported || sceneError || headsetLaunchHandled.current) return;
@@ -248,6 +278,19 @@ function App() {
     if (scene && (!assetId || asset)) sceneHeading.current?.focus();
   }, [asset, assetId, scene]);
 
+  useEffect(() => {
+    if (panoramaReady && document.activeElement === sceneHeading.current) {
+      // Let arrow keys work immediately, without taking focus back from a menu or dialog.
+      controls.current?.focus?.();
+    }
+  }, [panoramaReady]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [section]);
+
+  const pickPanorama = () => panoramaInput.current?.click();
+
   const openScene = (next: Scene) => {
     if (!scene) {
       const trigger = document.activeElement;
@@ -257,8 +300,8 @@ function App() {
     setSceneError('');
     resetSceneControls();
     setScene(next);
-    if (next.type === 'local') return;
-    const path = next.type === 'demo' ? `/?scene=${next.demo.id}` : `/view/${next.id}`;
+    // A local photo has no shareable URL. Never leave the previous scene's link in the bar.
+    const path = next.type === 'local' ? '/' : next.type === 'demo' ? `/?scene=${next.demo.id}` : `/view/${next.id}`;
     const fragment = new URLSearchParams();
     if (next.type === 'asset' && next.grant) {
       fragment.set('share', next.grant.key);
@@ -266,7 +309,7 @@ function App() {
     }
     const url = next.type === 'asset'
       ? path + (next.ar ? '?mode=ar' : '') + (next.grant ? `#${fragment}` : '') : path;
-    if (!scene || scene.type === 'local') {
+    if (!scene) {
       window.history.pushState({}, '', url);
       browserInScene.current = true;
     } else {
@@ -287,10 +330,16 @@ function App() {
     }
   };
 
+  const clearIncoming = () => {
+    setEventId(undefined);
+    window.history.replaceState({}, '', '/');
+  };
+
   const choose = (next: Section) => {
     if (next !== 'explore' && next !== 'create' && !connected) {
       setPendingAction(next); setDialog('connect'); return;
     }
+    if (eventId && next !== 'memory') clearIncoming();
     setSection(next);
   };
 
@@ -313,7 +362,9 @@ function App() {
   };
 
   const onQueued = (job: Job) => {
-    setDraftJob(job);
+    if (connection !== getConnectionRevision()) return;
+    if (eventId) clearIncoming();
+    setDraftJob({ connection, job });
     setSection('activity');
   };
 
@@ -340,6 +391,9 @@ function App() {
   };
 
   const save = async (card: Postcard, withView: boolean) => {
+    const checkSession = () => {
+      if (connection !== getConnectionRevision()) throw new Error('Your Hub session changed. Open the scene again.');
+    };
     const view = withView ? controls.current?.readView() : undefined;
     const postcard = { ...card, opening: view || card.opening };
     if (asset && !grant) {
@@ -348,11 +402,17 @@ function App() {
         postcard.opening = controls.current?.readView() || postcard.opening;
       }
       const snapshot = withView ? await controls.current?.cover?.() : undefined;
-      setItem(await (snapshot ? api.savePostcardCover(asset.asset_id, postcard, snapshot)
-        : api.savePostcard(asset.asset_id, postcard)));
+      checkSession();
+      const saved = await (snapshot ? api.savePostcardCover(asset.asset_id, postcard, snapshot)
+        : api.savePostcard(asset.asset_id, postcard));
+      checkSession();
+      setItem(saved);
     } else {
       if (!activeFile || !controls.current?.cover) throw new Error('Let the panorama finish opening first.');
-      const saved = await api.savePanorama(activeFile, await controls.current.cover(), postcard);
+      const snapshot = await controls.current.cover();
+      checkSession();
+      const saved = await api.savePanorama(activeFile, snapshot, postcard);
+      checkSession();
       openScene({ type: 'asset', id: saved.asset_id });
     }
     setRefresh((value) => value + 1);
@@ -364,10 +424,16 @@ function App() {
   const showArAction = canMesh && !isPanorama && (!isMesh || (!grant && placementLabel === 'Send AR to phone'));
   const savedCard = asset?.postcard;
   const demoUrl = demo && sameWebOrigin ? new URL(`/?scene=${demo.id}`, window.location.origin).href : undefined;
+  const canUseView = !isPanorama || panoramaReady;
+  const backLabel = sections.find(({ id }) => id === section)?.label ?? 'Explore';
+  const sceneType = asset ? sceneLabel(asset) : isPanorama ? '360° photo' : 'Scene';
+  const hint = isPanorama ? 'Drag to look around' : asset?.depth_camera && !isMesh ? 'Drag to lean' : 'Drag to rotate';
 
   return (
-    <div className={`postcard-shell ${scene ? 'viewer-viewport postcard-immersive' : ''}`}>
-      <input ref={panoramaInput} type="file" hidden accept={isIOSLike() ? undefined : '.exr,.hdr,image/jpeg,image/png,image/webp'}
+    <div className={`postcard-shell ${scene ? 'viewer-viewport postcard-immersive' : ''}`}
+      data-controls-hidden={controlsHidden || undefined}>
+      <input ref={panoramaInput} type="file" hidden aria-label="360° photo file"
+        accept={isIOSLike() ? undefined : '.exr,.hdr,image/jpeg,image/png,image/webp'}
         onChange={(event) => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = '';
@@ -376,7 +442,7 @@ function App() {
 
       <div hidden={Boolean(scene)}>
         <header className="postcard-site-header">
-          <button className="postcard-brand" onClick={() => setSection('explore')}>
+          <button className="postcard-brand" onClick={() => choose('explore')}>
             <span aria-hidden="true" className="postcard-brand-mark"><Compass size={21} /></span>
             Photo Time Machine
           </button>
@@ -398,19 +464,37 @@ function App() {
             onDemo={(entry) => openScene({ type: 'demo', demo: entry })}
             onAsset={(entry) => openScene({ type: 'asset', id: entry.asset_id })}
             onConnect={() => setDialog('connect')} onCreate={() => choose('create')} onMemory={() => choose('memory')}
+            onOpenPanorama={pickPanorama}
             onRetry={() => setRefresh((value) => value + 1)} /> : (
             <section className="postcard-workspace">
               {section === 'create' && <>
                 <h2>Make a scene</h2>
                 <div className="postcard-create-options">
-                  <button aria-pressed={intent === 'scene'} onClick={() => beginCreate('scene')}><strong>Make a depth photo</strong><span>Give a picture or clip a sense of depth.</span></button>
-                  <button onClick={() => panoramaInput.current?.click()}><strong>Open a 360° photo</strong><span>Look around the whole room or landscape.</span></button>
-                  <button aria-pressed={intent === 'object'} onClick={() => beginCreate('object')}><strong>Make an AR object</strong><span>Reconstruct an object to place in your room.</span></button>
+                  <button aria-pressed={connected ? intent === 'scene' : undefined} onClick={() => beginCreate('scene')}>
+                    <Image aria-hidden="true" /><strong>Make a depth photo</strong>
+                    <span>Use your Hub to add depth to a photo or clip.</span>
+                  </button>
+                  <button onClick={pickPanorama}>
+                    <Globe aria-hidden="true" /><strong>Open a 360° photo</strong>
+                    <span>View a 2:1 panorama on this device. No Hub needed.</span>
+                  </button>
+                  <button aria-pressed={connected ? intent === 'object' : undefined} onClick={() => beginCreate('object')}>
+                    <Box aria-hidden="true" /><strong>Make an AR object</strong>
+                    <span>Use your Hub to build an object you can place in your room.</span>
+                  </button>
                 </div>
-                {connected && <div id="postcard-create-form"><CreatePanel key={`${server}:${intent}`} initialIntent={intent} onCreated={openCreated} onJobQueued={onQueued} /></div>}
+                {connected && <div id="postcard-create-form"><CreatePanel key={`${connection}:${intent}`} initialIntent={intent} onCreated={openCreated} onJobQueued={onQueued} /></div>}
               </>}
-              {section === 'memory' && <><h2>From Memory</h2><MemoryPicker key={server} onCreated={openCreated} onJobQueued={onQueued} /></>}
-              {section === 'activity' && <><h2>Activity</h2><PostcardActivity key={server} seed={draftJob} onOpen={openCreated} /></>}
+              {(section === 'memory' || section === 'activity') && <>
+                <h2>{section === 'memory' ? 'From Memory' : 'Activity'}</h2>
+                {!connected ? <div className="postcard-form">
+                  <p role="status">{wrongHub ? 'This memory belongs to a different Hub. Connect to ' + window.location.host + ' to continue.' :
+                    eventId ? 'Connect to this Hub to review the selected photo.' : 'Your Hub session ended. Reconnect to continue.'}</p>
+                  <button className="postcard-primary" onClick={() => choose(section)}>Reconnect Hub</button>
+                </div> : section === 'memory'
+                  ? <MemoryPicker key={`${connection}:${eventId || ''}`} eventId={eventId} onBrowse={clearIncoming} onCreated={openCreated} onJobQueued={onQueued} />
+                  : <PostcardActivity key={connection} seed={draftJob?.connection === connection ? draftJob.job : undefined} onOpen={openCreated} />}
+              </>}
             </section>
           )}
         </main>
@@ -420,7 +504,7 @@ function App() {
         <div className="postcard-scene-media">
           {cover && <img className="postcard-scene-cover" src={cover} alt="" />}
           <Suspense fallback={<p className="postcard-scene-state" role="status">Opening scene…</p>}>
-            {isPanorama && activeFile && <PanoramaViewer key={viewerKey} file={activeFile}
+            {isPanorama && activeFile && <PanoramaViewer key={viewerKey} file={activeFile} title={title} onChooseFile={pickPanorama}
               opening={savedCard?.opening} controlsRef={controls} tracking={tracking && allowTracking ? head.headPosition : null} onReady={setPanoramaReady} />}
             {isMesh && activeUrl && <MeshViewer key={viewerKey} className="h-full w-full" src={activeUrl}
               alt={`${title}. Drag to rotate, scroll or pinch to zoom.`} poster={cover}
@@ -428,60 +512,106 @@ function App() {
               sceneViewerAsset={!grant && canMesh && assetId ? sceneViewerAsset(assetId, !asset?.private) : undefined}
               relief={asset?.kind === 'splat'} />}
             {!isPanorama && !isMesh && activeFile && <SplatViewer key={viewerKey} className="h-full w-full" file={activeFile}
-              opening={savedCard?.opening} sceneControlsRef={controls} frontFacing={canMesh}
+              opening={savedCard?.opening} sceneControlsRef={controls} frontFacing={canMesh || Boolean(asset?.depth_camera)}
+              depthCamera={asset?.depth_camera}
+              onHeadsetAvailable={setDepthHeadsetAvailable} onRoomStart={stopCamera}
               hasArAlternative={canMesh} headPosition={tracking && allowTracking ? head.headPosition : null} />}
           </Suspense>
-          {!activeFile && !sceneError && (grant || connected || scene.type !== 'asset')
+          {!activeFile && !sceneError && !needsHub
             && <p className="postcard-scene-state" role="status">Opening scene…</p>}
-          {sceneError && <div className="postcard-scene-state" role="alert"><p>{sceneError}</p>
+          {sceneError && !needsHub && <div className="postcard-scene-state" role="alert"><p>{sceneError}</p>
             <button className="postcard-secondary" onClick={() => { setSceneError(''); setReopen((value) => value + 1); }}>Try again</button></div>}
-          {!connected && !grant && scene.type === 'asset' && <div className="postcard-scene-state">
-            <p>Connect to the Hub that holds this scene.</p><button className="postcard-secondary" onClick={() => setDialog('connect')}>Connect a Hub</button>
+          {needsHub && <div className="postcard-scene-state">
+            <p>{wrongHub ? 'Connect to ' + window.location.host + ' to reopen this memory.' : 'Connect to the Hub that holds this scene.'}</p><button className="postcard-secondary" onClick={() => setDialog('connect')}>Connect a Hub</button>
           </div>}
         </div>
         <TopBar isXREnabled={tracking && allowTracking} setIsXREnabled={setTracking} showHeadTracking={allowTracking}
           showControls={false} showWorkspaceControls={false} setShowControls={() => {}}
+          sceneControlsHidden={controlsHidden} onHideSceneControls={setControlsHidden}
           headPosition={head.headPosition} videoRef={head.videoRef} serverTarget={server}
-          onOpenPanorama={() => panoramaInput.current?.click()} onClosePanorama={isPanorama ? closeScene : undefined} />
-        <button className="postcard-back postcard-secondary" onClick={closeScene}><ArrowLeft size={16} aria-hidden="true" /> Explore</button>
-        <div className="postcard-scene-hud">
+          onOpenPanorama={pickPanorama} onClosePanorama={isPanorama ? closeScene : undefined} />
+        {!controlsHidden && <button className="postcard-back postcard-secondary" onClick={closeScene}>
+          <ArrowLeft size={17} aria-hidden="true" /> {backLabel}
+        </button>}
+        {headsetError && <div className="postcard-scene-state">
+          <p role="alert">{headsetError}</p>
+          <button className="postcard-secondary" onClick={() => setHeadsetError('')}><X size={16} aria-hidden="true" /> Dismiss</button>
+        </div>}
+        <div className="postcard-scene-hud" hidden={controlsHidden}>
           <div className="postcard-scene-info">
-            <span className="postcard-kicker">{asset ? sceneLabel(asset) : '360° photo'}</span>
-            <h1 ref={sceneHeading} tabIndex={-1}>{shareTitle}</h1>
+            <div className="postcard-scene-type">
+              <span className="postcard-kicker">{sceneType}</span>
+              {activeFile && canUseView && <span>{hint}</span>}
+            </div>
+            <div className="postcard-scene-name">
+              <h1 ref={sceneHeading} tabIndex={-1}>{shareTitle}</h1>
+              {activeFile && <button className="postcard-icon" aria-label="Scene details" title="Scene details"
+                onClick={() => setDialog('details')}><Info size={19} aria-hidden="true" /></button>}
+            </div>
             {story && <p>{story}</p>}
-            {demo && <a className="postcard-credit" href={demo.creditUrl} target="_blank" rel="noreferrer">{demo.credit}</a>}
+            {asset?.source_origin === 'memory' && !grant && !asset.memory_id && !headset &&
+              <span role="status">Saved on your Hub. Memory could not confirm a copy.</span>}
+            {returnUrl && !headset && <a href={returnUrl} className="postcard-link postcard-return" rel="noreferrer">
+              View in Memory <ArrowRight size={16} aria-hidden="true" />
+            </a>}
           </div>
           <div className="postcard-scene-actions">
-            {activeFile && !sceneError && (asset || demo || isPanorama) && <>
-              {isPanorama && panoramaReady && headsetSupported && (
-                <button className="postcard-secondary" disabled={startingHeadset} onClick={() => {
+            {activeFile && !sceneError && <>
+              {(canEnterHeadset || headset) && (
+                <button className="postcard-primary postcard-headset" disabled={startingHeadset} onClick={() => {
                   if (headset) void headset.end();
                   else void openHeadset();
                 }}>
-                  <Glasses size={17} aria-hidden="true" />
+                  <Glasses size={20} aria-hidden="true" />
                   {headset ? 'Exit headset view' : startingHeadset ? 'Opening headset…' : 'Enter headset view'}
                 </button>
               )}
-              {headsetError && <p className="postcard-headset-error" role="alert">{headsetError}</p>}
-              <button className="postcard-secondary" onClick={() => { setTracking(false); controls.current?.reset(); }}><RotateCcw size={16} aria-hidden="true" /> Reset view</button>
-              {!grant && <button className="postcard-secondary" onClick={beginSave}><Bookmark size={16} aria-hidden="true" /> {savedCard ? 'Edit postcard' : 'Save postcard'}</button>}
-              {!grant && (asset || demoUrl) && <button className="postcard-secondary" onClick={() => setDialog('share')}><Share2 size={16} aria-hidden="true" /> Share</button>}
-              {isMesh && asset?.kind === 'splat' && !requestedAr &&
-                <button className="postcard-secondary" onClick={() => { setSceneError(''); setMeshMode(false); }}>Open depth view</button>}
-              {showArAction && <button ref={arToggleRef} className="postcard-secondary" onClick={() => {
-                if (placementLabel === 'Place in your room' || grant) { setTracking(false); setSceneError(''); setMeshMode(true); }
-                else setDialog('ar');
-              }}><Smartphone size={16} aria-hidden="true" /> {placementLabel}</button>}
-              <button className="postcard-primary" onClick={nextScene}>Next scene <ArrowRight size={17} aria-hidden="true" /></button>
+              {!headset && !startingHeadset && <>
+                {canUseView && <button className="postcard-secondary" aria-label="Reset view" title="Reset view"
+                  onClick={() => { setTracking(false); controls.current?.reset(); }}>
+                  <RotateCcw size={18} aria-hidden="true" /><span>Reset view</span>
+                </button>}
+                {!grant && canUseView && <button className="postcard-secondary" onClick={beginSave}
+                  aria-label={savedCard ? 'Edit postcard' : 'Save postcard'} title={savedCard ? 'Edit postcard' : 'Save postcard'}>
+                  <Bookmark size={18} aria-hidden="true" /><span>{savedCard ? 'Edit postcard' : 'Save postcard'}</span>
+                </button>}
+                {!grant && (asset || demoUrl) && <button className="postcard-secondary" aria-label="Share" title="Share" onClick={() => setDialog('share')}>
+                  <Share2 size={18} aria-hidden="true" /><span>Share</span>
+                </button>}
+                {isMesh && asset?.kind === 'splat' && !requestedAr &&
+                  <button className="postcard-secondary" onClick={() => { setSceneError(''); setMeshMode(false); }}>Open depth view</button>}
+                {showArAction && <button className="postcard-secondary" onClick={() => {
+                  if (placementLabel === 'Place in your room' || grant) { setTracking(false); setSceneError(''); setMeshMode(true); }
+                  else setDialog('ar');
+                }}><Smartphone size={16} aria-hidden="true" /> {placementLabel}</button>}
+                <button className={canEnterHeadset ? 'postcard-secondary' : 'postcard-primary'} onClick={nextScene}>
+                  Next scene <ArrowRight size={17} aria-hidden="true" />
+                </button>
+              </>}
             </>}
           </div>
         </div>
-      {isMesh && canMesh && activeUrl && !grant && <a className="postcard-download" href={activeUrl} download={`${title}.glb`}>Download GLB</a>}
       </>}
       {notice && <p className="postcard-toast" role="status" onAnimationEnd={() => setNotice('')}>{notice}</p>}
 
-      {dialog === 'connect' && <PostcardDialog title="Connect a Companion Hub" onClose={() => { setDialog(null); setPendingAction(null); }}>
-        <ServerSetup onConnected={onConnected} sharedLink={Boolean(assetId && !grant)} />
+      {dialog === 'details' && <PostcardDialog title="Scene details" onClose={() => setDialog(null)}>
+        <div className="postcard-form">
+          <h3 className="postcard-share-title">{title}</h3>
+          {story && <p>{story}</p>}
+          <p className="postcard-muted">{isPanorama
+            ? 'Drag or use the arrow keys to look around. Press Home to reset the view.'
+            : 'Drag to rotate. Pinch or scroll to zoom.'}</p>
+          {allowTracking && <p className="postcard-muted">Magic Window uses your front camera to move the view as you lean. Camera video stays on this device.</p>}
+          {canEnterHeadset && <p className="postcard-muted">In headset view, select the photo to bring the controls in front of you.</p>}
+          {demo && <a className="postcard-link" href={demo.creditUrl} target="_blank" rel="noreferrer">{demo.credit}</a>}
+          {isMesh && canMesh && activeUrl && !grant && <a className="postcard-secondary" href={activeUrl} download={`${title}.glb`}>
+            <Download size={17} aria-hidden="true" /> Download GLB
+          </a>}
+        </div>
+      </PostcardDialog>}
+      {dialog === 'connect' && <PostcardDialog title={connected ? 'Connected Hub' : 'Connect a Companion Hub'} onClose={() => { setDialog(null); setPendingAction(null); }}>
+        {server ? <div className="postcard-setup"><ServerPanel target={server} onClose={() => setDialog(null)} /></div>
+          : <ServerSetup onConnected={onConnected} sharedLink={Boolean(assetId && !grant)} />}
       </PostcardDialog>}
       {dialog === 'save' && <EditPostcard initial={savedCard || { title, story, opening: DEFAULT_VIEW }}
         hasView={Boolean(activeFile)} onSave={save} onClose={() => setDialog(null)} />}

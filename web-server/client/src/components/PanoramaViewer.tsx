@@ -5,10 +5,13 @@ import type { SceneView } from '../api';
 import { captureSceneCover, DEFAULT_VIEW, SceneControls } from '../postcards';
 import type { HeadTracking } from '../hooks/useHeadTracking';
 import { computeOffAxisFrustum, makeOffAxisProjection, mapHeadPoseToEye } from '../utils/magicWindow';
+import { loadTexture } from '../utils/panoramaTexture';
 import { createPanoramaHeadset } from '../utils/panoramaHeadset';
 
 interface Props {
   file: File;
+  title: string;
+  onChooseFile: () => void;
   tracking: HeadTracking | null;
   onReady: (ready: boolean) => void;
   opening?: SceneView;
@@ -17,15 +20,6 @@ interface Props {
 
 type ViewState = { status: 'loading' } | { status: 'ready' } | { status: 'error'; message: string };
 type Look = { yaw: number; pitch: number };
-type HdrImage = {
-  width: number;
-  height: number;
-  data: Uint16Array | Float32Array;
-  type: THREE.TextureDataType;
-  format: THREE.PixelFormat;
-  colorSpace: string;
-  flipY: boolean;
-};
 
 const MAX_PITCH = Math.PI / 2 - 0.002;
 const LOOK_STEP = Math.PI / 12;
@@ -36,54 +30,6 @@ const FAR = 10;
 function pan(look: Look, yaw: number, pitch: number) {
   look.yaw = THREE.MathUtils.euclideanModulo(look.yaw + yaw + Math.PI, Math.PI * 2) - Math.PI;
   look.pitch = THREE.MathUtils.clamp(look.pitch + pitch, -MAX_PITCH, MAX_PITCH);
-}
-
-function decodeHdr(file: File, signal: AbortSignal): Promise<HdrImage> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('../utils/panoramaDecode.worker.ts', import.meta.url));
-    const stop = () => {
-      worker.terminate();
-      signal.removeEventListener('abort', abort);
-    };
-    const abort = () => {
-      stop();
-      reject(new DOMException('360° photo load stopped', 'AbortError'));
-    };
-    signal.addEventListener('abort', abort, { once: true });
-    worker.onmessage = ({ data }: MessageEvent<HdrImage | null>) => {
-      stop();
-      if (data) resolve(data);
-      else reject(new Error('Could not decode the HDR panorama'));
-    };
-    worker.onerror = (error) => {
-      stop();
-      reject(error);
-    };
-    worker.postMessage(file);
-  });
-}
-
-async function loadTexture(file: File, signal: AbortSignal) {
-  if (/\.(exr|hdr)$/i.test(file.name)) {
-    const image = await decodeHdr(file, signal);
-    const texture = new THREE.DataTexture(
-      image.data, image.width, image.height, image.format, image.type,
-    );
-    texture.colorSpace = image.colorSpace;
-    texture.flipY = image.flipY;
-    texture.minFilter = texture.magFilter = THREE.LinearFilter;
-    texture.needsUpdate = true;
-    return { texture, hdr: true };
-  }
-
-  const url = URL.createObjectURL(file);
-  try {
-    const texture = await new THREE.TextureLoader().loadAsync(url);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    return { texture, hdr: false };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
 }
 
 function hdrExposure(texture: THREE.Texture): number {
@@ -103,7 +49,7 @@ function hdrExposure(texture: THREE.Texture): number {
   return THREE.MathUtils.clamp(0.85 / reference, 0.005, 64);
 }
 
-export default function PanoramaViewer({ file, tracking, onReady, opening, controlsRef }: Props) {
+export default function PanoramaViewer({ file, title, onChooseFile, tracking, onReady, opening, controlsRef }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const start = useRef(opening ?? DEFAULT_VIEW);
   const look = useRef<Look>({ ...start.current });
@@ -210,6 +156,7 @@ export default function PanoramaViewer({ file, tracking, onReady, opening, contr
 
     if (controlsRef) controlsRef.current = {
       readView: () => ({ ...look.current, zoom: 1 }),
+      focus: () => element.focus({ preventScroll: true }),
       reset: () => { look.current = { ...start.current }; requestDraw(); },
       enterHeadset: () => headset.start(start.current.yaw),
       cover: () => {
@@ -288,7 +235,7 @@ export default function PanoramaViewer({ file, tracking, onReady, opening, contr
         ref={host}
         tabIndex={view.status === 'ready' ? 0 : -1}
         role="region"
-        aria-label="360° panorama. Drag or use the arrow keys to look around."
+        aria-label={`${title}. 360° panorama. Drag or use the arrow keys to look around. Press Home to reset.`}
         className="absolute inset-0 touch-none select-none cursor-grab focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-200 active:cursor-grabbing"
         onPointerDown={(event) => {
           if (view.status !== 'ready' || !event.isPrimary || event.button !== 0) return;
@@ -325,10 +272,9 @@ export default function PanoramaViewer({ file, tracking, onReady, opening, contr
         </p>
       )}
       {view.status === 'error' && (
-        <div className="absolute inset-0 grid place-items-center p-6">
-          <p role="alert" className="max-w-sm rounded-lg border border-gray-700 bg-ground p-4 text-sm text-red-200">
-            {view.message}
-          </p>
+        <div className="postcard-scene-state">
+          <p role="alert">{view.message}</p>
+          <button type="button" className="postcard-secondary" onClick={onChooseFile}>Choose another 360° photo</button>
         </div>
       )}
       {view.status === 'ready' && !controlsRef && (

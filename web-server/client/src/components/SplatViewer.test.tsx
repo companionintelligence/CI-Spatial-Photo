@@ -1,6 +1,7 @@
 import React from 'react';
+import type { SceneControls } from '../postcards';
 import '@testing-library/jest-dom';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, queryHelpers, render, screen, waitFor } from '@testing-library/react';
 
 /**
  * What this file can and cannot check.
@@ -33,6 +34,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
   projection matrix during mount, and swapping those for stubs would test the
   stubs. Only the one class that needs a GPU is faked.
 */
+const mockResizeDuringXR = jest.fn();
 jest.mock('three', () => {
   const actual = jest.requireActual('three');
 
@@ -57,7 +59,7 @@ jest.mock('three', () => {
       }
     }
     /**
-     * Enough of `WebXRManager` for the mount path. Nothing here ever presents:
+     * Match Three's listener ordering when the viewer exits a session.
      * `setAnimationLoop` deliberately stores the callback and never calls it,
      * so no frame runs and the assertions below see a static DOM instead of
      * racing a render loop.
@@ -69,14 +71,17 @@ jest.mock('three', () => {
       getReferenceSpace: () => null,
       getSession: () => null,
       setReferenceSpaceType: jest.fn(),
-      setSession: jest.fn(async () => undefined),
+      setSession: jest.fn(async (session: EventTarget) => {
+        this.xr.isPresenting = true;
+        session.addEventListener('end', () => { this.xr.isPresenting = false; });
+      }),
     };
     animationLoop: unknown = null;
-    setPixelRatio() {}
+    setPixelRatio() { if (this.xr.isPresenting) mockResizeDuringXR(); }
     getPixelRatio() {
       return 1;
     }
-    setSize() {}
+    setSize() { if (this.xr.isPresenting) mockResizeDuringXR(); }
     setClearAlpha() {}
     getClearAlpha() {
       return 1;
@@ -207,9 +212,7 @@ afterEach(() => {
  */
 const renderLoaded = async () => {
   const view = render(<SplatViewer file={fakeSplat} className="w-full h-full" />);
-  await waitFor(() =>
-    expect(document.querySelector('[data-splat-status="ready"]')).toBeInTheDocument(),
-  );
+  await screen.findByText(/Loaded \d+ splats/, { selector: '[data-splat-status="ready"] > div' });
   // One more turn of the microtask queue, so the capability probe — which was
   // started on mount and resolves independently of the asset — has settled
   // before anything asserts that it rendered nothing.
@@ -219,9 +222,38 @@ const renderLoaded = async () => {
   return view;
 };
 
-const arButton = () => document.querySelector('button[title="View in AR"]');
+const arButton = () => screen.queryByTitle('View in AR');
 
 describe('SplatViewer AR entry', () => {
+  it('opens a generated depth photo on a VR-only device without requesting a room hit test', async () => {
+    setXrSupport(['immersive-vr']);
+    const context = jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const session = Object.assign(new EventTarget(), {
+      inputSources: [], end: jest.fn(async () => { session.dispatchEvent(new Event('end')); }),
+    });
+    const request = navigator.xr!.requestSession as jest.Mock;
+    request.mockResolvedValue(session);
+    const controls: React.MutableRefObject<SceneControls | null> = { current: null };
+    const available = jest.fn();
+    const view = render(<SplatViewer file={fakeSplat} frontFacing sceneControlsRef={controls}
+      onHeadsetAvailable={available} />);
+    await waitFor(() => expect(available).toHaveBeenCalledWith(true));
+    expect(screen.queryByTitle('View in AR')).toBeNull();
+    await act(async () => {
+      const handle = await controls.current!.enterHeadset!();
+      expect(handle.active).toBe(true);
+      expect(request.mock.calls[0][0]).toBe('immersive-vr');
+      expect(request.mock.calls[0][1]?.requiredFeatures || []).not.toContain('hit-test');
+      await handle.end();
+      expect(handle.active).toBe(false);
+    });
+    expect(session.end).toHaveBeenCalledTimes(1);
+    expect(mockResizeDuringXR).not.toHaveBeenCalled();
+    view.unmount();
+    expect(available).toHaveBeenLastCalledWith(false);
+    context.mockRestore();
+  });
+
   it('renders no AR control at all in a browser without WebXR', async () => {
     await renderLoaded();
 
@@ -267,10 +299,10 @@ describe('SplatViewer AR entry', () => {
 
   it('waits for a memory before offering to put one in the room', async () => {
     setXrSupport(['immersive-ar']);
-    // Inside `act` so the capability probe settles before the assertion: this
-    // is the one case where nothing else in the tree signals that it has.
+    render(<SplatViewer className="w-full h-full" />);
+    // Let the capability probe settle before asserting that the button stays hidden.
     await act(async () => {
-      render(<SplatViewer className="w-full h-full" />);
+      await Promise.resolve();
     });
 
     expect(arButton()).toBeNull();
@@ -278,12 +310,12 @@ describe('SplatViewer AR entry', () => {
 
   it('mounts the DOM overlay root before any session needs it', async () => {
     setXrSupport(['immersive-ar']);
-    await renderLoaded();
+    const view = await renderLoaded();
 
     // `requestSession` reads this element at click time. A root created on
     // demand, or hidden behind the session state, is null at exactly the moment
     // it is needed — and the session then opens with no way out of it.
-    const overlay = document.querySelector('[data-ar-overlay]');
+    const overlay = queryHelpers.queryByAttribute('data-ar-overlay', view.container, '');
     expect(overlay).toBeInTheDocument();
     // Invisible to the mouse until AR starts, or it would eat every orbit drag.
     expect(overlay).toHaveClass('pointer-events-none');

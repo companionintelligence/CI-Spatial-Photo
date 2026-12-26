@@ -2570,9 +2570,11 @@ dependencies = [
 name = "photo-time-machine"
 version = "2.3.0"
 dependencies = [
+ "gtk",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",
+ "webkit2gtk",
 ]
 
 [[package]]

@@ -8,10 +8,11 @@ import secrets
 from datetime import timedelta
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
+from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
@@ -267,15 +268,17 @@ def _readable_asset(
 
 
 @router.get("/assets/{asset_id}")
-def get_asset(access: tuple[Asset, bool] = Depends(_readable_asset)):
+def get_asset(request: Request, access: tuple[Asset, bool] = Depends(_readable_asset)):
     asset, guest = access
-    return _asset_response(asset, guest)
+    return _asset_response(asset, guest, None if guest else _jobs(request).memory.event_url(asset))
 
 
-def _asset_response(asset: Asset, guest: bool) -> JSONResponse:
+def _asset_response(asset: Asset, guest: bool, memory_url: str | None = None) -> JSONResponse:
     data = asset.model_dump(mode="json")
     if guest:
-        data.update(owner="", source_filenames=[], source_memory_refs=[], memory_id=None, share_url="")
+        data.update(owner="", source_filenames=[], source_memory_refs=[], source_title=None, memory_id=None, share_url="")
+    elif memory_url:
+        data["memory_url"] = memory_url
     return JSONResponse(data, headers={"Cache-Control": "private, no-store"})
 
 
@@ -493,14 +496,43 @@ def get_thumbnail(asset_id: str, request: Request, _: tuple[Asset, bool] = Depen
     return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "private, no-store"})
 
 
+class MemorySelection(BaseModel):
+    event_id: UUID
+
+
+@router.post("/memory/selection")
+async def select_memory_photo(
+    request: Request, selection: MemorySelection, principal: Principal = Depends(require_principal),
+):
+    """Resolve one Portal handoff on the owner's configured Memory, without scanning their timeline."""
+    try:
+        item = await _jobs(request).memory.selected_photo(principal.owner_key, selection.event_id)
+    except (ValueError, KeyError, TypeError, httpx.HTTPError) as exc:
+        raise HTTPException(502, "Unable to read Companion Memory.") from exc
+    if item is None:
+        raise HTTPException(404, "Photo unavailable in this Memory.")
+    return JSONResponse({"media": [item.model_dump(mode="json")], "status": "ready"},
+                        headers={"Cache-Control": "private, no-store"})
+
+
 @router.get("/memory/media")
 async def list_memory_media(
     request: Request,
     type: str = "image",
+    after: Optional[str] = Query(default=None, max_length=2048),
     principal: Principal = Depends(require_principal),
 ):
     """List the user's photos/videos in Companion memory, to turn into splats."""
     if type not in ("image", "video"):
         raise HTTPException(400, "Choose Photos or Videos.")
-    status, media = await _jobs(request).memory.library(principal.owner_key, media_type=type)
-    return {"status": status, "media": [m.model_dump(mode="json") for m in media]}
+    memory = _jobs(request).memory
+    status, media, cursor = await memory.media_page(principal.owner_key, media_type=type, after=after)
+    items = []
+    for item in media:
+        row = item.model_dump(mode="json")
+        # Signed MCP preview paths are relative to Memory, not the Photo viewer.
+        if item.thumbnail_url and item.thumbnail_url.startswith("/"):
+            row["thumbnail_url"] = urljoin(memory.settings.ci_memory_mcp_url, item.thumbnail_url)
+        items.append(row)
+    return JSONResponse({"status": status, "media": items, **({"next_cursor": cursor} if cursor else {})},
+                        headers={"Cache-Control": "private, no-store"})

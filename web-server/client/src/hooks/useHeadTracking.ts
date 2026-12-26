@@ -366,10 +366,24 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
   const controller = controllerRef.current;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [visible, setVisible] = useState(() => !document.hidden);
   if (!controller.retry) controller.retry = () => setAttempt((previous) => previous + 1);
 
   useEffect(() => {
     if (!enabled) return;
+    const syncVisibility = () => {
+      const { status } = controller.getSnapshot();
+      // A failed request needs an explicit retry, even after a tab switch.
+      if (status !== 'denied' && status !== 'unavailable') setVisible(!document.hidden);
+    };
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => document.removeEventListener('visibilitychange', syncVisibility);
+  }, [enabled, controller]);
+
+  // Let cleanup release the actual camera while the page is in the background.
+  useEffect(() => {
+    if (!enabled || !visible || document.hidden) return;
 
     const assets = assetsRef.current as HeadTrackingAssets;
     let delegate = assets.delegate;
@@ -395,7 +409,6 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
       stopped = true;
       cancelAnimationFrame(raf);
       window.clearTimeout(modelTimer);
-      document.removeEventListener('visibilitychange', resumeVideo);
       track?.removeEventListener('ended', onCameraEnded);
       if (video) {
         video.pause();
@@ -422,11 +435,6 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
       } catch {
         fail('unavailable', 'The camera opened but video playback did not start. Try the camera again.');
       }
-    }
-
-    function resumeVideo() {
-      lastFrameAt = performance.now();
-      if (!document.hidden && video?.paused) void playVideo();
     }
 
     const loadModel = async () => {
@@ -541,7 +549,6 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
         video.srcObject = stream;
         document.body.append(video);
         videoRef.current = video;
-        document.addEventListener('visibilitychange', resumeVideo);
         // The frame watchdog covers play() promises that hang without settling.
         void playVideo();
         await loadModel();
@@ -556,7 +563,7 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
       stop();
       controller.reset();
     };
-  }, [enabled, attempt, controller, cameraHFovDeg]);
+  }, [enabled, visible, attempt, controller, cameraHFovDeg]);
 
   return {
     /** The live handle. Stable for the lifetime of the component. */

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import { api, waitForJob, AutoRoutes, EngineCapabilities, EngineModelInfo, Intent, Job } from "../api";
-import { getApiTarget } from "../utils/apiTarget";
+import { getConnectionRevision } from "../utils/apiTarget";
 import { jobStatusLine } from "../jobStatus";
 import {
   chooseAutoEngine,
@@ -194,7 +194,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
 
   const submit = async () => {
     if (!files.length) return;
-    const target = getApiTarget();
+    const connection = getConnectionRevision();
     setBusy(true);
     setError(null);
     setJob(null);
@@ -209,7 +209,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
         // whenever the engine changes, so this cannot carry a stale id.
         model: engine ? model || undefined : undefined,
       });
-      if (getApiTarget() !== target) return;
+      if (getConnectionRevision() !== connection) return;
       if (onJobQueued) {
         onJobQueued(created);
         return;
@@ -228,26 +228,18 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
   const Advanced = onJobQueued ? "details" : "div";
 
   return (
-    <div className="p-4 space-y-2 text-sm sm:space-y-3">
-      {/*
-        `p-4` below `sm` rather than `p-6` everywhere. The panel's scroll area is
-        capped at `max-h-[60vh]`, which on the 360x640 capture phone is 384px,
-        and the Create button plus the running job's status line have to stay
-        inside it — the moment they do not, the panel scrolls and the primary
-        control is half under the fold. Sixteen pixels of dropzone padding is
-        what pays for the engine summary underneath.
-      */}
+    <div className="space-y-3 text-sm">
       <div
-        {...getRootProps()}
+        {...getRootProps({ role: "button", "aria-label": "Choose photos or video" })}
         className={`border-2 border-dashed rounded-lg p-4 sm:p-6 text-center cursor-pointer transition ${
           isDragActive ? "border-primary-400 bg-primary-500/10" : "border-gray-600 hover:border-gray-400"
         }`}
       >
         <input {...getInputProps()} />
         {files.length ? (
-          <p>{files.length} file(s) selected — {files.map((f) => f.name).join(", ").slice(0, 60)}</p>
+          <p role="status">{files.length} file(s) selected · {files.map((f) => f.name).join(", ").slice(0, 60)}</p>
         ) : (
-          <p>Drop an image, a set of images, or a video — or click to browse.</p>
+          <p>Drop an image, a photo set or a video here, or choose files.</p>
         )}
       </div>
 
@@ -426,13 +418,13 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
       <button
         onClick={submit}
         disabled={busy || !files.length || !!blocker}
-        className="w-full py-2 rounded bg-primary-600 text-white hover:bg-primary-700 disabled:bg-primary-900 disabled:text-primary-200 disabled:cursor-not-allowed"
+        className="postcard-primary w-full"
       >
         {busy ? "Processing…" : "Create 3D"}
       </button>
 
       {job && <p className="text-gray-400">{jobStatusLine(job)}</p>}
-      {error && <p className="text-red-400">Error: {error}</p>}
+      {error && <p role="alert" className="postcard-error">{error}</p>}
     </div>
   );
 };

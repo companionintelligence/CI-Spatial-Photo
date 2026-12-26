@@ -100,12 +100,16 @@ class JobManager:
         self._touch(job, status="running", message="preparing input")
         workdir = self._workdir(job_id)
         try:
+            source_title = None
             if job_input.origin == "memory":
                 files: list[Path] = []
                 for index, ref in enumerate(job_input.memory_refs):
-                    files.append(await self.memory.download_media(
-                        ref, workdir / "input" / str(index), owner=job_input.owner
-                    ))
+                    dest = workdir / "input" / str(index)
+                    if len(job_input.memory_refs) == 1 and ref.startswith("memory-event:"):
+                        path, source_title = await self.memory.download_event_with_title(job_input.owner, ref, dest)
+                    else:
+                        path = await self.memory.download_media(ref, dest, owner=job_input.owner)
+                    files.append(path)
                 if not files:
                     raise EngineError("No media could be pulled from Companion memory.")
                 job_input.files = files
@@ -139,10 +143,12 @@ class JobManager:
                 kind=result.kind,
                 engine=engine.name,
                 engine_model=engine_model,
+                depth_camera=result.depth_camera,
                 source_type=job_input.source_type,
                 source_origin=job_input.origin,
                 source_filenames=job_input.original_filenames,
                 source_memory_refs=job_input.memory_refs,
+                source_title=source_title,
                 private=job_input.private_draft,
                 tags=["3d", result.kind, engine.name] + ([engine_model] if engine_model else []),
             )

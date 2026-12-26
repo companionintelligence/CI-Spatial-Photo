@@ -91,6 +91,20 @@ it('connects to one verified server and uses its Portal token for protected API 
   expect(localStorage.getItem('ci_api_base')).toBeNull();
 });
 
+it('refreshes a newly paired Hub without asking for device approval a second time', async () => {
+  const apps: unknown[] = [];
+  const calls = mockRequests(apps);
+  const onConnected = mountConnection();
+  const refresh = await screen.findByRole('button', { name: 'Refresh Hubs' });
+  apps.push(entry);
+  fireEvent.click(refresh);
+  await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1));
+  expect(getApiTarget()).toBe(backend);
+  const requests = calls.mock.calls.map(([url]) => String(url));
+  expect(requests.filter((url) => url.endsWith('/device/code'))).toHaveLength(1);
+  expect(requests.filter((url) => url.endsWith('/portal/apps'))).toHaveLength(2);
+});
+
 it('waits for a choice when multiple Hubs are available', async () => {
   const other = 'https://studio-photo.example.test';
   const calls = mockRequests([entry, { url: other, deviceName: 'Studio Hub', reach: 'public' }]);

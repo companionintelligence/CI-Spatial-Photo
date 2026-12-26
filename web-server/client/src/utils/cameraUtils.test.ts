@@ -1,5 +1,34 @@
 import * as THREE from 'three';
-import { fitDistanceToBox, Vec3Tuple } from './cameraUtils';
+import { depthPhotoFov, depthPhotoOrbit, fitDistanceToBox, Vec3Tuple } from './cameraUtils';
+
+it('slows a short drag when a photo has objects close to the source camera', () => {
+  const source = { distance: 3, aspect: 1.8 };
+  const box = new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 0.5));
+  const shallow = depthPhotoOrbit(source, box);
+  box.max.z = 2.25;
+  const close = depthPhotoOrbit(source, box);
+  expect(close.speed).toBeLessThan(shallow.speed);
+  expect(close.yaw).toBeGreaterThan(close.pitch);
+  const angle = 2 * Math.PI * close.speed * 10 / 720;
+  const foregroundShift = source.distance * angle * 3 / (2 * source.aspect);
+  expect(foregroundShift).toBeGreaterThan(0);
+  expect(foregroundShift).toBeLessThan(0.005);
+});
+
+it.each([360 / 740, 1280 / 720, 740 / 360])('fits a depth photo at viewport aspect %f without shifting its viewpoint', (aspect) => {
+  const source = { aspect: 1.8, distance: 3.1 };
+  const camera = new THREE.PerspectiveCamera(depthPhotoFov(source, aspect), aspect, 0.01, 100);
+  camera.position.z = source.distance;
+  camera.updateMatrixWorld();
+  // Two samples along the same source ray should cover the same pixel at any depth.
+  const far = new THREE.Vector3(source.aspect, 1, 0).project(camera);
+  const near = new THREE.Vector3(source.aspect / 2, 0.5, source.distance / 2).project(camera);
+  expect(near.x).toBeCloseTo(far.x);
+  expect(near.y).toBeCloseTo(far.y);
+  expect(far.x).toBeLessThanOrEqual(0.941);
+  expect(far.y).toBeLessThanOrEqual(0.761);
+  expect(Math.max(far.x / 0.94, far.y / 0.76)).toBeCloseTo(1);
+});
 
 /**
  * These assertions are made against THREE's own projection maths rather than

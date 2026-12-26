@@ -62,6 +62,7 @@ def test_model_ids_are_unique_and_stable():
     # These strings are the public API of the `model` job field; renaming one breaks callers.
     assert {"depth-anything-v2-small", "depth-anything-v2-base", "depth-anything-v2-large",
             "depth-anything-v2-metric-indoor-small", "depth-anything-v2-metric-outdoor-small",
+            "distill-any-depth-small", "zoedepth-nyu-kitti",
             "midas-dpt-hybrid", "midas-dpt-large", "depth-pro", "depth-pro-2-small"} == {
         m.id for m in catalog.IMAGE_MODELS
     }

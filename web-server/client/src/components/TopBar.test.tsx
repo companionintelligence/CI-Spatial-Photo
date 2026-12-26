@@ -95,7 +95,7 @@ const renderBar = (props: Partial<React.ComponentProps<typeof TopBar>> = {}) => 
 describe('TopBar', () => {
   it('keeps the selectors the product-video capture addresses it by', () => {
     renderBar();
-    expect(document.querySelector('button[title="Toggle Controls"]')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Controls' })).toHaveAttribute('title', 'Toggle Controls');
     expect(screen.getByRole('button', { name: 'Magic Window head tracking' })).toHaveAttribute('aria-pressed', 'false');
   });
 
@@ -113,6 +113,12 @@ describe('TopBar', () => {
     expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Expand viewer toolbar' }));
     expect(screen.getByRole('button', { name: 'More' })).toBeVisible();
+  });
+
+  it('keeps camera status on the remaining button when scene controls are hidden', () => {
+    renderBar({ isXREnabled: true, headPosition: noopTracker(), sceneControlsHidden: true, onHideSceneControls: jest.fn() });
+    expect(screen.getByRole('button', { name: 'Show scene controls' }))
+      .toHaveAccessibleDescription('Magic Window camera · Tracking');
   });
 
   it('makes fullscreen optional when the browser supports it', () => {
@@ -136,7 +142,7 @@ describe('TopBar', () => {
   it('shows nothing XR-related until XR is switched on', () => {
     const { rerender } = renderBar({ headPosition: noopTracker() });
     expect(screen.queryByText('Tracking')).toBeNull();
-    expect(document.querySelector('canvas')).toBeNull();
+    expect(screen.queryByTestId('camera-preview')).toBeNull();
 
     rerender(
       <TopBar
@@ -149,6 +155,7 @@ describe('TopBar', () => {
       />,
     );
     expect(screen.getByText('Tracking')).toBeInTheDocument();
+    expect(screen.getByTestId('camera-preview')).toBeVisible();
   });
 
   it('names the failure instead of leaving a green button that does nothing', () => {
@@ -157,7 +164,7 @@ describe('TopBar', () => {
       headPosition: noopTracker({ status: 'denied', message: 'Camera access was blocked.' }),
     });
     expect(screen.getByText('Camera blocked')).toBeInTheDocument();
-    expect(document.querySelector('canvas')).toBeNull();
+    expect(screen.queryByTestId('camera-preview')).toBeNull();
     expect(screen.getByRole('alert')).toHaveTextContent('Camera access was blocked.');
     // Recentring against a pose that does not exist would silently zero the
     // calibration, so it is unavailable until there is a face.

@@ -113,6 +113,51 @@ async def test_media_listing_uses_memory_graphql_tool_and_filters_mime_type():
     assert all(tool == "query_contents" for tool, _ in seen)
 
 
+async def test_older_graphql_photo_resolves_by_event_id_with_a_fresh_signed_url(monkeypatch, tmp_path):
+    import json
+
+    client = MemoryClient(_settings(ci_memory_graphql_url="https://memory.test/graphql",
+                                    ci_memory_token="test", ci_memory_owner="alice"))
+    observed = []
+
+    def answer(request):
+        assert request.headers["Authorization"] == "Bearer test"
+        assert request.url.host == "memory.test"
+        if request.method == "GET":
+            assert request.url.path == "/media/photo.jpg"
+            return httpx.Response(200, content=b"picture")
+        body = json.loads(request.content)
+        observed.append(body["variables"])
+        if "PhotoSource" in body["query"]:
+            return httpx.Response(200, json={"data": {"event": {
+                "id": "old", "mediaUrl": "/media/photo.jpg?fresh=1", "mediaContentType": "image/jpeg",
+            }}})
+        older = body["variables"]["after"] is not None
+        return httpx.Response(200, json={"data": {"search": {
+            "edges": [{"node": {
+                "id": "old" if older else "new", "mediaUrl": "/short-lived", "mediaContentType": "image/jpeg",
+            }}],
+            "pageInfo": {"hasNextPage": True, "endCursor": "opaque+/="},
+        }}})
+
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr("app.memory.httpx.AsyncClient",
+                        lambda **kw: client_type(**kw, transport=httpx.MockTransport(answer)))
+    assert await client.media_page("other") == ("disconnected", [], None)
+    with pytest.raises(ValueError, match="not connected"):
+        await client.download_event("other", "memory-event:old", tmp_path)
+    assert not observed
+    _, first, cursor = await client.media_page("alice", limit=1)
+    assert first[0].ref == "memory-event:new" and cursor == "opaque+/="
+    _, second, cursor = await client.media_page("alice", limit=1, after=cursor)
+    assert second[0].ref == "memory-event:old" and cursor is None
+    dest = await client.download_event("alice", second[0].ref, tmp_path)
+    assert dest.read_bytes() == b"picture"
+    assert observed == [{"after": None, "first": 1}, {"after": "opaque+/=", "first": 1}, {"id": "old"}]
+    with pytest.raises(ValueError, match="no longer available"):
+        await client.download_event("alice", "memory-event:wrong", tmp_path)
+
+
 async def test_other_photo_accounts_cannot_use_static_memory_key():
     client = MemoryClient(_settings(
         auth_disabled=False, ci_memory_mcp_url="https://memory.test/mcp",
@@ -332,3 +377,69 @@ def test_healthz_stays_open_when_auth_is_on(auth_on):
     """Probes have no token, and a health check behind auth reports a healthy server as down."""
     assert auth_on.get("/healthz").status_code == 200
     assert auth_on.head("/healthz").status_code == 200
+
+
+async def test_portal_selection_is_an_owner_scoped_event_and_does_not_search(monkeypatch, tmp_path):
+    from uuid import uuid4
+
+    source = uuid4()
+    gid = base64.b64encode(f"event:{source}".encode()).decode()
+    client = MemoryClient(_settings(ci_memory_graphql_url="https://memory.test/api/graphql",
+                                    ci_memory_token="local-only", ci_memory_owner="alice"))
+    calls = []
+
+    def answer(request):
+        import json
+
+        calls.append(request.url.path)
+        assert request.headers["Authorization"] == "Bearer local-only"
+        if request.method == "GET":
+            assert str(request.url) == "https://memory.test/static/files/raw?X-Amz-Signature=a%2Bb"
+            return httpx.Response(200, content=b"picture")
+        body = json.loads(request.content)
+        assert body["variables"] == {"id": gid}
+        return httpx.Response(200, json={"data": {"event": {
+            "id": gid, "mediaContentType": "image/jpeg", "title": "Dinner",
+            "previewUrl": "/files/thumb?X-Amz-Signature=preview",
+            "mediaUrl": "/files/raw?X-Amz-Signature=a%2Bb",
+        }}})
+
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr("app.memory.httpx.AsyncClient", lambda **kw: client_type(
+        **kw, transport=httpx.MockTransport(answer)
+    ))
+    assert await client.selected_photo("bob", source) is None
+    assert calls == []
+    selection = await client.selected_photo("alice", source)
+    assert selection.ref == f"memory-event:{gid}"
+    assert selection.thumbnail_url == "https://memory.test/static/files/thumb?X-Amz-Signature=preview"
+    dest, title = await client.download_event_with_title("alice", selection.ref, tmp_path)
+    assert title == "Dinner" and dest.name == "raw"
+    assert dest.read_bytes() == b"picture"
+    assert calls == ["/api/graphql", "/api/graphql", "/static/files/raw"]
+    assert client._memory_url("/static/files/raw?X-Amz-Signature=x") == "https://memory.test/static/files/raw?X-Amz-Signature=x"
+    with pytest.raises(ValueError):
+        client._memory_url("//other.test/photo?X-Amz-Signature=secret")
+
+
+def test_return_link_uses_owner_memory_and_never_a_share_capability():
+    from uuid import uuid4
+    from app.routes import _asset_response
+
+    event_id = uuid4()
+    gid = base64.b64encode(f"event:{event_id}".encode()).decode()
+    client = MemoryClient(_settings(ci_memory_graphql_url="http://api:3000/graphql",
+                                    ci_memory_web_origin="https://memory.test", ci_memory_token="test",
+                                    ci_memory_owner="alice"))
+    scene = Asset(asset_id="a_test", kind="splat", engine="depth-image", source_type="image",
+                  owner="alice", memory_id=gid)
+    url = client.event_url(scene)
+    assert url == f"https://memory.test/events/{event_id}"
+    assert url.encode() in _asset_response(scene, False, url).body
+    guest = _asset_response(scene, True, url).body
+    assert b"memory_url" not in guest and gid.encode() not in guest
+    scene.owner = "bob"
+    assert client.event_url(scene) is None
+    scene.owner = "alice"
+    scene.memory_id = base64.b64encode(b"content:../../admin").decode()
+    assert client.event_url(scene) is None

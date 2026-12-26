@@ -86,12 +86,20 @@ class EngineCapabilities(BaseModel):
     default_model: Optional[str] = None
 
 
+class DepthCamera(BaseModel):
+    """Original viewpoint in the normalized cloud, looking from (0, 0, distance) at the origin."""
+
+    aspect: float = Field(gt=0, allow_inf_nan=False)
+    distance: float = Field(gt=0, allow_inf_nan=False)
+
+
 class EngineResult(BaseModel):
     """What an engine returns to the job manager for persistence."""
 
     kind: AssetKind
     master_path: Path
     master_format: str
+    depth_camera: Optional[DepthCamera] = None
     extra_files: dict[str, Path] = Field(default_factory=dict)
     thumbnail_path: Optional[Path] = None
     temporal: bool = False
@@ -118,10 +126,12 @@ class Asset(BaseModel):
     # depth-image" is not reproducible information — the small and large Depth Anything
     # checkpoints produce visibly different geometry from the same photo.
     engine_model: Optional[str] = None
+    depth_camera: Optional[DepthCamera] = None
     source_type: SourceType
     source_origin: SourceOrigin = "upload"
     source_filenames: list[str] = Field(default_factory=list)
     source_memory_refs: list[str] = Field(default_factory=list)
+    source_title: Optional[str] = None
     temporal: bool = False
     formats: dict[str, str] = Field(default_factory=dict)  # e.g. {"ply": "master.ply", "spz": "..."}
     thumbnail: Optional[str] = None

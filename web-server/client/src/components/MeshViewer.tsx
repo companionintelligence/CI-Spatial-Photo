@@ -181,7 +181,7 @@ const MeshViewer: React.FC<MeshViewerProps> = ({
           {arBusy ? "Preparing AR…" : "Place in your room"}
         </button>
       )}
-      {arError && <p role="alert" className="absolute bottom-20 right-4 max-w-xs rounded bg-ground px-3 py-2 text-sm text-red-300">{arError}</p>}
+      {arError && <p role="alert" className="postcard-ar-error absolute bottom-20 right-4 max-w-xs rounded bg-ground px-3 py-2 text-sm text-red-300">{arError}</p>}
       {canAdjustFacing && (
         <label className="postcard-ar-facing absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] left-[max(1rem,env(safe-area-inset-left,0px))] flex items-center gap-2 rounded border border-gray-600 bg-ground px-2 py-1.5 text-xs text-white">
           AR facing

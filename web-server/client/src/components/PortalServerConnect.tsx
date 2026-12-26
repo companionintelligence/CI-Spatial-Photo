@@ -6,6 +6,7 @@ import {
   findPortalBackends,
   PortalBackend,
   PortalBackends,
+  PortalEndpoint,
   PortalGrant,
   PortalSignIn,
   startPortalSignIn,
@@ -33,6 +34,7 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
   const [stage, setStage] = useState<Stage>({ type: 'starting' });
   const attemptRef = useRef<AbortController | null>(null);
   const grantRef = useRef<PortalGrant | null>(null);
+  const endpointRef = useRef<PortalEndpoint | null>(null);
 
   useEffect(() => () => {
     attemptRef.current?.abort();
@@ -80,6 +82,21 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
     }
   };
 
+  const discover = async (grant: PortalGrant, endpoint: PortalEndpoint, attempt: AbortController) => {
+    setStage({ type: 'finding' });
+    try {
+      const results = await findPortalBackends(grant.accessToken, attempt.signal, endpoint);
+      if (attempt.signal.aborted) return;
+      if (results.servers.length === 1) await connect(results.servers[0], results, attempt);
+      else setStage({ type: 'servers', results });
+    } catch {
+      if (!attempt.signal.aborted) setStage({
+        type: 'servers', results: { servers: [], localOnly: 0 },
+        error: 'CI Portal could not list your Hubs. Refresh the list or sign in again.',
+      });
+    }
+  };
+
   const start = async () => {
     attemptRef.current?.abort();
     grantRef.current = null;
@@ -94,11 +111,8 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
       const grant = await waitForPortalApproval(signIn, attempt.signal);
       if (attempt.signal.aborted) return;
       grantRef.current = grant;
-      setStage({ type: 'finding' });
-      const results = await findPortalBackends(grant.accessToken, attempt.signal, signIn.endpoint);
-      if (attempt.signal.aborted) return;
-      if (results.servers.length === 1) await connect(results.servers[0], results, attempt);
-      else setStage({ type: 'servers', results });
+      endpointRef.current = signIn.endpoint;
+      await discover(grant, signIn.endpoint, attempt);
     } catch (error) {
       if (!attempt.signal.aborted) {
         setStage({ type: 'error', message: error instanceof TypeError
@@ -163,7 +177,7 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
           {stage.results.localOnly > 0 && (
             <p className="text-xs text-gray-300">Some installs are set to This machine only. Enter an address you can reach from here.</p>
           )}
-          {stage.results.servers.length === 0 && !stage.results.localOnly && (
+          {stage.results.servers.length === 0 && !stage.results.localOnly && !stage.error && (
             <p className="text-xs text-gray-300">CI Portal found no Photo Time Machine installs on your paired Hubs.</p>
           )}
           {stage.error && <p role="alert" className="text-sm text-amber-200">{stage.error}</p>}
@@ -181,10 +195,22 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
               <Server size={16} className="shrink-0 text-primary-300" aria-hidden="true" />
               <span className="min-w-0">
                 <span className="block break-words font-medium">{server.name}</span>
-                <span className="block break-all text-xs text-gray-400">{new URL(server.url).host}</span>
+                <span className="block break-all text-xs text-gray-400">
+                  {new URL(server.url).host}{server.reach === 'tailnet' && ' · Private VPN'}
+                </span>
               </span>
             </button>
           ))}
+          {!stage.connecting && <div className="postcard-row-actions">
+            <button type="button" className="postcard-secondary" onClick={() => {
+              const grant = grantRef.current;
+              const endpoint = endpointRef.current;
+              const attempt = attemptRef.current;
+              if (!grant || !endpoint || !attempt || grant.expiresAt <= Date.now()) void start();
+              else void discover(grant, endpoint, attempt);
+            }}>Refresh Hubs</button>
+            <button type="button" className={TEXT_BUTTON} onClick={start}>Sign in again</button>
+          </div>}
         </>
       )}
       <button type="button" onClick={cancel} className={TEXT_BUTTON}>Enter a server address instead</button>
