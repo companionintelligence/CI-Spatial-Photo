@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Eye, Settings, X, Crosshair, Server, ChevronLeft, ChevronRight, Maximize, Minimize, Ellipsis, Globe } from 'lucide-react';
+import { Eye, Settings, X, Crosshair, Server, ChevronLeft, PanelTopClose, PanelTopOpen, Maximize, Minimize, Ellipsis, Globe } from 'lucide-react';
 import { ServerPanel } from './ServerPicker';
 import { SiteMenuLinks } from './SiteLinks';
 import {
@@ -51,6 +51,8 @@ interface TopBarProps {
   serverTarget?: string | null;
   onOpenPanorama?: () => void;
   onClosePanorama?: () => void;
+  sceneControlsHidden?: boolean;
+  onHideSceneControls?: (hidden: boolean) => void;
 }
 
 /**
@@ -96,10 +98,17 @@ const TopBar: React.FC<TopBarProps> = ({
   serverTarget = null,
   onOpenPanorama,
   onClosePanorama,
+  sceneControlsHidden,
+  onHideSceneControls,
 }) => {
   const toolbarRef = useRef<HTMLElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  const [toolbarCollapsed, setToolbarCollapsed] = useState(false);
+  const collapsed = sceneControlsHidden ?? toolbarCollapsed;
+  const setCollapsed = onHideSceneControls ?? setToolbarCollapsed;
+  const collapseLabel = onHideSceneControls
+    ? (collapsed ? 'Show scene controls' : 'Hide scene controls')
+    : (collapsed ? 'Expand viewer toolbar' : 'Collapse viewer toolbar');
   const [panel, setPanel] = useState<Panel | null>('tracking');
   const [fullscreen, setFullscreen] = useState(() => Boolean(document.fullscreenElement));
   const [offerFullscreen, setOfferFullscreen] = useState(true);
@@ -136,16 +145,29 @@ const TopBar: React.FC<TopBarProps> = ({
       ? 'starting'
       : snapshot.status;
   const statusUi = STATUS_UI[status];
+  const collapsedStatus = collapsed && isXREnabled ? `Magic Window camera · ${statusUi.label}` : '';
   const cameraError = status === 'denied' || status === 'unavailable';
   const activePanel = collapsed || (panel === 'tracking' && !isXREnabled) ||
     (panel === 'server' && serverTarget === null) ? null : panel;
   const showPreview = activePanel === 'tracking' && (status === 'searching' || status === 'tracking');
 
   useEffect(() => {
-    const onChange = () => setFullscreen(Boolean(document.fullscreenElement));
+    const onChange = () => {
+      setFullscreen(Boolean(document.fullscreenElement));
+      if (!document.fullscreenElement) setCollapsed(false);
+    };
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
-  }, []);
+  }, [setCollapsed]);
+
+  useEffect(() => {
+    if (!collapsed) return;
+    const reveal = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setCollapsed(false);
+    };
+    document.addEventListener('keydown', reveal);
+    return () => document.removeEventListener('keydown', reveal);
+  }, [collapsed, setCollapsed]);
 
   useEffect(() => {
     if (!activePanel) return;
@@ -167,6 +189,7 @@ const TopBar: React.FC<TopBarProps> = ({
         await document.documentElement.requestFullscreen();
         setOfferFullscreen(false);
         setShowControls(false);
+        setPanel(null);
         setCollapsed(true);
         collapseButton.current?.focus();
       }
@@ -376,18 +399,21 @@ const TopBar: React.FC<TopBarProps> = ({
           type="button"
           onClick={() => {
             if (!collapsed) setShowControls(false);
+            setPanel(null);
             setCollapsed(!collapsed);
           }}
-          aria-label={collapsed ? 'Expand viewer toolbar' : 'Collapse viewer toolbar'}
+          aria-label={collapseLabel}
           aria-expanded={!collapsed}
-          title={collapsed ? 'Expand viewer toolbar' : 'Collapse viewer toolbar'}
+          title={collapsedStatus ? `${collapseLabel} · ${collapsedStatus}` : collapseLabel}
+          aria-describedby={collapsedStatus ? `${panelId}-compact-status` : undefined}
           className={DOCK_BUTTON}
         >
-          {collapsed ? <ChevronRight size={19} aria-hidden="true" /> : <ChevronLeft size={19} aria-hidden="true" />}
+          {collapsed ? <PanelTopOpen size={19} aria-hidden="true" /> : <PanelTopClose size={19} aria-hidden="true" />}
+          {collapsedStatus && <>
+            <span className={`absolute right-1 top-1 h-2 w-2 rounded-full ${statusUi.dot}`} aria-hidden="true" />
+            <span className="sr-only" role="status" id={`${panelId}-compact-status`}>{collapsedStatus}</span>
+          </>}
         </button>
-        <h1 className={collapsed ? 'sr-only' : 'min-w-0 truncate px-2 text-[12px] font-semibold text-white sm:text-sm'}>
-          Photo Time Machine
-        </h1>
         {!collapsed && (
           <div className="ml-1 flex shrink-0 items-center border-l border-gray-700 pl-1">
             {showHeadTracking && (
@@ -400,10 +426,11 @@ const TopBar: React.FC<TopBarProps> = ({
                 aria-expanded={activePanel === 'tracking'}
                 aria-describedby={activePanel === 'tracking' ? `${panelId}-camera-state` : undefined}
                 aria-controls={activePanel === 'tracking' ? panelId : undefined}
-                className={`${DOCK_BUTTON} ${isXREnabled && !cameraError ? 'text-primary-300' : ''}`}
-                title={isXREnabled ? 'Head tracking settings' : 'Open head tracking'}
+                className={`viewer-tracking ${DOCK_BUTTON} ${isXREnabled && !cameraError ? 'text-primary-300' : ''}`}
+                title={isXREnabled ? 'Head tracking settings' : 'Use the front camera for head tracking'}
               >
                 <Eye size={19} aria-hidden="true" />
+                <span className="viewer-tracking-label">Magic Window</span>
                 {isXREnabled && (
                   <span className={`absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full ${statusUi.dot}`} aria-hidden="true" />
                 )}
@@ -489,7 +516,7 @@ const TopBar: React.FC<TopBarProps> = ({
               </div>
               <div className="flex items-center gap-3 rounded-lg border border-gray-700 px-2.5 py-2">
                 {showPreview && (
-                  <canvas ref={previewCanvasRef} width={160} height={120} className="h-auto w-24 shrink-0 rounded-md bg-gray-800" aria-hidden="true" />
+                  <canvas ref={previewCanvasRef} data-testid="camera-preview" width={160} height={120} className="h-auto w-24 shrink-0 rounded-md bg-gray-800" aria-hidden="true" />
                 )}
                 <div className="min-w-0 space-y-1">
                   <p id={`${panelId}-camera-state`} className="flex items-center gap-2 font-semibold text-gray-100" role="status">

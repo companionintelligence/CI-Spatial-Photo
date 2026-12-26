@@ -3,31 +3,40 @@ import { requestXrSession, XrSessionHandle } from './webxrSession';
 
 const MENU_DISTANCE = 1.65;
 
-function exitPanel() {
+function headsetButton(label: string) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 128;
   const context = canvas.getContext('2d');
   if (!context) return null;
-  context.fillStyle = '#071b24';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.strokeStyle = '#ffe0b7';
-  context.lineWidth = 6;
-  context.strokeRect(4, 4, canvas.width - 8, canvas.height - 8);
-  context.font = '600 54px system-ui';
-  context.fillStyle = '#ffffff';
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.fillText('Exit headset view', 256, 64);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.Mesh(
-    new THREE.PlaneGeometry(0.56, 0.14),
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.6, 0.15),
     new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }),
   );
+  mesh.name = label;
+  let highlighted: boolean | undefined;
+  const highlight = (focused: boolean) => {
+    if (focused === highlighted) return;
+    highlighted = focused;
+    context.fillStyle = focused ? '#f1bb84' : '#211c18';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = '#ffe0b7';
+    context.lineWidth = 6;
+    context.strokeRect(4, 4, canvas.width - 8, canvas.height - 8);
+    context.font = '600 50px system-ui';
+    context.fillStyle = focused ? '#211c18' : '#fff5e8';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillText(label, 256, 64, 456);
+    texture.needsUpdate = true;
+  };
+  highlight(false);
+  return { mesh, highlight };
 }
 
-/** Render the panorama as a direction-only image, with a scene-anchored exit target. */
+/** A level, direction-only panorama with controls anchored in the room. */
 export function createPanoramaHeadset(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
@@ -60,11 +69,19 @@ export function createPanoramaHeadset(
     }
 
     current = handle;
-    const panel = exitPanel();
-    if (panel) {
-      panel.visible = false;
-      scene.add(panel);
+    const menu = new THREE.Group();
+    const recenter = headsetButton('Recenter');
+    const exit = headsetButton('Exit headset view');
+    if (recenter && exit) {
+      recenter.mesh.position.x = -0.32;
+      exit.mesh.position.x = 0.32;
     }
+    if (recenter) menu.add(recenter.mesh);
+    if (exit) menu.add(exit.mesh);
+    menu.visible = false;
+    scene.add(menu);
+    let placement: 'recenter' | 'controls' | null = 'recenter';
+    const previousXr = renderer.xr.enabled;
     let restorePending = true;
     const restore = () => {
       if (!restorePending) return;
@@ -72,13 +89,14 @@ export function createPanoramaHeadset(
       handle.session.removeEventListener('select', select);
       current = null;
       renderer.setAnimationLoop(null);
+      renderer.xr.enabled = previousXr;
       sky.rotation.y = 0;
       sky.position.set(0, 0, 0);
-      if (panel) {
-        panel.removeFromParent();
-        panel.geometry.dispose();
-        panel.material.map?.dispose();
-        panel.material.dispose();
+      menu.removeFromParent();
+      for (const button of [recenter, exit]) {
+        button?.mesh.geometry.dispose();
+        button?.mesh.material.map?.dispose();
+        button?.mesh.material.dispose();
       }
       // Let Three restore the browser framebuffer and viewport after the end event.
       queueMicrotask(() => {
@@ -86,19 +104,25 @@ export function createPanoramaHeadset(
       });
     };
 
-    const pointsAtExit = (frame: XRFrame, input: XRInputSource) => {
+    const hits: THREE.Intersection[] = [];
+    const target = (frame: XRFrame, input: XRInputSource) => {
       const space = renderer.xr.getReferenceSpace();
-      if (!panel?.visible || !space) return false;
+      if (!menu.visible || !space) return null;
       const pose = frame.getPose(input.targetRaySpace, space);
-      if (!pose) return false;
+      if (!pose) return null;
       const { position, orientation } = pose.transform;
       rotation.set(orientation.x, orientation.y, orientation.z, orientation.w);
       ray.set(eye.set(position.x, position.y, position.z), direction.set(0, 0, -1).applyQuaternion(rotation));
-      return ray.intersectObject(panel, false).length > 0;
+      hits.length = 0;
+      ray.intersectObjects(menu.children, false, hits);
+      return hits[0]?.object ?? sky;
     };
 
     const select = (event: XRInputSourceEvent) => {
-      if (pointsAtExit(event.frame, event.inputSource)) void handle.end();
+      const hit = target(event.frame, event.inputSource);
+      if (hit === exit?.mesh) void handle.end();
+      else if (hit === recenter?.mesh) placement = 'recenter';
+      else if (hit === sky) placement = 'controls';
     };
 
     handle.onEnd(restore);
@@ -116,25 +140,36 @@ export function createPanoramaHeadset(
       }
       handle.session.addEventListener('select', select);
       renderer.setAnimationLoop((_time, frame) => {
-        if (!frame) return;
+        if (!frame || disposed || !handle.active) return;
         const space = renderer.xr.getReferenceSpace();
-        const pose = space && frame.getViewerPose(space);
-        if (panel && pose && !panel.visible) {
+        // Read the head pose on the next animation frame, never from a select event.
+        const pose = placement && space && frame.getViewerPose(space);
+        if (pose) {
           const { position, orientation } = pose.transform;
           eye.set(position.x, position.y, position.z);
           rotation.set(orientation.x, orientation.y, orientation.z, orientation.w);
           direction.set(0, 0, -1).applyQuaternion(rotation).setY(0);
           if (direction.lengthSq() < 0.01) direction.set(0, 0, -1);
-          panel.position.copy(eye).addScaledVector(direction.normalize(), MENU_DISTANCE);
-          panel.position.y -= 0.44;
-          panel.lookAt(eye);
-          panel.updateMatrixWorld();
-          panel.visible = true;
+          if (placement === 'recenter') {
+            sky.rotation.y = Math.atan2(-direction.x, -direction.z) - heading;
+          }
+          menu.position.copy(eye).addScaledVector(direction.normalize(), MENU_DISTANCE);
+          menu.position.y -= 0.48;
+          menu.lookAt(eye);
+          menu.updateMatrixWorld();
+          menu.visible = true;
+          placement = null;
         }
-        if (panel) {
-          const focused = Array.from(handle.session.inputSources).some((source) => pointsAtExit(frame, source));
-          panel.material.color.setHex(focused ? 0xffd7ae : 0xffffff);
+        let overRecenter = false;
+        let overExit = false;
+        const sources = handle.session.inputSources;
+        for (let i = 0; i < sources.length; i++) {
+          const hit = target(frame, sources[i]);
+          if (hit === recenter?.mesh) overRecenter = true;
+          if (hit === exit?.mesh) overExit = true;
         }
+        recenter?.highlight(overRecenter);
+        exit?.highlight(overExit);
         renderer.render(scene, camera);
       });
       return handle;

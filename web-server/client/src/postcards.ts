@@ -5,6 +5,7 @@ export const DEFAULT_VIEW: SceneView = { yaw: 0, pitch: 0, zoom: 1 };
 
 export interface SceneControls {
   readView: () => SceneView;
+  focus?: () => void;
   reset: () => void;
   cover?: () => Promise<Blob>;
   enterHeadset?: () => Promise<XrSessionHandle>;

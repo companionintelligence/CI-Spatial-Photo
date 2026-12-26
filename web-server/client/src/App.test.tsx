@@ -1,0 +1,111 @@
+import React from 'react';
+import '@testing-library/jest-dom';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as THREE from 'three';
+import App from './App';
+import { loadTexture } from './utils/panoramaTexture';
+import { resetApiTargetCache } from './utils/apiTarget';
+
+// Exercise the real router, panorama, toolbar and keyboard handlers. jsdom supplies
+// neither an image decoder nor a graphics context.
+jest.mock('./utils/panoramaTexture', () => ({ loadTexture: jest.fn() }));
+jest.mock('three', () => ({
+  ...jest.requireActual('three'),
+  WebGLRenderer: class {
+    domElement = global.document.createElement('canvas');
+    capabilities = { maxTextureSize: 4096 };
+    render = jest.fn();
+    setPixelRatio = jest.fn();
+    setAnimationLoop = jest.fn();
+    dispose = jest.fn();
+    forceContextLoss = jest.fn();
+  },
+}));
+
+const button = (name: string) => screen.getByRole('button', { name });
+const choose = (width: number) => {
+  const texture = new THREE.Texture(new Image(width, 1024));
+  jest.mocked(loadTexture).mockResolvedValueOnce({ texture, hdr: false });
+  const input = screen.getByLabelText('360° photo file');
+  fireEvent.change(input, { target: { files: [new File([''], 'my-panorama.jpg')] } });
+  return texture;
+};
+
+beforeEach(() => {
+  window.history.replaceState({}, '', '/');
+  window.localStorage.clear();
+  resetApiTargetCache();
+  jest.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  window.ResizeObserver = jest.fn().mockImplementation(() => ({
+    observe: jest.fn(), disconnect: jest.fn(),
+  }));
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  Reflect.deleteProperty(navigator, 'xr');
+  Reflect.deleteProperty(window, 'ResizeObserver');
+});
+
+it('explains disconnected options and offers a local panorama without selecting a Hub job', () => {
+  render(<App />);
+  expect(button('Open 360° photo')).toBeEnabled();
+  fireEvent.click(button('Create'));
+  expect(screen.getByRole('button', { name: /Make a depth photo/ })).not.toHaveAttribute('aria-pressed');
+  expect(screen.getByRole('button', { name: /Open a 360° photo/ })).toHaveTextContent('No Hub needed');
+});
+
+it('explains why a private scene is waiting for a Hub connection', async () => {
+  jest.spyOn(global, 'fetch').mockRejectedValue(new TypeError('Offline'));
+  window.history.replaceState({}, '', '/view/a_sample');
+  render(<App />);
+  expect(await screen.findByRole('heading', { name: 'Hub connection needed' })).toBeVisible();
+  expect(button('Connect a Hub')).toBeVisible();
+  expect(screen.queryByText(/Opening scene/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+});
+
+it('recovers from a wrong aspect ratio and supports a keyboard-only local viewer', async () => {
+  render(<App />);
+  const click = jest.spyOn(HTMLInputElement.prototype, 'click');
+  fireEvent.click(button('Open 360° photo'));
+  expect(click).toHaveBeenCalledTimes(1);
+  const wrong = choose(1024);
+  const dispose = jest.spyOn(wrong, 'dispose');
+  expect(await screen.findByRole('alert')).toHaveTextContent('2:1');
+  expect(dispose).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: 'Save postcard' })).toBeNull();
+  fireEvent.click(button('Choose another 360° photo'));
+  expect(click).toHaveBeenCalledTimes(2);
+  choose(2048);
+  await screen.findByRole('button', { name: 'Reset view' });
+  const photo = screen.getByRole('region', { name: /My panorama/ });
+  await waitFor(() => expect(photo).toHaveFocus());
+  expect(fireEvent.keyDown(photo, { key: 'ArrowRight' })).toBe(false);
+  expect(fireEvent.keyDown(photo, { key: 'Home' })).toBe(false);
+  expect(screen.queryByRole('button', { name: 'Enter headset view' })).toBeNull();
+  fireEvent.click(button('Hide scene controls'));
+  expect(screen.queryByRole('button', { name: 'Reset view' })).toBeNull();
+  expect(button('Show scene controls')).toBeVisible();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(button('Reset view')).toBeVisible();
+});
+
+it('waits for a confirmed VR device and leaves the photo usable after denied entry', async () => {
+  const requestSession = jest.fn().mockRejectedValue(new DOMException('Declined', 'NotAllowedError'));
+  Object.defineProperty(navigator, 'xr', { configurable: true, value: {
+    isSessionSupported: async (mode: string) => mode === 'immersive-vr',
+    requestSession,
+  } });
+  render(<App />);
+  choose(2048);
+  const enter = await screen.findByRole('button', { name: 'Enter headset view' });
+  expect(requestSession).not.toHaveBeenCalled();
+  fireEvent.click(enter);
+  await waitFor(() => expect(screen.getByRole('alert')).toBeVisible());
+  expect(requestSession).toHaveBeenCalledTimes(1);
+  fireEvent.click(button('Dismiss'));
+  expect(button('Enter headset view')).toBeEnabled();
+  expect(button('Magic Window head tracking')).toHaveAttribute('aria-pressed', 'false');
+  expect(button('Save postcard')).toBeVisible();
+});
