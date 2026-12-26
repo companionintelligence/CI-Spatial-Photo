@@ -34,7 +34,11 @@
         "get_job",
         "list_assets",
         "get_asset",
-        "get_share_url"
+        "get_share_url",
+        "reconstruct_memory",
+        "create_postcard_link",
+        "list_postcard_links",
+        "revoke_postcard_link"
       ]
     },
     "consumes": [

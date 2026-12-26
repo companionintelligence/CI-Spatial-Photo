@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     # Sharing / URLs
     public_base_url: str = "http://localhost:3000"
     postcard_viewer_origin: str = ""
+    # Optional capability-only proxy, distinct from the private owner origin.
+    postcard_api_origin: str = ""
 
     # Browser origins allowed to call the REST API when auth is OFF, comma-separated
     # (`https://viewer.example.com`). Ignored when auth is on, where every origin is allowed
@@ -159,15 +161,21 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_postcard_viewer(self) -> Settings:
         self.postcard_viewer_origin = self.postcard_viewer_origin.strip()
+        self.postcard_api_origin = self.postcard_api_origin.strip()
+        if self.postcard_api_origin:
+            if not self.postcard_viewer_origin:
+                raise ValueError("POSTCARD_API_ORIGIN requires POSTCARD_VIEWER_ORIGIN")
+            self.postcard_api_origin = _https_origin(self.postcard_api_origin, "POSTCARD_API_ORIGIN")
         if self.postcard_viewer_origin:
             self.postcard_viewer_origin = _https_origin(self.postcard_viewer_origin, "POSTCARD_VIEWER_ORIGIN")
-            self.public_base_url = _https_origin(self.public_base_url, "PUBLIC_BASE_URL")
+            if not self.postcard_api_origin:
+                self.public_base_url = _https_origin(self.public_base_url, "PUBLIC_BASE_URL")
         return self
 
     def postcard_url(self, asset_id: str, capability: str) -> str:
         if not self.postcard_viewer_origin:
             return f"{self.share_url(asset_id)}#share={capability}"
-        host = self.public_base_url.rstrip("/")
+        host = self.postcard_api_origin or self.public_base_url.rstrip("/")
         fragment = urlencode({"share": capability, "hub": host})
         return f"{self.postcard_viewer_origin.rstrip('/')}/view/{asset_id}#{fragment}"
 

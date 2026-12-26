@@ -19,6 +19,9 @@ dependencies = [
   "numpy>=1.24",
 ]
 
+[project.scripts]
+spatial-photo-mcp = "app.agent:main"
+
 [project.optional-dependencies]
 # MCP server/client surface. Kept optional so the REST API + tests run without it.
 #

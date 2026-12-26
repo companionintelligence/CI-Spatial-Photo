@@ -276,7 +276,8 @@ def get_asset(request: Request, access: tuple[Asset, bool] = Depends(_readable_a
 def _asset_response(asset: Asset, guest: bool, memory_url: str | None = None) -> JSONResponse:
     data = asset.model_dump(mode="json")
     if guest:
-        data.update(owner="", source_filenames=[], source_memory_refs=[], source_title=None, memory_id=None, share_url="")
+        data.update(owner="", source_filenames=[], source_memory_refs=[], source_title=None,
+                    memory_id=None, share_url="", tags=[])
     elif memory_url:
         data["memory_url"] = memory_url
     return JSONResponse(data, headers={"Cache-Control": "private, no-store"})

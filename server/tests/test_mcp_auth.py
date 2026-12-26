@@ -112,3 +112,26 @@ def test_rest_asset_reads_are_owner_scoped(authenticated_app):
             "/api/v1/assets/a_alice/thumbnail",
         ):
             assert client.get(path, headers=bob).status_code == 404
+
+
+def test_agent_guest_tools_check_owner_and_never_redisplay_link(authenticated_app):
+    with TestClient(authenticated_app) as client:
+        session = client.post(
+            "/mcp/", json=INITIALIZE,
+            headers={**MCP_HEADERS, "Authorization": "Bearer alice"},
+        ).headers["mcp-session-id"]
+        client.post(
+            "/mcp/", json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+            headers={**MCP_HEADERS, "mcp-session-id": session, "Authorization": "Bearer alice"},
+        )
+        args = {"asset_id": "a_alice"}
+        assert "not found" in _mcp_call(client, session, "bob", "create_postcard_link", args).text
+        assert "#share=" in _mcp_call(client, session, "alice", "create_postcard_link", args).text
+        listed = _mcp_call(client, session, "alice", "list_postcard_links", args).text
+        assert "#share=" not in listed and "share_id" in listed
+        assert "not found" in _mcp_call(client, session, "bob", "list_postcard_links", args).text
+        share, = authenticated_app.state.store.list_shares("a_alice")
+        args.update(share_id=share["share_id"])
+        assert "not found" in _mcp_call(client, session, "bob", "revoke_postcard_link", args).text
+        assert "revoked" in _mcp_call(client, session, "alice", "revoke_postcard_link", args).text
+        assert not authenticated_app.state.store.list_shares("a_alice")

@@ -455,3 +455,8 @@
   }
   .postcard-memory[data-selection] > :not(.postcard-memory-grid, .postcard-memory-review) { grid-column: 1 / -1; }
 }
+
+.postcard-code summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
+.postcard-code svg { display: block; margin: 12px auto; max-width: 100%; height: auto; border-radius: 8px; }
+.postcard-share-link .postcard-row-actions { flex-wrap: wrap; }
+.postcard-share-link a.postcard-secondary { text-decoration: none; display: inline-flex; align-items: center; }

@@ -43,6 +43,7 @@ function loadErrorMessage(e: unknown): string {
 }
 
 const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initialIntent = "auto" }) => {
+  const [reading, setReading] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [load, setLoad] = useState<EngineLoad>({ state: "loading" });
   const [reloadKey, setReloadKey] = useState(0);
@@ -95,8 +96,28 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
     setFiles(accepted);
     restage();
   };
+  // Only read the clipboard on an explicit click. A Scan frame goes through
+  // exactly the same review and submit steps as a file from the camera roll.
+  const pastePhoto = async () => {
+    setReading(true);
+    try {
+      const items = await navigator.clipboard.read();
+      const item = items.find((entry) => entry.types.includes("image/png"));
+      if (!item) {
+        setError("Copy a photo in Companion Scan or choose an image file.");
+        return;
+      }
+      const image = await item.getType("image/png");
+      onDrop([new File([image], "clipboard.png", { type: image.type })]);
+    } catch {
+      setError("Could not paste. Save the photo on your device and choose it above.");
+    } finally {
+      setReading(false);
+    }
+  };
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
+    disabled: reading,
     accept: { "image/*": [], "video/*": [] },
   });
 
@@ -242,6 +263,12 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
           <p>Drop an image, a photo set or a video here, or choose files.</p>
         )}
       </div>
+
+      {!files.length && typeof navigator.clipboard?.read === "function" && (
+        <button className="postcard-secondary" type="button" disabled={reading || busy} onClick={pastePhoto}>
+          {reading ? "Reading image…" : "Paste photo from Scan or clipboard"}
+        </button>
+      )}
 
       {/*
         Two columns inside a panel that is only as wide as the viewport left the

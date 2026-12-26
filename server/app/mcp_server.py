@@ -11,6 +11,9 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 from typing import Optional
+from uuid import UUID
+
+import httpx
 
 from fastapi import HTTPException
 from starlette.datastructures import Headers
@@ -99,6 +102,26 @@ def build_mcp(jobs: JobManager, store: Store, settings: Settings):
         return [c.model_dump() for c in jobs.registry.capabilities(settings)]
 
     @mcp.tool()
+    async def reconstruct_memory(event_id: UUID, ctx: Context) -> dict:
+        """Create one private scene from a saved photo or a still from a saved video.
+
+        Use only the UUID from the user's Memory event. No URL, bearer or owner is accepted.
+        Poll get_job for the resulting asset. This does not create a guest link.
+        """
+        owner = _request_principal(ctx).owner_key
+        try:
+            selected = await jobs.memory.selected_photo(owner, event_id)
+        except (ValueError, KeyError, TypeError, httpx.HTTPError):
+            return {"error": "Memory unavailable"}
+        if selected is None:
+            return {"error": "not found"}
+        job = jobs.create_job(JobInput(
+            owner=owner, source_type=selected.kind, origin="memory", memory_refs=[selected.ref],
+            intent="scene", requested_engine=f"depth-{selected.kind}", private_draft=True,
+        ))
+        return {"job_id": job.job_id, "status": job.status, "source_type": selected.kind}
+
+    @mcp.tool()
     def image_to_3d(source: str, ctx: Context, intent: str = "auto", engine: Optional[str] = None) -> dict:
         """Turn a single image into a 3D asset.
 
@@ -161,6 +184,25 @@ def build_mcp(jobs: JobManager, store: Store, settings: Settings):
             "share_id": share_id, "expires_at": expires.isoformat(),
             "url": settings.postcard_url(asset_id, f"{share_id}.{token}"),
         }
+
+    @mcp.tool()
+    def list_postcard_links(asset_id: str, ctx: Context) -> dict:
+        """List guest link IDs and expiration dates, without exposing the guest keys."""
+        asset = store.get_asset(asset_id)
+        if not asset or asset.owner != _request_principal(ctx).owner_key:
+            return {"error": "not found"}
+        return {"shares": store.list_shares(asset_id)}
+
+    @mcp.tool()
+    def revoke_postcard_link(asset_id: str, share_id: str, ctx: Context) -> dict:
+        """Revoke a specific guest link when the owner requests it. Other links stay valid."""
+        asset = store.get_asset(asset_id)
+        if not asset or asset.owner != _request_principal(ctx).owner_key:
+            return {"error": "not found"}
+        if not any(row["share_id"] == share_id for row in store.list_shares(asset_id)):
+            return {"error": "not found"}
+        store.revoke_share(asset_id, share_id)
+        return {"revoked": True}
 
     return mcp
 

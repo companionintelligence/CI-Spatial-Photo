@@ -186,7 +186,8 @@ postcard link from the owner.
 
 The owner can create a 1-, 7-, or 30-day link and revoke it with
 `DELETE /assets/{asset_id}/shares/{share_id}`. With `POSTCARD_VIEWER_ORIGIN` set, the link opens
-that viewer. Its fragment holds the capability and the Hub origin. The viewer sends the
+that viewer. Its fragment holds the capability and the guest API origin, which defaults to
+`PUBLIC_BASE_URL`. See [guest-only routing](../deploy/hub/README.md#optional-public-postcards). The viewer sends the
 capability in `X-Postcard-Key` to `GET /shared/{asset_id}` and
 `GET /shared/{asset_id}/file?format=…`. The server scopes the key to that asset and checks
 expiry and revocation on every request.
@@ -261,12 +262,32 @@ Implementation: [`server/app/mcp_server.py`](../server/app/mcp_server.py).
 | `list_assets` | — | `Asset[]` | Assets with share URLs. |
 | `get_asset` | `asset_id` | `Asset` | Full metadata. |
 | `get_share_url` | `asset_id` | `{asset_id, share_url}` | The `/view/:assetId` link. |
+| `reconstruct_memory` | `event_id` (UUID) | `{job_id, status, source_type}` | Resolve one authorized saved photo or clip and start a private depth draft. A clip produces one still. |
+| `create_postcard_link` | `asset_id`, `days?` | `{share_id, expires_at, url}` | Owner only. Valid for 1, 7 or 30 days. Treat the returned URL as a secret. |
+| `list_postcard_links` | `asset_id` | `{shares}` | Owner only. Returns link IDs and expirations without keys. |
+| `revoke_postcard_link` | `asset_id`, `share_id` | `{revoked}` | Owner only. Revokes the selected link. |
 
 The MCP tools have no separate `model` argument — pass the shorthand through `engine` instead:
 `image_to_3d(source=…, engine="depth-image:depth-anything-v2-large")`. `list_engines` returns
 the same `models` array as `GET /engines`, so an agent can discover the valid ids first.
 
-Agent recipe — "turn this photo into 3D and give me a link":
+### Local stdio server
+
+From `server/` in a Python virtual environment run `python -m pip install '.[mcp]'`.
+Configure your MCP client to launch `spatial-photo-mcp` from that environment, or run
+`python -m app.agent`. The process talks to a running Photo service. It accepts no arbitrary
+URL or file path as a tool input. Its default tools are `list_scenes`, `reconstruct_memory`,
+`get_job`, `list_postcard_links` and `revoke_postcard_link`. Reconstruction requires the
+owner's Memory connection on the Photo server. Set `PHOTO_ALLOW_SHARING=1` on the stdio
+process only if it should also expose `create_postcard_link` (default lifetime one day).
+
+`PHOTO_ORIGIN` defaults to `http://127.0.0.1:18831` on the Hub host. Use the actual port of
+your processing API. For an authenticated service set `PHOTO_TOKEN_FILE` to a private file
+containing its bearer token. Remote origins require both HTTPS and the token file. Each
+call rereads it and refuses redirects. Keep credentials, tool output and guest links out
+of logs. These stdio settings do not alter the server's streamable HTTP tools.
+
+### Create a private viewer link over streamable HTTP
 
 ```mermaid
 sequenceDiagram
@@ -305,7 +326,8 @@ Every setting is an environment variable (see [`.env.example`](../.env.example))
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `PUBLIC_BASE_URL` | `http://localhost:3000` | Base for `share_url` generation. |
-| `POSTCARD_VIEWER_ORIGIN` | — | Optional HTTPS viewer origin for guest links. The Hub API stays at `PUBLIC_BASE_URL`. |
+| `POSTCARD_VIEWER_ORIGIN` | — | Optional HTTPS viewer origin for guest links. |
+| `POSTCARD_API_ORIGIN` | — | Optional HTTPS origin for guest reads only. Requires `POSTCARD_VIEWER_ORIGIN`. Defaults to `PUBLIC_BASE_URL`. |
 | `AUTH_DISABLED` | `1` | `1` = local dev principal; `0` = require Companion OIDC. |
 | `COMPANION_OIDC_ISSUER` / `COMPANION_OIDC_AUDIENCE` | — | OIDC verification parameters. |
 | `PORTAL_ML_DSA_REQUIRED` | — | Only tokens signed ML-DSA-65 are taken; `off` takes Ed25519, RS256 and ES256 too. |
