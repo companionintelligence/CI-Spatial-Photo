@@ -113,6 +113,51 @@ async def test_media_listing_uses_memory_graphql_tool_and_filters_mime_type():
     assert all(tool == "query_contents" for tool, _ in seen)
 
 
+async def test_older_graphql_photo_resolves_by_event_id_with_a_fresh_signed_url(monkeypatch, tmp_path):
+    import json
+
+    client = MemoryClient(_settings(ci_memory_graphql_url="https://memory.test/graphql",
+                                    ci_memory_token="test", ci_memory_owner="alice"))
+    observed = []
+
+    def answer(request):
+        assert request.headers["Authorization"] == "Bearer test"
+        assert request.url.host == "memory.test"
+        if request.method == "GET":
+            assert request.url.path == "/media/photo.jpg"
+            return httpx.Response(200, content=b"picture")
+        body = json.loads(request.content)
+        observed.append(body["variables"])
+        if "PhotoSource" in body["query"]:
+            return httpx.Response(200, json={"data": {"event": {
+                "id": "old", "mediaUrl": "/media/photo.jpg?fresh=1", "mediaContentType": "image/jpeg",
+            }}})
+        older = body["variables"]["after"] is not None
+        return httpx.Response(200, json={"data": {"search": {
+            "edges": [{"node": {
+                "id": "old" if older else "new", "mediaUrl": "/short-lived", "mediaContentType": "image/jpeg",
+            }}],
+            "pageInfo": {"hasNextPage": True, "endCursor": "opaque+/="},
+        }}})
+
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr("app.memory.httpx.AsyncClient",
+                        lambda **kw: client_type(**kw, transport=httpx.MockTransport(answer)))
+    assert await client.media_page("other") == ("disconnected", [], None)
+    with pytest.raises(ValueError, match="not connected"):
+        await client.download_event("other", "memory-event:old", tmp_path)
+    assert not observed
+    _, first, cursor = await client.media_page("alice", limit=1)
+    assert first[0].ref == "memory-event:new" and cursor == "opaque+/="
+    _, second, cursor = await client.media_page("alice", limit=1, after=cursor)
+    assert second[0].ref == "memory-event:old" and cursor is None
+    dest = await client.download_event("alice", second[0].ref, tmp_path)
+    assert dest.read_bytes() == b"picture"
+    assert observed == [{"after": None, "first": 1}, {"after": "opaque+/=", "first": 1}, {"id": "old"}]
+    with pytest.raises(ValueError, match="no longer available"):
+        await client.download_event("alice", "memory-event:wrong", tmp_path)
+
+
 async def test_other_photo_accounts_cannot_use_static_memory_key():
     client = MemoryClient(_settings(
         auth_disabled=False, ci_memory_mcp_url="https://memory.test/mcp",

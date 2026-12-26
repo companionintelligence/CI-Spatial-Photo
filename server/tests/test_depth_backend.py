@@ -350,6 +350,31 @@ def test_predict_depth_leaves_non_tensor_processor_outputs_alone(fake_stack):
     assert stack.model.seen_inputs["pixel_values"].moved_to == ["cpu"]
 
 
+def test_zoedepth_removes_padding_at_original_size(fake_stack):
+    def post(outputs, *, source_sizes, target_sizes):
+        assert source_sizes == target_sizes == [(16, 24)]
+        return [{"predicted_depth": FakeTensor(np.full((16, 24), 3.5))}]
+
+    fake_stack(processor=FakeProcessor(post=post))
+    result = depth_backend.predict_depth(_image(), catalog.ZOEDEPTH_NYU_KITTI, _settings())
+    assert result.kind == "metric"
+    np.testing.assert_array_equal(result.values, np.full((16, 24), 3.5))
+
+
+def test_zoedepth_does_not_interpolate_padded_output_when_postprocessing_fails(fake_stack):
+    fake_stack(output=types.SimpleNamespace(predicted_depth=FakeTensor(np.ones((1, 28, 32)))))
+    with pytest.raises(EngineError, match="remove input padding"):
+        depth_backend.predict_depth(_image(), catalog.ZOEDEPTH_NYU_KITTI, _settings())
+
+
+def test_distilled_checkpoint_treats_large_predictions_as_near(fake_stack):
+    fake_stack(output=types.SimpleNamespace(predicted_depth=FakeTensor(np.arange(384).reshape(1, 16, 24))))
+    result = depth_backend.predict_depth(_image(), catalog.DISTILL_ANY_DEPTH_SMALL, _settings())
+    assert result.kind == "relative"
+    depth = depth_backend.to_working_depth(result, _settings())
+    assert depth[-1, -1] < depth[0, 0]
+
+
 def test_predict_depth_keeps_the_focal_length_depth_pro_predicts(fake_stack):
     """The one thing Depth Pro offers over every other checkpoint here.
 

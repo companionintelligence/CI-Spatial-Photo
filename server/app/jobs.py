@@ -139,6 +139,7 @@ class JobManager:
                 kind=result.kind,
                 engine=engine.name,
                 engine_model=engine_model,
+                depth_camera=result.depth_camera,
                 source_type=job_input.source_type,
                 source_origin=job_input.origin,
                 source_filenames=job_input.original_filenames,

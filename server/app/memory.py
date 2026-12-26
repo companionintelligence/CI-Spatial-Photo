@@ -30,9 +30,9 @@ log = logging.getLogger("ptm.memory")
 
 
 MEDIA_QUERY = """
-query PostcardMedia($after: String) {
+query PostcardMedia($after: String, $first: Int!) {
   search(input: {query: "", includeTypes: ["event"], sortBy: "time",
-    sortOrder: "desc", first: 100, after: $after}) {
+    sortOrder: "desc", first: $first, after: $after}) {
     pageInfo { hasNextPage endCursor }
     edges { node { ... on EventType {
       id title startTime timeSource locationName mediaContentType previewUrl mediaUrl
@@ -105,24 +105,15 @@ class MemoryClient:
         _, items = await self.library(owner, media_type, limit)
         return items
 
-    async def _events(self, client: httpx.AsyncClient):
-        cursor = None
-        for _ in range(8):
-            response = await client.post(self.settings.ci_memory_graphql_url, json={
-                "query": MEDIA_QUERY, "variables": {"after": cursor},
-            })
-            response.raise_for_status()
-            payload = response.json()
-            if payload.get("errors"):
-                raise ValueError("Companion Memory rejected the media query.")
-            results = payload["data"]["search"]
-            for row in results["edges"]:
-                yield row["node"]
-            page = results["pageInfo"]
-            following = page.get("endCursor")
-            if not page["hasNextPage"] or not following or following == cursor:
-                break
-            cursor = following
+    async def _query(self, client: httpx.AsyncClient, query: str, **variables: Any) -> dict:
+        response = await client.post(self.settings.ci_memory_graphql_url, json={
+            "query": query, "variables": variables,
+        })
+        response.raise_for_status()
+        payload = response.json()
+        if payload.get("errors"):
+            raise ValueError("Companion Memory rejected the media query.")
+        return payload["data"]
 
     def _memory_url(self, raw: str) -> str:
         base = self.settings.ci_memory_graphql_url
@@ -133,36 +124,58 @@ class MemoryClient:
         return resolved
 
     async def library(self, owner: str, media_type: str = "image", limit: int = 50):
+        status, items, _ = await self.media_page(owner, media_type, limit)
+        return status, items
+
+    async def media_page(self, owner: str, media_type: str = "image", limit: int = 50,
+                         after: str | None = None) -> tuple[str, list[MemoryMedia], str | None]:
         if not self.may_access(owner):
-            return "disconnected", []
+            return "disconnected", [], None
+        limit = max(1, limit)
         if self.settings.ci_memory_graphql_url and self.settings.ci_memory_token:
             try:
                 async with httpx.AsyncClient(headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=12) as client:
-                    rows = []
-                    async for event in self._events(client):
-                        if not str(event.get("mediaContentType") or "").startswith(media_type + "/") or not event.get("mediaUrl"):
-                            continue
-                        rows.append(MemoryMedia(
-                            ref=f'memory-event:{event["id"]}', kind=media_type,
-                            title=event.get("title"), place=event.get("locationName"),
-                            created_at=event.get("startTime") if event.get("timeSource") != "ingest" else None,
-                            people=[
-                                edge["node"]["name"] for edge in (event.get("participants") or {}).get("edges", [])
-                                if (edge.get("node") or {}).get("name")
-                            ],
-                            thumbnail_url=self._memory_url(event["previewUrl"]) if event.get("previewUrl") else None,
-                        ))
-                        if len(rows) == limit:
+                    rows: list[MemoryMedia] = []
+                    seen = {after}
+                    # Consume whole pages so a cursor never skips a matching event.
+                    for _ in range(8):
+                        data = await self._query(client, MEDIA_QUERY, first=min(limit, 100), after=after)
+                        results = data["search"]
+                        for row in results["edges"]:
+                            event = row.get("node")
+                            if not event or not event.get("mediaUrl"):
+                                continue
+                            if not str(event.get("mediaContentType")).startswith(media_type + "/"):
+                                continue
+                            rows.append(MemoryMedia(
+                                ref=f'memory-event:{event["id"]}', kind=media_type,
+                                title=event.get("title"), place=event.get("locationName"),
+                                created_at=event.get("startTime") if event.get("timeSource") != "ingest" else None,
+                                people=[
+                                    edge["node"]["name"] for edge in (event.get("participants") or {}).get("edges", [])
+                                    if (edge.get("node") or {}).get("name")
+                                ],
+                                thumbnail_url=self._memory_url(event["previewUrl"]) if event.get("previewUrl") else None,
+                            ))
+                        page = results["pageInfo"]
+                        after = page.get("endCursor") if page["hasNextPage"] else None
+                        if not after or after in seen:
+                            after = None
                             break
-                return "ready", rows
+                        seen.add(after)
+                        # A partially filled page is still useful. Avoid serial requests
+                        # for just one more photo when the rest of the feed is sparse.
+                        if rows:
+                            break
+                return "ready", rows, after
             except (ValueError, KeyError, TypeError, httpx.HTTPError):
-                return "unavailable", []
+                return "unavailable", [], None
         data = await self._call_tool(
             "query_contents",
             {"first": max(1, min(limit, 100)), "types": ["media"]},
         )
         if data is None:
-            return "unavailable", []
+            return "unavailable", [], None
         items: list[MemoryMedia] = []
         for edge in data.get("edges", []) if isinstance(data, dict) else []:
             entry = edge.get("node") if isinstance(edge, dict) else None
@@ -179,15 +192,20 @@ class MemoryClient:
                 )
             except Exception:  # noqa: BLE001
                 continue
-        return "ready", items
+        return "ready", items, None
 
     async def download_event(self, owner: Optional[str], ref: str, dest_dir: Path) -> Path:
         if not self.may_access(owner) or not self.settings.ci_memory_graphql_url or not self.settings.ci_memory_token:
             raise ValueError("Companion Memory is not connected for this owner.")
         async with httpx.AsyncClient(headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=30) as client:
-            async for event in self._events(client):
-                if ref != f'memory-event:{event["id"]}' or not event.get("mediaUrl"):
-                    continue
+            # Resolve a fresh signed URL even for a selection many pages back.
+            event_id = ref.removeprefix("memory-event:")
+            data = await self._query(client, """
+                query PhotoSource($id: ID!) { event(id: $id) { id mediaUrl mediaContentType } }
+            """, id=event_id)
+            event = data.get("event")
+            if (event and event.get("id") == event_id and event.get("mediaUrl") and
+                    str(event.get("mediaContentType")).startswith(("image/", "video/"))):
                 url = self._memory_url(event["mediaUrl"])
                 dest_dir.mkdir(parents=True, exist_ok=True)
                 filename = Path(urlsplit(url).path).name
@@ -258,6 +276,7 @@ class MemoryClient:
                         "sharingLevel": "private",
                         "metadata": {
                             "asset_id": asset.asset_id, "kind": asset.kind, "engine": asset.engine,
+                            "engine_model": asset.engine_model,
                             "share_url": asset.share_url, "formats": list(asset.formats),
                             "source_memory_refs": asset.source_memory_refs,
                         },
@@ -275,6 +294,7 @@ class MemoryClient:
                 "assetId": asset.asset_id,
                 "kind": asset.kind,
                 "engine": asset.engine,
+                "engineModel": asset.engine_model,
                 "shareUrl": asset.share_url,
                 "formats": list(asset.formats.keys()),
                 "sourceMemoryRefs": asset.source_memory_refs,

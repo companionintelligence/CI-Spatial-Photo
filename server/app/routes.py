@@ -8,10 +8,10 @@ import secrets
 from datetime import timedelta
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
@@ -497,10 +497,20 @@ def get_thumbnail(asset_id: str, request: Request, _: tuple[Asset, bool] = Depen
 async def list_memory_media(
     request: Request,
     type: str = "image",
+    after: Optional[str] = Query(default=None, max_length=2048),
     principal: Principal = Depends(require_principal),
 ):
     """List the user's photos/videos in Companion memory, to turn into splats."""
     if type not in ("image", "video"):
         raise HTTPException(400, "Choose Photos or Videos.")
-    status, media = await _jobs(request).memory.library(principal.owner_key, media_type=type)
-    return {"status": status, "media": [m.model_dump(mode="json") for m in media]}
+    memory = _jobs(request).memory
+    status, media, cursor = await memory.media_page(principal.owner_key, media_type=type, after=after)
+    items = []
+    for item in media:
+        row = item.model_dump(mode="json")
+        # Signed MCP preview paths are relative to Memory, not the Photo viewer.
+        if item.thumbnail_url and item.thumbnail_url.startswith("/"):
+            row["thumbnail_url"] = urljoin(memory.settings.ci_memory_mcp_url, item.thumbnail_url)
+        items.append(row)
+    return JSONResponse({"status": status, "media": items, **({"next_cursor": cursor} if cursor else {})},
+                        headers={"Cache-Control": "private, no-store"})

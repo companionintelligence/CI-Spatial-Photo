@@ -173,6 +173,12 @@ checkpoint that produced the asset. "Made with `depth-image`" is not reproducibl
 the Small and Large Depth Anything checkpoints give visibly different geometry from the same
 photo. The id also appears in `tags`.
 
+New depth scenes include `depth_camera` with the reconstructed image's `aspect` (width over
+height) and `distance` in normalized cloud units. The original camera looks from
+`(0, 0, distance)` towards the origin, with +Y up. The median plane spans
+`[-aspect, aspect]` horizontally and `[-1, 1]` vertically. This survives SPZ conversion.
+Older scenes and other engines may omit it or return `null`.
+
 On an authenticated Hub, the asset ID identifies a library item. A recipient needs a separate
 postcard link from the owner.
 
@@ -228,9 +234,18 @@ licence-gated Large entry does not make the engine look broken.
 
 ### `GET /memory/media?type=image|video` — browse Companion memory
 
-Lists the caller's photos/videos from the configured CI memory MCP server (`{"media": []}` when
-memory isn't configured). Each item: `{ref, kind, title?, thumbnail_url?}` — pass `ref` back to
-`POST /jobs` as `memory_refs` to splat it.
+Returns `status` (`ready`, `disconnected` or `unavailable`) and a `media` list for the
+current Hub owner. Each item includes `ref`, `kind` and optional title, thumbnail URL,
+creation date, place and people. The response is private and must not be cached.
+
+When GraphQL supplies a `next_cursor`, URL-encode it as `after` on the next request with
+the same media type. A page may be empty when recent events contain no matching media.
+Stop when the cursor is absent. MCP-only libraries currently return one batch.
+
+Pass the selected refs to `POST /jobs` as a JSON array in `memory_refs`. For a single
+photo, use `source_type=image`, `private_draft=true`, `engine=depth-image` and an optional
+`model`. The Hub resolves a fresh media URL using the selected event ID and its own
+owner-bound credentials. Memory writeback includes the engine, checkpoint and source refs.
 
 ## MCP tools
 

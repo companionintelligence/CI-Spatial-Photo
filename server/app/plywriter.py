@@ -21,6 +21,8 @@ from typing import Optional
 import numpy as np
 from PIL import Image, ImageOps
 
+from .models import DepthCamera
+
 SH_C0 = 0.28209479177387814  # degree-0 spherical harmonic constant
 
 
@@ -211,13 +213,26 @@ def _edge_mask(depth: np.ndarray, drop_percent: float) -> np.ndarray:
     return finite & (mag <= cutoff)
 
 
+def _cloud_size(w: int, h: int, max_points: int) -> tuple[int, int]:
+    if h * w <= max_points or max_points <= 0:
+        return w, h
+    factor = float(np.sqrt(max_points / float(h * w)))
+    return max(2, int(w * factor)), max(2, int(h * factor))
+
+
+def _depth_camera(w: int, h: int, max_points: int, fov_deg: float, focal_px: Optional[float]) -> DepthCamera:
+    # Express focal length in source widths so downsampling also scales the intrinsics.
+    fraction = focal_px / w if focal_px and focal_px > 0 else 0.5 / np.tan(np.radians(fov_deg) / 2.0)
+    tw, th = _cloud_size(w, h, max_points)
+    return DepthCamera(aspect=tw / th, distance=2 * fraction * tw / th)
+
+
 def _downsample(rgb: np.ndarray, depth: np.ndarray, max_points: int) -> tuple[np.ndarray, np.ndarray]:
     """Shrink an (H, W, 3) / (H, W) pair so the cloud stays under ``max_points`` Gaussians."""
     h, w = depth.shape[:2]
-    if h * w <= max_points or max_points <= 0:
+    tw, th = _cloud_size(w, h, max_points)
+    if (tw, th) == (w, h):
         return rgb, depth
-    factor = float(np.sqrt(max_points / float(h * w)))
-    tw, th = max(2, int(w * factor)), max(2, int(h * factor))
     rgb_small = np.asarray(
         Image.fromarray(rgb.astype(np.uint8)).resize((tw, th), Image.LANCZOS), dtype=np.uint8
     )
@@ -257,17 +272,11 @@ def depth_to_gaussian_cloud(
     if rgb.shape[:2] != depth.shape[:2]:
         raise ValueError(f"rgb {rgb.shape[:2]} and depth {depth.shape[:2]} must have equal size")
 
-    if focal_px is not None and focal_px > 0:
-        # Rescaling the focal length alongside the image keeps the intrinsics honest after the
-        # downsample below; carry it as a fraction of width instead of pixels.
-        focal_fraction: Optional[float] = float(focal_px) / float(depth.shape[1])
-    else:
-        focal_fraction = None
-
+    camera = _depth_camera(depth.shape[1], depth.shape[0], max_points, fov_deg, focal_px)
     rgb, depth = _downsample(rgb, depth, max_points)
     h, w = depth.shape[:2]
 
-    fx = focal_fraction * w if focal_fraction else (w / 2.0) / np.tan(np.radians(fov_deg) / 2.0)
+    fx = camera.distance * h / 2.0
     fy = fx  # square pixels; no model here predicts an aspect-distorted focal
     cx, cy = (w - 1) / 2.0, (h - 1) / 2.0
 
@@ -282,8 +291,7 @@ def depth_to_gaussian_cloud(
 
     # Framing factor: at the median plane the horizontal extent must equal the image aspect,
     # matching image_to_flat_gaussian_ply. tan(hfov/2) = (w/2)/fx by construction.
-    aspect = w / h
-    s = aspect / ((w / 2.0) / fx)
+    s = camera.distance
 
     vs, us = np.mgrid[0:h, 0:w]
     x = s * (us - cx) * z_norm / fx
@@ -302,7 +310,12 @@ def depth_to_gaussian_cloud(
     return xyz, rgb01, scales, opacity
 
 
-def depth_image_to_gaussian_ply(
+def depth_image_to_gaussian_ply(image_path: Path, depth: np.ndarray, out_path: Path, **options) -> int:
+    """Write a PLY and return its point count for callers that do not need the camera."""
+    return write_depth_photo(image_path, depth, out_path, **options)[0]
+
+
+def write_depth_photo(
     image_path: Path,
     depth: np.ndarray,
     out_path: Path,
@@ -311,8 +324,8 @@ def depth_image_to_gaussian_ply(
     focal_px: Optional[float] = None,
     max_points: int = 400_000,
     edge_drop_percent: float = 2.0,
-) -> int:
-    """Load ``image_path``, back-project it with ``depth``, write the PLY. Returns splat count.
+) -> tuple[int, DepthCamera]:
+    """Back-project the source, returning the point count and the viewpoint that matches it.
 
     ``depth`` must already be true depth in the ``[1, depth_range]`` working volume — run it
     through :func:`disparity_to_depth` or :func:`normalize_metric_depth` first, according to
@@ -337,4 +350,4 @@ def depth_image_to_gaussian_ply(
         edge_drop_percent=edge_drop_percent,
     )
     write_gaussian_ply(out_path, xyz, rgb01, scales, opacity)
-    return int(xyz.shape[0])
+    return int(xyz.shape[0]), _depth_camera(rgb.shape[1], rgb.shape[0], max_points, fov_deg, focal_px)

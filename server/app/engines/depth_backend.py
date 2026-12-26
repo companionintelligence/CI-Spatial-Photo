@@ -25,7 +25,7 @@ from PIL import Image
 from ..config import Settings
 from ..depth_mesh import write_depth_glb
 from ..models import EngineResult
-from ..plywriter import depth_image_to_gaussian_ply, disparity_to_depth, normalize_metric_depth
+from ..plywriter import disparity_to_depth, normalize_metric_depth, write_depth_photo
 from .base import EngineError
 from .depth_models import (
     DEPTH_PRO_2_FOCAL_REPO,
@@ -149,7 +149,16 @@ def predict_depth(image: Image.Image, spec: DepthModelSpec, settings: Settings) 
     # resolution and, for Depth Pro, also returns the predicted focal length. It does not exist
     # on every processor in every version, so fall back to a plain interpolate.
     post = getattr(processor, "post_process_depth_estimation", None)
-    if callable(post):
+    if spec.padded_input:
+        # A raw interpolation would stretch the border padding over the photograph,
+        # misaligning both the splats and the GLB with the original pixels.
+        try:
+            tensor = post(outputs, source_sizes=[(h, w)], target_sizes=[(h, w)])[0]["predicted_depth"]
+            if tensor is None:
+                raise ValueError("missing depth map")
+        except Exception as exc:
+            raise EngineError(f"Could not remove input padding for '{spec.id}': {exc}") from exc
+    elif callable(post):
         try:
             result = post(outputs, target_sizes=[(h, w)])[0]
             tensor = result.get("predicted_depth")
@@ -258,7 +267,7 @@ def build_depth_asset(
     master = workdir / "master.ply"
     try:
         depth = to_working_depth(prediction, settings)
-        count = depth_image_to_gaussian_ply(
+        count, camera = write_depth_photo(
             source, depth, master, fov_deg=settings.depth_fov_deg, focal_px=prediction.focal_px,
             max_points=settings.depth_max_points, edge_drop_percent=settings.depth_edge_drop_percent,
         )
@@ -267,7 +276,8 @@ def build_depth_asset(
     except ValueError as e:
         raise EngineError(f"Depth map from '{model_id}' was unusable: {e}") from e
 
-    result = EngineResult(kind="splat", master_path=master, master_format="ply", thumbnail_path=thumbnail)
+    result = EngineResult(kind="splat", master_path=master, master_format="ply", thumbnail_path=thumbnail,
+                          depth_camera=camera)
     mesh = workdir / "ar.glb"
     try:
         if write_depth_glb(source, depth, mesh, fov_deg=settings.depth_fov_deg, focal_px=prediction.focal_px):
