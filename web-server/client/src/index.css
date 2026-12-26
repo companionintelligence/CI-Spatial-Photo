@@ -384,11 +384,22 @@
 @media (max-width: 30rem) {
   .postcard-nav button { flex: 1 0 auto; flex-direction: column; gap: 1px; padding: 3px 2px 6px; }
   .postcard-nav button svg { width: 17px; }
-  .postcard-create-label, .viewer-tracking-label { display: none; }
+  .postcard-create-label { display: none; }
+  .viewer-dock .viewer-tracking { padding-inline: 8px; gap: 5px; }
+  .viewer-tracking-label { font-size: .75rem; line-height: 1.12; }
   .postcard-section-head { gap: 8px; margin-bottom: 8px; }
   .postcard-scene-media .postcard-ar-facing { top: calc(var(--viewer-top) + 112px); left: auto; right: var(--viewer-right); }
   .postcard-scene-media .postcard-ar-error { top: calc(var(--viewer-top) + 175px); }
   .postcard-scene-media [data-ar-overlay] p { max-width: 100%; }
+}
+/* Keep the camera action discoverable alongside even the longest back label. */
+@media (max-width: 25rem) {
+  .viewer-tracking-label { max-width: 3.5rem; white-space: normal; }
+}
+@media (max-width: 23rem) {
+  .viewer-tracking > svg { display: none; }
+  .postcard-immersive .postcard-back { max-width: 6.5rem; padding-inline: 7px; white-space: normal; }
+  .postcard-back svg { flex-shrink: 0; }
 }
 @media (max-width: 22rem) {
   .postcard-brand { font-size: .81rem; }
