@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Companion Hub depth after marketplace updates
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=30min
+Persistent=yes
+
+[Install]
+WantedBy=timers.target
