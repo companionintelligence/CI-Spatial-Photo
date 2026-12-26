@@ -30,6 +30,14 @@ Configure `CI_MEMORY_GRAPHQL_URL`, `CI_MEMORY_TOKEN`, and `CI_MEMORY_OWNER`
 on the Hub to use the authenticated media query and writeback. The legacy MCP adapter remains
 available through `CI_MEMORY_MCP_URL`.
 
+On a paired Hub with a single Memory, choose **Create spatial photo** on a saved image.
+Portal confirms the matching install. Select **Review photo** to open just that event.
+After reconstruction, **View in Memory** opens the private event. Choose **View original
+memory** there to return to the source, or **Open spatial photo** to revisit the scene.
+Set `CI_MEMORY_WEB_ORIGIN` to the public HTTPS Memory origin if GraphQL uses an internal
+address. File downloads still use the configured GraphQL origin. The event link is
+available to the owner after a successful writeback. Shared postcard links omit it.
+
 The screenshots and capture references below document the earlier controls-card layout.
 
 A complete functional + technical tour of the CI Photo Time Machine web app. Screenshots are

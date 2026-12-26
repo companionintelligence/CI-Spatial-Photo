@@ -16,7 +16,7 @@ import { Asset, Intent, Job, Postcard, PostcardAccess, api, fetchAssetAsFile, sc
 import { getApiTarget, getConnectionRevision, probeServer, SAME_ORIGIN, setApiTarget, subscribeApiTarget } from './utils/apiTarget';
 import { detectXrCapabilities, isIOSLike, XrSessionHandle } from './utils/webxrSession';
 import {
-  DEFAULT_VIEW, DEMOS, DemoScene, SceneControls, humanTitle, postcardFor, readDestination, sceneFormat, sceneLabel,
+  DEFAULT_VIEW, DEMOS, DemoScene, SceneControls, humanTitle, incomingPhoto, postcardFor, readDestination, savedMemoryLink, sceneFormat, sceneLabel,
 } from './postcards';
 
 const SplatViewer = lazy(() => import('./components/SplatViewer'));
@@ -47,7 +47,8 @@ const sections = [
 ] as const;
 
 function App() {
-  const [section, setSection] = useState<Section>('explore');
+  const [eventId, setEventId] = useState(incomingPhoto);
+  const [section, setSection] = useState<Section>(eventId ? 'memory' : 'explore');
   const [scene, setScene] = useState<Scene | null>(currentRoute);
   const [item, setItem] = useState<Asset | null>(null);
   const [fileEntry, setFileEntry] = useState<{ key: string; file: File; url?: string } | null>(null);
@@ -83,11 +84,15 @@ function App() {
 
   const server = useSyncExternalStore(subscribeApiTarget, getApiTarget, getApiTarget);
   const connection = useSyncExternalStore(subscribeApiTarget, getConnectionRevision, getConnectionRevision);
-  const connected = server !== null;
+  // A link was addressed to this install. A previous session may point to another Hub.
+  const fromMemory = Boolean(eventId) || window.location.hash === '#from-memory';
+  const wrongHub = fromMemory && server !== null && server !== SAME_ORIGIN && server !== window.location.origin;
+  const connected = server !== null && !wrongHub;
   const initialConnection = useRef(connection);
   const asset = scene?.type === 'asset' && item?.asset_id === scene.id ? item : null;
   const grant = scene?.type === 'asset' ? scene.grant : undefined;
   const assetId = scene?.type === 'asset' ? scene.id : undefined;
+  const returnUrl = !grant && connected && savedMemoryLink(asset?.memory_url);
   const requestedAr = scene?.type === 'asset' && scene.ar;
   const isPanorama = scene?.type === 'demo' || scene?.type === 'local' || asset?.kind === 'panorama';
   const canMesh = Boolean(asset?.formats.glb);
@@ -121,7 +126,7 @@ function App() {
 
   useEffect(() => {
     // A sign-out or expiry must not silently switch a private scene to a different Hub.
-    if (!assetId || grant || connected || connection !== initialConnection.current ||
+    if ((!assetId && !eventId) || grant || server !== null || connection !== initialConnection.current ||
       !/^https?:$/.test(window.location.protocol)) return;
     const attempt = new AbortController();
     void probeServer(SAME_ORIGIN, { signal: attempt.signal }).then((result) => {
@@ -129,7 +134,7 @@ function App() {
         getConnectionRevision() === connection) setApiTarget(SAME_ORIGIN);
     });
     return () => attempt.abort();
-  }, [assetId, connected, connection, grant]);
+  }, [assetId, eventId, server, connection, grant]);
 
   useEffect(() => {
     if (!connected || grant) {
@@ -325,10 +330,16 @@ function App() {
     }
   };
 
+  const clearIncoming = () => {
+    setEventId(undefined);
+    window.history.replaceState({}, '', '/');
+  };
+
   const choose = (next: Section) => {
     if (next !== 'explore' && next !== 'create' && !connected) {
       setPendingAction(next); setDialog('connect'); return;
     }
+    if (eventId && next !== 'memory') clearIncoming();
     setSection(next);
   };
 
@@ -352,6 +363,7 @@ function App() {
 
   const onQueued = (job: Job) => {
     if (connection !== getConnectionRevision()) return;
+    if (eventId) clearIncoming();
     setDraftJob({ connection, job });
     setSection('activity');
   };
@@ -430,7 +442,7 @@ function App() {
 
       <div hidden={Boolean(scene)}>
         <header className="postcard-site-header">
-          <button className="postcard-brand" onClick={() => setSection('explore')}>
+          <button className="postcard-brand" onClick={() => choose('explore')}>
             <span aria-hidden="true" className="postcard-brand-mark"><Compass size={21} /></span>
             Photo Time Machine
           </button>
@@ -476,10 +488,11 @@ function App() {
               {(section === 'memory' || section === 'activity') && <>
                 <h2>{section === 'memory' ? 'From Memory' : 'Activity'}</h2>
                 {!connected ? <div className="postcard-form">
-                  <p role="status">Your Hub session ended. Reconnect to continue.</p>
+                  <p role="status">{wrongHub ? 'This memory belongs to a different Hub. Connect to ' + window.location.host + ' to continue.' :
+                    eventId ? 'Connect to this Hub to review the selected photo.' : 'Your Hub session ended. Reconnect to continue.'}</p>
                   <button className="postcard-primary" onClick={() => choose(section)}>Reconnect Hub</button>
                 </div> : section === 'memory'
-                  ? <MemoryPicker key={connection} onCreated={openCreated} onJobQueued={onQueued} />
+                  ? <MemoryPicker key={`${connection}:${eventId || ''}`} eventId={eventId} onBrowse={clearIncoming} onCreated={openCreated} onJobQueued={onQueued} />
                   : <PostcardActivity key={connection} seed={draftJob?.connection === connection ? draftJob.job : undefined} onOpen={openCreated} />}
               </>}
             </section>
@@ -509,7 +522,7 @@ function App() {
           {sceneError && !needsHub && <div className="postcard-scene-state" role="alert"><p>{sceneError}</p>
             <button className="postcard-secondary" onClick={() => { setSceneError(''); setReopen((value) => value + 1); }}>Try again</button></div>}
           {needsHub && <div className="postcard-scene-state">
-            <p>Connect to the Hub that holds this scene.</p><button className="postcard-secondary" onClick={() => setDialog('connect')}>Connect a Hub</button>
+            <p>{wrongHub ? 'Connect to ' + window.location.host + ' to reopen this memory.' : 'Connect to the Hub that holds this scene.'}</p><button className="postcard-secondary" onClick={() => setDialog('connect')}>Connect a Hub</button>
           </div>}
         </div>
         <TopBar isXREnabled={tracking && allowTracking} setIsXREnabled={setTracking} showHeadTracking={allowTracking}
@@ -536,6 +549,11 @@ function App() {
                 onClick={() => setDialog('details')}><Info size={19} aria-hidden="true" /></button>}
             </div>
             {story && <p>{story}</p>}
+            {asset?.source_origin === 'memory' && !grant && !asset.memory_id && !headset &&
+              <span role="status">Saved on your Hub. Memory could not confirm a copy.</span>}
+            {returnUrl && !headset && <a href={returnUrl} className="postcard-link postcard-return" rel="noreferrer">
+              View in Memory <ArrowRight size={16} aria-hidden="true" />
+            </a>}
           </div>
           <div className="postcard-scene-actions">
             {activeFile && !sceneError && <>

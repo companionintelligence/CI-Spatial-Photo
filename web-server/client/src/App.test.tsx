@@ -140,3 +140,33 @@ it('waits for a confirmed VR device and leaves the photo usable after denied ent
   expect(button('Magic Window head tracking')).toHaveAttribute('aria-pressed', 'false');
   expect(button('Save postcard')).toBeVisible();
 });
+
+it('resolves a Memory handoff by id on this Hub and waits for confirmation', async () => {
+  const id = 'd757497b-1a97-4ea1-bbce-a7850a911335';
+  window.history.replaceState({}, '', '/#memory-event=' + id);
+  setApiTarget('same-origin');
+  const fetcher = jest.spyOn(global, 'fetch').mockImplementation(async (input) => {
+    const data = String(input).includes('/memory/selection')
+      ? { status: 'ready', media: [{ ref: 'memory-event:' + btoa('event:' + id), kind: 'image', title: 'Dinner' }] }
+      : { assets: [], engines: [] };
+    return { ok: true, json: async () => data } as Response;
+  });
+  render(<App />);
+  expect(await screen.findByRole('button', { name: 'Create private scene' })).toBeEnabled();
+  expect(fetcher).toHaveBeenCalledWith('/api/v1/memory/selection', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ event_id: id }),
+  }));
+  expect(fetcher.mock.calls.some(([input]) => String(input).includes('/jobs'))).toBe(false);
+  fireEvent.click(button('Browse all memories'));
+  expect(window.location.hash).toBe('');
+  expect(screen.queryByRole('button', { name: 'Create private scene' })).toBeNull();
+});
+
+it('does not send the selected event to a previously connected, different Hub', () => {
+  window.history.replaceState({}, '', '/#memory-event=d757497b-1a97-4ea1-bbce-a7850a911335');
+  setApiTarget('https://other.example');
+  const fetcher = jest.spyOn(global, 'fetch');
+  render(<App />);
+  expect(screen.getByText(/This memory belongs to a different Hub/)).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled();
+});

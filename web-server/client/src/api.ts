@@ -44,6 +44,9 @@ export interface Asset {
   formats: Record<string, string>;
   thumbnail?: string | null;
   share_url: string;
+  memory_url?: string;
+  memory_id?: string | null;
+  source_title?: string | null;
   created_at: string;
   tags: string[];
   postcard?: Postcard | null;
@@ -370,6 +373,12 @@ export const api = {
     const response = await fetch(apiUrl(`/api/v1/assets/${id}/shares/${shareId}`), requestInit({ method: "DELETE" }));
     if (!response.ok) await j(response);
   },
+
+  selectMemoryPhoto: (eventId: string, signal: AbortSignal) =>
+    fetch(apiUrl("/api/v1/memory/selection"), requestInit({
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event_id: eventId }), signal,
+    })).then(j<{ media: MemoryMedia[]; status: "ready"; next_cursor?: undefined }>),
 
   listMemoryMedia: (type: "image" | "video" = "image", signal?: AbortSignal, after?: string) =>
     fetch(apiUrl(`/api/v1/memory/media?type=${type}${after ? `&after=${encodeURIComponent(after)}` : ""}`), requestInit({ signal })).then((r) =>

@@ -709,10 +709,14 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       // parent's `overflow-hidden` cropped the view to its top-left 1/dpr — at dpr 3,
       // one ninth of the scene, with the splat pushed off-frame. Nothing else in this
       // component ever sets the canvas CSS size.
-      if (renderer.getPixelRatio() !== window.devicePixelRatio) {
-        renderer.setPixelRatio(window.devicePixelRatio);
+      // Our end listener restores the camera before Three releases the XR
+      // framebuffer. The next-frame resize below will apply the latest dimensions.
+      if (!renderer.xr.isPresenting) {
+        if (renderer.getPixelRatio() !== window.devicePixelRatio) {
+          renderer.setPixelRatio(window.devicePixelRatio);
+        }
+        renderer.setSize(clientWidth, clientHeight);
       }
-      renderer.setSize(clientWidth, clientHeight);
 
       // If we have active camera metadata, re-apply projection
       if (currentMeshRef.current && currentMeshRef.current.userData.cameraMetadata) {
@@ -1357,7 +1361,6 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
 
     if (renderer) {
       renderer.xr.enabled = false;
-      renderer.setPixelRatio(window.devicePixelRatio);
       if (restore) renderer.setClearAlpha(restore.clearAlpha);
     }
     if (scene && restore) scene.background = restore.background;

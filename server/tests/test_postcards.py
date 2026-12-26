@@ -244,8 +244,11 @@ async def test_memory_adapter_reads_authorized_media_and_records_derivation(monk
     assert await memory.record_asset(Asset(
         asset_id="a_test", owner="dev@local", kind="splat", engine="depth-image",
         source_type="image", source_memory_refs=[media[0].ref], engine_model="distill-any-depth-small",
+        source_title="Dinner", share_url="https://photo.test/view/a_test",
     )) == "derived-event"
     derived = calls[-1]["variables"]["input"]
     assert derived["sharingLevel"] == "private"
+    assert derived["title"] == "Spatial photo · Dinner"
+    assert "spatial photo" in derived["description"] and "https://" not in derived["description"]
     assert derived["metadata"]["source_memory_refs"] == ["memory-event:dinner-event"]
     assert derived["metadata"]["engine_model"] == "distill-any-depth-small"

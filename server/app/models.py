@@ -131,6 +131,7 @@ class Asset(BaseModel):
     source_origin: SourceOrigin = "upload"
     source_filenames: list[str] = Field(default_factory=list)
     source_memory_refs: list[str] = Field(default_factory=list)
+    source_title: Optional[str] = None
     temporal: bool = False
     formats: dict[str, str] = Field(default_factory=dict)  # e.g. {"ply": "master.ply", "spz": "..."}
     thumbnail: Optional[str] = None

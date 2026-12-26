@@ -6,11 +6,13 @@ import { modelLine } from '../utils/engineChoice';
 import { jobStatusLine } from '../jobStatus';
 
 interface Props {
+  eventId?: string;
+  onBrowse?: () => void;
   onCreated: (assetId: string) => void;
   onJobQueued?: (job: Job) => void;
 }
 
-export default function MemoryPicker({ onCreated, onJobQueued }: Props) {
+export default function MemoryPicker({ eventId, onBrowse, onCreated, onJobQueued }: Props) {
   const [media, setMedia] = useState<MemoryMedia[]>([]);
   const [selected, setSelected] = useState<MemoryMedia[]>([]);
   const [type, setType] = useState<'image' | 'video'>('image');
@@ -41,7 +43,9 @@ export default function MemoryPicker({ onCreated, onJobQueued }: Props) {
       setMedia([]);
       setNext(undefined);
     }
-    api.listMemoryMedia(type, controller.signal, after).then((response) => {
+    const load = eventId ? api.selectMemoryPhoto(eventId, controller.signal)
+      : api.listMemoryMedia(type, controller.signal, after);
+    load.then((response) => {
       if (controller.signal.aborted) return;
       if (response.status === 'unavailable') throw new Error();
       if (response.status === 'disconnected') {
@@ -53,6 +57,10 @@ export default function MemoryPicker({ onCreated, onJobQueued }: Props) {
       }
       setMedia((items) => Array.from(new Map([...(after ? items : []), ...response.media]
         .map((entry) => [entry.ref, entry])).values()));
+      if (eventId) {
+        if (response.media.length !== 1) throw new Error();
+        setSelected(response.media);
+      }
       setNext(response.next_cursor !== after ? response.next_cursor : undefined);
       setState('ready');
     }).catch(() => {
@@ -61,7 +69,7 @@ export default function MemoryPicker({ onCreated, onJobQueued }: Props) {
       else setState('unavailable');
     }).finally(() => { if (!controller.signal.aborted) setLoadingMore(false); });
     return () => controller.abort();
-  }, [type, recheck, after]);
+  }, [type, recheck, after, eventId]);
 
   useEffect(() => {
     if (!singlePhoto) setModelId('');
@@ -106,7 +114,8 @@ export default function MemoryPicker({ onCreated, onJobQueued }: Props) {
   };
 
   return (
-    <div className="postcard-memory">
+    <div className="postcard-memory" data-selection={eventId ? true : undefined}>
+      {eventId ? <button className="postcard-link" onClick={onBrowse}>Browse all memories</button> :
       <div className="postcard-row-actions" aria-label="Media type">
         {(['image', 'video'] as const).map((kind) => (
           <button type="button" key={kind} className="postcard-secondary" aria-pressed={type === kind}
@@ -114,17 +123,17 @@ export default function MemoryPicker({ onCreated, onJobQueued }: Props) {
             {kind === 'image' ? 'Photos' : 'Videos'}
           </button>
         ))}
-      </div>
+      </div>}
       {state === 'loading' && <p role="status" className="postcard-muted">Checking Companion Memory…</p>}
       {state === 'disconnected' && <p role="status" className="postcard-muted">Companion Memory is not connected for this library. Connect it on your Hub, then check again.</p>}
-      {state === 'unavailable' && <p role="alert" className="postcard-error">Could not reach Companion Memory. Check its connection on your Hub and try again.</p>}
+      {state === 'unavailable' && <p role="alert" className="postcard-error">{eventId ? 'This photo is unavailable. Check the Memory connection and your account on this Hub.' : 'Could not reach Companion Memory. Check its connection on your Hub and try again.'}</p>}
       {(state === 'disconnected' || state === 'unavailable') && <button className="postcard-secondary" onClick={() => setRecheck((n) => n + 1)}>Check connection</button>}
       {state === 'ready' && <>
-        <div className="postcard-memory-filters postcard-form">
+        {!eventId && <div className="postcard-memory-filters postcard-form">
           <label>Find by title, place or person<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
           <label>From date<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
           <label>To date<input type="date" value={until} onChange={(event) => setUntil(event.target.value)} /></label>
-        </div>
+        </div>}
         {!filtered.length && <p role="status" className="postcard-muted">{next ? 'No matches in the loaded memories.' : media.length ? 'No items match these filters.' : `No ${type === 'image' ? 'photos' : 'videos'} in this Memory library.`}</p>}
         <div className="postcard-memory-grid">
           {filtered.map((item) => {

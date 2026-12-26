@@ -283,6 +283,7 @@
   background: linear-gradient(0deg, #16110dfc, #1b1512bf 62%, transparent);
   pointer-events: none;
 }
+.postcard-return { pointer-events: auto; display: inline-flex; gap: 6px; align-items: center; min-height: 44px; font-size: .9rem; }
 .postcard-scene-info { min-width: 0; max-width: 52ch; }
 .postcard-scene-name, .postcard-scene-type { display: flex; align-items: center; gap: 10px; }
 .postcard-scene-type { font-size: .8rem; line-height: 1.3; }
@@ -428,4 +429,17 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .postcard-toast { animation-duration: 0s; }
+}
+
+/* A single photo opened from Memory has no library filters or adjacent tiles. */
+.postcard-memory[data-selection] .postcard-memory-grid { grid-template-columns: minmax(0, 1fr); }
+.postcard-memory[data-selection] > .postcard-link { justify-self: start; }
+.postcard-memory[data-selection] .postcard-card { aspect-ratio: 16/9; }
+@media (min-width: 800px) {
+  .postcard-memory[data-selection] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: clamp(18px, 3vw, 40px);
+    align-items: start;
+  }
+  .postcard-memory[data-selection] > :not(.postcard-memory-grid, .postcard-memory-review) { grid-column: 1 / -1; }
 }
