@@ -1,4 +1,5 @@
 import React from 'react';
+import type { SceneControls } from '../postcards';
 import '@testing-library/jest-dom';
 import { act, render, screen, waitFor } from '@testing-library/react';
 
@@ -222,6 +223,34 @@ const renderLoaded = async () => {
 const arButton = () => document.querySelector('button[title="View in AR"]');
 
 describe('SplatViewer AR entry', () => {
+  it('opens a generated depth photo on a VR-only device without requesting a room hit test', async () => {
+    setXrSupport(['immersive-vr']);
+    const context = jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const session = Object.assign(new EventTarget(), {
+      inputSources: [], end: jest.fn(async () => { session.dispatchEvent(new Event('end')); }),
+    });
+    const request = navigator.xr!.requestSession as jest.Mock;
+    request.mockResolvedValue(session);
+    const controls: React.MutableRefObject<SceneControls | null> = { current: null };
+    const available = jest.fn();
+    const view = render(<SplatViewer file={fakeSplat} frontFacing sceneControlsRef={controls}
+      onHeadsetAvailable={available} />);
+    await waitFor(() => expect(available).toHaveBeenCalledWith(true));
+    expect(screen.queryByTitle('View in AR')).toBeNull();
+    await act(async () => {
+      const handle = await controls.current!.enterHeadset!();
+      expect(handle.active).toBe(true);
+      expect(request.mock.calls[0][0]).toBe('immersive-vr');
+      expect(request.mock.calls[0][1]?.requiredFeatures || []).not.toContain('hit-test');
+      await handle.end();
+      expect(handle.active).toBe(false);
+    });
+    expect(session.end).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(available).toHaveBeenLastCalledWith(false);
+    context.mockRestore();
+  });
+
   it('renders no AR control at all in a browser without WebXR', async () => {
     await renderLoaded();
 

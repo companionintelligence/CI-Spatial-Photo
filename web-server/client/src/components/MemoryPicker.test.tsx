@@ -15,6 +15,8 @@ import { Job, MemoryMedia } from '../api';
  */
 interface Route {
   media?: MemoryMedia[];
+  next?: string;
+  older?: MemoryMedia[];
   mediaFails?: boolean;
   createFails?: boolean;
   /** Polled in order; the last entry repeats. */
@@ -48,15 +50,23 @@ beforeEach(() => {
     const href = String(url);
     const method = ((init || {}) as RequestInit).method || 'GET';
 
+    if (href.endsWith('/engines')) return Promise.resolve(okBody({ engines: [{
+      name: 'depth-image', available: true, inputs: ['image'], intents: ['scene'],
+      models: [
+        { id: 'distill-any-depth-small', label: 'Distill Any Depth', license: 'MIT', commercial: true },
+        { id: 'unavailable', label: 'Missing model', available: false },
+      ],
+    }] }) as Response);
     if (href.includes('/memory/media')) {
       mediaRequests.push(href);
+      if (href.includes('&after=')) return Promise.resolve(okBody({ media: route.older }) as Response);
       return route.mediaFails
         ? Promise.resolve({
             ok: false,
             statusText: 'Bad Gateway',
             text: () => Promise.resolve('companion unreachable'),
           } as Response)
-        : Promise.resolve(okBody({ media: route.media || [] }) as Response);
+        : Promise.resolve(okBody({ media: route.media || [], next_cursor: route.next }) as Response);
     }
     if (href.endsWith('/jobs') && method === 'POST') {
       return route.createFails
@@ -154,13 +164,36 @@ describe('browsing Companion memory', () => {
 });
 
 describe('creating from a memory item', () => {
-  it('sends the ref and nothing else, then hands the finished asset up', async () => {
+  it('keeps selections across pages and sends the chosen model only for a single photo', async () => {
+    await mount({ media: [media()], next: 'a+b/c=', older: [media(), media({ ref: 'other', title: 'Cafe' })] });
+    fireEvent.click(screen.getByRole('button', { name: 'Porch, summer 1998' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review selection (1)' }));
+    expect(screen.getByRole('region', { name: 'Review selected media' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Load older memories' }));
+    expect(await screen.findByRole('button', { name: 'Cafe' })).toBeVisible();
+    expect(mediaRequests[1]).toContain('after=a%2Bb%2Fc%3D');
+    expect(screen.getByRole('button', { name: 'Porch, summer 1998' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('option', { name: 'Missing model' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cafe' }));
+    expect(screen.queryByRole('combobox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cafe' }));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Depth model' }), { target: { value: 'distill-any-depth-small' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create private scene' }));
+    await waitFor(() => expect(polls).toBe(1));
+    const [, request] = (global.fetch as jest.Mock).mock.calls.find(([, init]) => init?.method === 'POST')!;
+    expect(Object.fromEntries(request.body)).toMatchObject({
+      engine: 'depth-image', model: 'distill-any-depth-small', source_type: 'image', private_draft: 'true',
+    });
+  });
+
+  it('uses the Hub depth default for a photo without uploading any files', async () => {
     const onCreated = jest.fn();
     route = { ...route, media: [media({ ref: 'mem:0042' })] };
     render(<MemoryPicker onCreated={onCreated} />);
     await screen.findByText('Porch, summer 1998');
 
-    fireEvent.click(screen.getByText('Porch, summer 1998').closest('button')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Porch, summer 1998' }));
+    await screen.findByRole('combobox', { name: 'Depth model' });
     expect((global.fetch as jest.Mock).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Create private scene' }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith('a1'));
@@ -173,6 +206,8 @@ describe('creating from a memory item', () => {
     // empty file part is what makes FastAPI classify it as an upload with zero
     // images instead of a memory job.
     expect(body.getAll('files')).toEqual([]);
+    expect(body.get('engine')).toBe('depth-image');
+    expect(body.has('model')).toBe(false);
     expect(body.get('memory_refs')).toBe('["mem:0042"]');
   });
 

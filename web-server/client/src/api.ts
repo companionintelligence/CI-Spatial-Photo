@@ -1,6 +1,6 @@
 // API client for the CI Photo Time Machine processing server.
 
-import { apiUrl, canUseManualCredentials, classifyHost, getApiBase, getApiTarget, localFetchOptions } from "./utils/apiTarget";
+import { apiUrl, canUseManualCredentials, classifyHost, getApiBase, getApiTarget, getConnectionRevision, localFetchOptions } from "./utils/apiTarget";
 import { portalAccessToken } from "./utils/portalSession";
 
 /**
@@ -25,11 +25,18 @@ export interface SceneView { yaw: number; pitch: number; zoom: number }
 export interface Postcard { title: string; story: string; opening: SceneView }
 export interface PostcardShare { share_id: string; expires_at: string; url?: string }
 
+export interface DepthCamera {
+  aspect: number;
+  distance: number;
+}
+
 export interface Asset {
   asset_id: string;
   owner: string;
   kind: AssetKind;
   engine: string;
+  engine_model?: string | null;
+  depth_camera?: DepthCamera | null;
   source_type: SourceType;
   source_origin: "upload" | "memory";
   source_filenames: string[];
@@ -277,8 +284,8 @@ async function j<T>(res: Response): Promise<T> {
 }
 
 export const api = {
-  listEngines: (): Promise<{ engines: EngineCapabilities[]; auto_routes?: AutoRoutes }> =>
-    fetch(apiUrl("/api/v1/engines"), requestInit())
+  listEngines: (signal?: AbortSignal): Promise<{ engines: EngineCapabilities[]; auto_routes?: AutoRoutes }> =>
+    fetch(apiUrl("/api/v1/engines"), requestInit({ signal }))
       .then((r) => j<unknown>(r))
       .then((raw) => ({
         engines: normalizeEngines(raw),
@@ -364,9 +371,9 @@ export const api = {
     if (!response.ok) await j(response);
   },
 
-  listMemoryMedia: (type: "image" | "video" = "image", signal?: AbortSignal) =>
-    fetch(apiUrl(`/api/v1/memory/media?type=${type}`), requestInit({ signal })).then((r) =>
-      j<{ media: MemoryMedia[]; status?: "ready" | "disconnected" | "unavailable" }>(r)
+  listMemoryMedia: (type: "image" | "video" = "image", signal?: AbortSignal, after?: string) =>
+    fetch(apiUrl(`/api/v1/memory/media?type=${type}${after ? `&after=${encodeURIComponent(after)}` : ""}`), requestInit({ signal })).then((r) =>
+      j<{ media: MemoryMedia[]; status?: "ready" | "disconnected" | "unavailable"; next_cursor?: string }>(r)
     ),
 
   assetFileUrl: (id: string, format: string) =>
@@ -389,12 +396,12 @@ export async function waitForJob(
   timeoutMs = 20 * 60 * 1000
 ): Promise<Job> {
   const start = Date.now();
-  const target = getApiTarget();
+  const connection = getConnectionRevision();
   // eslint-disable-next-line no-constant-condition
   while (true) {
-    if (getApiTarget() !== target) throw new Error("The processing server changed.");
+    if (getConnectionRevision() !== connection) throw new Error("The processing server changed.");
     const job = await api.getJob(id);
-    if (getApiTarget() !== target) throw new Error("The processing server changed.");
+    if (getConnectionRevision() !== connection) throw new Error("The processing server changed.");
     onUpdate?.(job);
     if (job.status === "done" || job.status === "error" || job.status === "cancelled") return job;
     if (Date.now() - start > timeoutMs) throw new Error("Timed out waiting for job.");

@@ -1,4 +1,11 @@
 import * as THREE from 'three';
+import type { DepthCamera } from '../api';
+
+/** Fit the original photograph by changing the frustum, keeping its pinhole fixed on resize. */
+export function depthPhotoFov(camera: DepthCamera, viewportAspect: number): number {
+  const halfHeight = Math.max(1 / 0.76, camera.aspect / (0.94 * viewportAspect));
+  return THREE.MathUtils.radToDeg(2 * Math.atan(halfHeight / camera.distance));
+}
 
 export const makeAxisFlipCvToGl = () =>
   new THREE.Matrix4().set(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1);

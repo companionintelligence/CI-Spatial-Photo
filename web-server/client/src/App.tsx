@@ -10,10 +10,10 @@ import PostcardActivity from './components/PostcardActivity';
 import PostcardExplore from './components/PostcardExplore';
 import PostcardDialog from './components/PostcardDialog';
 import { EditPostcard, SharePostcard } from './components/PostcardActions';
-import { ServerSetup } from './components/ServerPicker';
+import { ServerPanel, ServerSetup } from './components/ServerPicker';
 import { useHeadTracking } from './hooks/useHeadTracking';
 import { Asset, Intent, Job, Postcard, PostcardAccess, api, fetchAssetAsFile, sceneViewerAsset } from './api';
-import { getApiTarget, probeServer, SAME_ORIGIN, setApiTarget, subscribeApiTarget } from './utils/apiTarget';
+import { getApiTarget, getConnectionRevision, probeServer, SAME_ORIGIN, setApiTarget, subscribeApiTarget } from './utils/apiTarget';
 import { detectXrCapabilities, isIOSLike, XrSessionHandle } from './utils/webxrSession';
 import {
   DEFAULT_VIEW, DEMOS, DemoScene, SceneControls, humanTitle, postcardFor, readDestination, sceneFormat, sceneLabel,
@@ -56,13 +56,15 @@ function App() {
   const [sceneError, setSceneError] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [reopen, setReopen] = useState(0);
-  const [draftJob, setDraftJob] = useState<Job>();
+  const [draftJob, setDraftJob] = useState<{ connection: number; job: Job }>();
   const [intent, setIntent] = useState<Intent>('scene');
   const [dialog, setDialog] = useState<'connect' | 'save' | 'share' | 'ar' | 'details' | null>(null);
   const [controlsHidden, setControlsHidden] = useState(false);
   const [pendingAction, setPendingAction] = useState<'create' | 'memory' | 'activity' | 'save' | null>(null);
   const [tracking, setTracking] = useState(false);
   const [panoramaReady, setPanoramaReady] = useState(false);
+  const [depthHeadsetAvailable, setDepthHeadsetAvailable] = useState(false);
+  const stopCamera = useCallback(() => setTracking(false), []);
   const [headsetSupported, setHeadsetSupported] = useState(false);
   const [startingHeadset, setStartingHeadset] = useState(false);
   const [headset, setHeadset] = useState<XrSessionHandle | null>(null);
@@ -80,7 +82,9 @@ function App() {
   const browserInScene = useRef(false);
 
   const server = useSyncExternalStore(subscribeApiTarget, getApiTarget, getApiTarget);
+  const connection = useSyncExternalStore(subscribeApiTarget, getConnectionRevision, getConnectionRevision);
   const connected = server !== null;
+  const initialConnection = useRef(connection);
   const asset = scene?.type === 'asset' && item?.asset_id === scene.id ? item : null;
   const grant = scene?.type === 'asset' ? scene.grant : undefined;
   const assetId = scene?.type === 'asset' ? scene.id : undefined;
@@ -95,6 +99,7 @@ function App() {
   const activeUrl = fileEntry?.key === fileKey ? fileEntry.url : undefined;
   const allowTracking = Boolean(!sceneError && !startingHeadset && !headset &&
     (isPanorama ? panoramaReady : activeFile && !isMesh));
+  const canEnterHeadset = isPanorama ? panoramaReady && headsetSupported : !isMesh && depthHeadsetAvailable;
   const head = useHeadTracking(tracking && allowTracking);
   const viewerKey = scene?.type === 'local' ? scene.file.name : fileKey;
   const needsHub = scene?.type === 'asset' && !grant && !connected;
@@ -115,13 +120,16 @@ function App() {
   }, [isPanorama]);
 
   useEffect(() => {
-    if (!assetId || grant || connected || !/^https?:$/.test(window.location.protocol)) return;
+    // A sign-out or expiry must not silently switch a private scene to a different Hub.
+    if (!assetId || grant || connected || connection !== initialConnection.current ||
+      !/^https?:$/.test(window.location.protocol)) return;
     const attempt = new AbortController();
     void probeServer(SAME_ORIGIN, { signal: attempt.signal }).then((result) => {
-      if (!attempt.signal.aborted && result.ok && getApiTarget() === null) setApiTarget(SAME_ORIGIN);
+      if (!attempt.signal.aborted && result.ok && getApiTarget() === null &&
+        getConnectionRevision() === connection) setApiTarget(SAME_ORIGIN);
     });
     return () => attempt.abort();
-  }, [assetId, connected, grant]);
+  }, [assetId, connected, connection, grant]);
 
   useEffect(() => {
     if (!connected || grant) {
@@ -138,7 +146,15 @@ function App() {
       if (!attempt.signal.aborted) setGalleryError(errorText(reason, 'Could not load your Hub library.'));
     });
     return () => attempt.abort();
-  }, [connected, grant, server, refresh]);
+  }, [connected, grant, server, connection, refresh]);
+
+  useEffect(() => {
+    if (!connected) {
+      setDraftJob(undefined);
+      if (assetId && !grant) setTracking(false);
+      setDialog((open) => open === 'save' || open === 'ar' || (open === 'share' && assetId) ? null : open);
+    }
+  }, [connected, assetId, grant]);
 
   useEffect(() => {
     setItem(null);
@@ -158,7 +174,7 @@ function App() {
       }
     });
     return () => attempt.abort();
-  }, [assetId, connected, grant, requestedAr, server, reopen]);
+  }, [assetId, connected, grant, requestedAr, server, connection, reopen]);
 
   useEffect(() => {
     setFileEntry(null);
@@ -199,7 +215,7 @@ function App() {
 
   const openHeadset = useCallback(async () => {
     const sceneControls = controls.current;
-    if (!panoramaReady || !sceneControls?.enterHeadset) return;
+    if (!canEnterHeadset || !sceneControls?.enterHeadset) return;
     headsetLaunchHandled.current = true;
     setTracking(false);
     setStartingHeadset(true);
@@ -216,7 +232,7 @@ function App() {
     } finally {
       if (controls.current === sceneControls) setStartingHeadset(false);
     }
-  }, [panoramaReady]);
+  }, [canEnterHeadset]);
 
   useEffect(() => {
     if (!demo || !panoramaReady || !headsetSupported || sceneError || headsetLaunchHandled.current) return;
@@ -335,7 +351,8 @@ function App() {
   };
 
   const onQueued = (job: Job) => {
-    setDraftJob(job);
+    if (connection !== getConnectionRevision()) return;
+    setDraftJob({ connection, job });
     setSection('activity');
   };
 
@@ -362,6 +379,9 @@ function App() {
   };
 
   const save = async (card: Postcard, withView: boolean) => {
+    const checkSession = () => {
+      if (connection !== getConnectionRevision()) throw new Error('Your Hub session changed. Open the scene again.');
+    };
     const view = withView ? controls.current?.readView() : undefined;
     const postcard = { ...card, opening: view || card.opening };
     if (asset && !grant) {
@@ -370,11 +390,17 @@ function App() {
         postcard.opening = controls.current?.readView() || postcard.opening;
       }
       const snapshot = withView ? await controls.current?.cover?.() : undefined;
-      setItem(await (snapshot ? api.savePostcardCover(asset.asset_id, postcard, snapshot)
-        : api.savePostcard(asset.asset_id, postcard)));
+      checkSession();
+      const saved = await (snapshot ? api.savePostcardCover(asset.asset_id, postcard, snapshot)
+        : api.savePostcard(asset.asset_id, postcard));
+      checkSession();
+      setItem(saved);
     } else {
       if (!activeFile || !controls.current?.cover) throw new Error('Let the panorama finish opening first.');
-      const saved = await api.savePanorama(activeFile, await controls.current.cover(), postcard);
+      const snapshot = await controls.current.cover();
+      checkSession();
+      const saved = await api.savePanorama(activeFile, snapshot, postcard);
+      checkSession();
       openScene({ type: 'asset', id: saved.asset_id });
     }
     setRefresh((value) => value + 1);
@@ -445,10 +471,17 @@ function App() {
                     <span>Use your Hub to build an object you can place in your room.</span>
                   </button>
                 </div>
-                {connected && <div id="postcard-create-form"><CreatePanel key={`${server}:${intent}`} initialIntent={intent} onCreated={openCreated} onJobQueued={onQueued} /></div>}
+                {connected && <div id="postcard-create-form"><CreatePanel key={`${connection}:${intent}`} initialIntent={intent} onCreated={openCreated} onJobQueued={onQueued} /></div>}
               </>}
-              {section === 'memory' && <><h2>From Memory</h2><MemoryPicker key={server} onCreated={openCreated} onJobQueued={onQueued} /></>}
-              {section === 'activity' && <><h2>Activity</h2><PostcardActivity key={server} seed={draftJob} onOpen={openCreated} /></>}
+              {(section === 'memory' || section === 'activity') && <>
+                <h2>{section === 'memory' ? 'From Memory' : 'Activity'}</h2>
+                {!connected ? <div className="postcard-form">
+                  <p role="status">Your Hub session ended. Reconnect to continue.</p>
+                  <button className="postcard-primary" onClick={() => choose(section)}>Reconnect Hub</button>
+                </div> : section === 'memory'
+                  ? <MemoryPicker key={connection} onCreated={openCreated} onJobQueued={onQueued} />
+                  : <PostcardActivity key={connection} seed={draftJob?.connection === connection ? draftJob.job : undefined} onOpen={openCreated} />}
+              </>}
             </section>
           )}
         </main>
@@ -466,7 +499,9 @@ function App() {
               sceneViewerAsset={!grant && canMesh && assetId ? sceneViewerAsset(assetId, !asset?.private) : undefined}
               relief={asset?.kind === 'splat'} />}
             {!isPanorama && !isMesh && activeFile && <SplatViewer key={viewerKey} className="h-full w-full" file={activeFile}
-              opening={savedCard?.opening} sceneControlsRef={controls} frontFacing={canMesh}
+              opening={savedCard?.opening} sceneControlsRef={controls} frontFacing={canMesh || Boolean(asset?.depth_camera)}
+              depthCamera={asset?.depth_camera}
+              onHeadsetAvailable={setDepthHeadsetAvailable} onRoomStart={stopCamera}
               hasArAlternative={canMesh} headPosition={tracking && allowTracking ? head.headPosition : null} />}
           </Suspense>
           {!activeFile && !sceneError && !needsHub
@@ -504,7 +539,7 @@ function App() {
           </div>
           <div className="postcard-scene-actions">
             {activeFile && !sceneError && <>
-              {isPanorama && panoramaReady && (headsetSupported || headset) && (
+              {(canEnterHeadset || headset) && (
                 <button className="postcard-primary postcard-headset" disabled={startingHeadset} onClick={() => {
                   if (headset) void headset.end();
                   else void openHeadset();
@@ -531,7 +566,7 @@ function App() {
                   if (placementLabel === 'Place in your room' || grant) { setTracking(false); setSceneError(''); setMeshMode(true); }
                   else setDialog('ar');
                 }}><Smartphone size={16} aria-hidden="true" /> {placementLabel}</button>}
-                <button className={isPanorama && headsetSupported ? 'postcard-secondary' : 'postcard-primary'} onClick={nextScene}>
+                <button className={canEnterHeadset ? 'postcard-secondary' : 'postcard-primary'} onClick={nextScene}>
                   Next scene <ArrowRight size={17} aria-hidden="true" />
                 </button>
               </>}
@@ -548,15 +583,17 @@ function App() {
           <p className="postcard-muted">{isPanorama
             ? 'Drag or use the arrow keys to look around. Press Home to reset the view.'
             : 'Drag to rotate. Pinch or scroll to zoom.'}</p>
-          {isPanorama && headsetSupported && <p className="postcard-muted">In headset view, select the photo to bring the controls in front of you.</p>}
+          {allowTracking && <p className="postcard-muted">Magic Window uses your front camera to move the view as you lean. Camera video stays on this device.</p>}
+          {canEnterHeadset && <p className="postcard-muted">In headset view, select the photo to bring the controls in front of you.</p>}
           {demo && <a className="postcard-link" href={demo.creditUrl} target="_blank" rel="noreferrer">{demo.credit}</a>}
           {isMesh && canMesh && activeUrl && !grant && <a className="postcard-secondary" href={activeUrl} download={`${title}.glb`}>
             <Download size={17} aria-hidden="true" /> Download GLB
           </a>}
         </div>
       </PostcardDialog>}
-      {dialog === 'connect' && <PostcardDialog title="Connect a Companion Hub" onClose={() => { setDialog(null); setPendingAction(null); }}>
-        <ServerSetup onConnected={onConnected} sharedLink={Boolean(assetId && !grant)} />
+      {dialog === 'connect' && <PostcardDialog title={connected ? 'Connected Hub' : 'Connect a Companion Hub'} onClose={() => { setDialog(null); setPendingAction(null); }}>
+        {server ? <div className="postcard-setup"><ServerPanel target={server} onClose={() => setDialog(null)} /></div>
+          : <ServerSetup onConnected={onConnected} sharedLink={Boolean(assetId && !grant)} />}
       </PostcardDialog>}
       {dialog === 'save' && <EditPostcard initial={savedCard || { title, story, opening: DEFAULT_VIEW }}
         hasView={Boolean(activeFile)} onSave={save} onClose={() => setDialog(null)} />}

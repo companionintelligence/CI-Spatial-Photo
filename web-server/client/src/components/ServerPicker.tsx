@@ -4,6 +4,7 @@ import {
   ProbeResult,
   SAME_ORIGIN,
   TargetInfo,
+  canUseManualCredentials,
   describeTarget,
   normalizeTarget,
   probeServer,
@@ -296,7 +297,8 @@ export const ServerSetup: React.FC<{ onConnected: () => void; sharedLink?: boole
         {hasPortal
           ? 'Find your paired Companion Hub with CI Portal or enter a server address.'
           : 'Enter the address of the machine that processes your photos and video.'}{' '}
-        The server address is remembered in this {shell ? 'app' : 'browser'} only.
+        A manually entered server address is remembered in this {shell ? 'app' : 'browser'} only.
+        {hasPortal && ' Portal sign-in lasts for this session.'}
       </p>
 
       <ServerConnection
@@ -349,6 +351,7 @@ export const ServerPanel: React.FC<{ target: string; onClose: () => void }> = ({
 }) => {
   const [editing, setEditing] = useState(false);
   const info = describeTarget(target);
+  const viaPortal = !canUseManualCredentials();
   const label = target === SAME_ORIGIN ? 'this host' : target;
 
   return (
@@ -358,6 +361,7 @@ export const ServerPanel: React.FC<{ target: string; onClose: () => void }> = ({
         <span className="min-w-0 break-all font-medium">{label}</span>
       </div>
 
+      {viaPortal && <p className="postcard-muted mb-3">Signed in with CI Portal for this session. Sign out to disconnect this viewer.</p>}
       {info.warnings.length > 0 && (
         <ul className="mb-2 space-y-1.5">
           {info.warnings.map((warning) => (
@@ -397,7 +401,7 @@ export const ServerPanel: React.FC<{ target: string; onClose: () => void }> = ({
             }}
             className="rounded border border-gray-700 px-2.5 py-1.5 text-gray-400 transition-colors hover:border-gray-600 hover:text-gray-200"
           >
-            Forget
+            {viaPortal ? 'Sign out' : 'Forget'}
           </button>
         </div>
       )}

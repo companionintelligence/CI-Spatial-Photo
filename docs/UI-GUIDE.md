@@ -23,8 +23,10 @@ Android Scene Viewer needs an HTTPS viewer address. Photo Time Machine gives it 
 link to the selected GLB so it can open a private model without carrying the Portal session.
 
 **From Memory** shows the connection state and filters the available items by date, title,
-place, or participant. Select a photo, photo set, or video and review the sources before starting
-the private job. Configure `CI_MEMORY_GRAPHQL_URL`, `CI_MEMORY_TOKEN`, and `CI_MEMORY_OWNER`
+place, or participant. **Load older memories** keeps your selections. Choose **Review selection**
+in a long list to jump to the sources. With one photo selected, choose a **Depth model**
+or use the Hub default. Start the private job and open it from **Activity**.
+Configure `CI_MEMORY_GRAPHQL_URL`, `CI_MEMORY_TOKEN`, and `CI_MEMORY_OWNER`
 on the Hub to use the authenticated media query and writeback. The legacy MCP adapter remains
 available through `CI_MEMORY_MCP_URL`.
 
@@ -95,7 +97,10 @@ keys to look around. **Reset view** or Home returns to the starting direction. S
 front camera adjust your view as you lean. Your viewpoint stays at the panorama’s capture position.
 **More → Close 360° photo** returns to the previous screen.
 
-On a browser with immersive WebXR support, choose **Enter headset view** on a loaded 360° photo.
+Magic Window releases the camera when you turn it off, leave the viewer, start immersive
+viewing or hide the page. Returning to the page restarts active tracking if you left it on.
+After a denial or camera failure, use **Retry camera** to try again.
+On a browser with immersive WebXR support, choose **Enter headset view** on a loaded 360° or depth photo.
 Look around from the photo's capture point. Select the photo to bring the controls back into view.
 **Recenter** aligns the opening view with the direction you face. Select **Exit headset view** or use
 the headset's system exit. See the [headset and store rollout](STORE-ROLLOUT.md).
@@ -108,7 +113,8 @@ to connect to the only server found or select one by Hub name if several are lis
 install requires access to that VPN. Use **Enter a server address instead** for a standalone
 server or an install CI Portal cannot reach from your device.
 
-To look up a different server later, open **More → Processing server → Change server**.
+Use **Refresh Hubs** to check the list again while your Portal approval is valid.
+To change or disconnect later, open **Hub connected** and select **Change server** or **Sign out**.
 The Portal bearer also authorizes the viewer's API, model, and thumbnail requests to the
 selected server. It is held in memory and sent only to that server. A reload or token expiry
 returns to sign-in. A bare viewer URL requires the owner's session. **Share** issues a separate
@@ -214,7 +220,7 @@ without re-uploading it — the server pulls the media directly from memory.
 | Element | Type | Behavior | API |
 | --- | --- | --- | --- |
 | **Photos / Videos** | Toggle buttons | Switches the media type being browsed (active = blue) | `GET /api/v1/memory/media?type=image\|video` |
-| **Media grid** | Buttons (3-col, square) | Click = create a 3D asset from that memory item; then identical flow to Create | `POST /jobs` with `memory_refs=[ref]` |
+| **Media grid** | Selectable photos and videos | Review sources and choose **Create private scene** | `POST /jobs` with `memory_refs=[ref]` |
 | **Status note** | Text | *"Companion memory is not connected."* when `CI_MEMORY_MCP_URL` is unset/unreachable (shown above); *"No media in Companion memory…"* when connected but empty | — |
 | **Job status** | Text | Same live `status — message` line as Create | `GET /jobs/:id` polling |
 
@@ -249,7 +255,7 @@ sequenceDiagram
 | **Status badge** (bottom-left) | `Loading…` → `Loaded N splats`, or a red error | Bottom-left so it never collides with the top bar |
 | **Reference grid** | 2.5 m ground grid for spatial orientation | `THREE.GridHelper`, positioned below the scene |
 | **Format selection** | The viewer downloads the smallest format Spark can parse: **spz → sog → ply** | `viewerSplatFormat()` in `api.ts`; `.spz` is ~10× smaller than `.ply` |
-| **Camera framing** | If the PLY carries SHARP camera metadata: exact intrinsics/extrinsics projection (portal-accurate). Otherwise: automatic bounding-box framing | `makeProjectionFromIntrinsics` / `getBoundingBox` paths |
+| **Camera framing** | SHARP uses embedded camera metadata. Depth photos use the recorded source viewpoint. Other assets use automatic bounding-box framing. | `makeProjectionFromIntrinsics`, `depthPhotoFov`, `getBoundingBox` |
 | **Coordinate handling** | ml-sharp/3DGS assets are OpenCV-convention; the viewer applies a CV→GL axis flip | `makeAxisFlipCvToGl()` |
 | **Head tracking** | While XR is on, orbit/zoom/pan are suspended and the camera is driven by an off-axis frustum instead (see [§6](#6-xr-mode-the-head-tracked-magic-window)). Turning XR off restores the exact pose it left | Only one writer touches the camera per frame; `controls.update()` is not called in XR mode |
 | **View in your room** (bottom-right) | Enters immersive AR: the memory stands on your real floor. **Only rendered on a device that confirmed `immersive-ar` support** — Android Chrome, Quest browser — and only once a memory is loaded. On iPhone/iPad a disclosure explains why there is no button instead. See [`AR.md`](AR.md) | `utils/webxrSession.ts` + `utils/arPlacement.ts`; the session runs on this same renderer via `renderer.xr` and `setAnimationLoop` |

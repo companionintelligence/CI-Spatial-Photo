@@ -269,6 +269,12 @@ export function describeTarget(target: string, shell: NativeShell | null = nativ
 
 type ConnectionSource = 'manual' | 'portal';
 type Connection = { target: string; source: ConnectionSource };
+// A new Portal approval can select a different account on the very same Hub.
+let connectionRevision = 0;
+
+export function getConnectionRevision(): number {
+  return connectionRevision;
+}
 
 function readStored(): Connection | null {
   try {
@@ -332,6 +338,7 @@ export function setApiTarget(raw: string | null, source: ConnectionSource = 'man
 
   if (source !== 'portal') clearPortalSession();
   cached = next === null ? null : { target: next, source };
+  connectionRevision++;
   try {
     if (next === null) window.localStorage.removeItem(STORAGE_KEY);
     else if (source === 'portal') window.localStorage.removeItem(STORAGE_KEY);
@@ -347,6 +354,7 @@ export function setApiTarget(raw: string | null, source: ConnectionSource = 'man
 subscribePortalSession(() => {
   if (cached?.source === 'portal' && !portalAccessToken(cached.target)) {
     cached = null;
+    connectionRevision++;
     listeners.forEach((listener) => listener());
   }
 });

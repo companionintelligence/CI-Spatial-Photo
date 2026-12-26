@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { SceneView } from '../api';
+import type { DepthCamera, SceneView } from '../api';
 import { captureSceneCover, SceneControls } from '../postcards';
 import * as THREE from 'three';
 import { Boxes, Hand, Scan, X } from 'lucide-react';
@@ -14,6 +14,7 @@ import {
   computeMlSharpDepthFocus,
   makeProjectionFromIntrinsics,
   fitDistanceToBox,
+  depthPhotoFov,
 } from '../utils/cameraUtils';
 import {
   calibrationDistanceMeters,
@@ -38,6 +39,7 @@ import {
   resolveReferenceSpace,
 } from '../utils/webxrSession';
 import type { XrCapabilities, XrSessionHandle } from '../utils/webxrSession';
+import { createHeadsetMenu, placeDepthPhoto } from '../utils/headsetMenu';
 import {
   applyPlacement,
   assetFrameFromBounds,
@@ -284,6 +286,8 @@ type ArPhase =
   | 'off'
   /** `requestSession` is in flight, or the session is being handed to three. */
   | 'entering'
+  /** A depth photo in immersive VR uses the in-world menu, without an AR overlay. */
+  | 'viewing'
   /** Session live, nothing placed yet: the reticle is hunting for a surface. */
   | 'scanning'
   /** The memory is standing in the room and the gestures are live. */
@@ -306,6 +310,9 @@ interface SplatViewerProps {
   headPosition?: HeadTracking | null;
   /** A generated photo relief reads best from the original viewing side. */
   frontFacing?: boolean;
+  depthCamera?: DepthCamera | null;
+  onHeadsetAvailable?: (available: boolean) => void;
+  onRoomStart?: () => void;
   /** The parent offers Quick Look through a mesh on devices without WebXR. */
   hasArAlternative?: boolean;
   headTracking?: HeadTracking | null;
@@ -319,6 +326,9 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
   className,
   headPosition,
   frontFacing = false,
+  depthCamera,
+  onHeadsetAvailable,
+  onRoomStart,
   hasArAlternative = false,
   headTracking,
   opening,
@@ -326,6 +336,8 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
 }) => {
   const initialView = useRef(opening);
   const initialFrontFacing = useRef(frontFacing);
+  const photoCamera = useRef(depthCamera && Number.isFinite(depthCamera.aspect) && depthCamera.aspect > 0 &&
+    Number.isFinite(depthCamera.distance) && depthCamera.distance > 0 ? depthCamera : null);
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -385,6 +397,8 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
   const latestHitRef = useRef<THREE.Matrix4 | null>(null);
   const placementRef = useRef<ArPlacement | null>(null);
   const assetFrameRef = useRef<AssetFrame | null>(null);
+  const photoBounds = useRef<THREE.Box3 | null>(null);
+  const headsetMenu = useRef<ReturnType<typeof createHeadsetMenu> | null>(null);
   const arScaleRef = useRef<{ scale: number; limits: ScaleLimits } | null>(null);
   const dragRef = useRef<DragGesture | null>(null);
   const twoFingerRef = useRef<TwoFingerGesture | null>(null);
@@ -567,7 +581,8 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       const tracker = trackerRef.current;
       if (!arPresentingRef.current) grid.visible = !initialFrontFacing.current && !magicWindowRef.current;
       if (arPresentingRef.current) {
-        updateReticle(frame);
+        if (frame && headsetMenu.current) headsetMenu.current.update(frame);
+        else updateReticle(frame);
       } else if (tracker) {
         if (!anchorRef.current) {
           anchorRef.current = captureWindowAnchor(camera, controls.target);
@@ -738,6 +753,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
           camera.projectionMatrixInverse.copy(projection).invert();
       } else {
           camera.aspect = clientWidth / clientHeight;
+          if (photoCamera.current) camera.fov = depthPhotoFov(photoCamera.current, camera.aspect);
           camera.updateProjectionMatrix();
       }
       baseProjection.copy(camera.projectionMatrix);
@@ -769,6 +785,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       // Unmounting with a session live would leave the headset/phone in an AR
       // view rendering into a disposed context, with no UI left to end it.
       void endXrSession();
+      rendererRef.current = null;
       /*
         OrbitControls owns pointer/wheel/touch listeners on the canvas and a
         contextmenu listener, and it is the only object here that was never
@@ -995,6 +1012,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
           const arrival = computeArrivalScale({ size: localBox.getSize(new THREE.Vector3()) });
           arScaleRef.current = { scale: arrival.scale, limits: arrival.limits };
           assetFrameRef.current = assetFrameFromBounds(localBox);
+          photoBounds.current = assetFrameRef.current ? localBox : null;
         } else {
           /*
             No measurable box — an importer that does not expose one. Scale 1 is
@@ -1007,6 +1025,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
           const arrival = computeArrivalScale({ size: { x: 0, y: 0, z: 0 } });
           arScaleRef.current = { scale: arrival.scale, limits: arrival.limits };
           assetFrameRef.current = null;
+          photoBounds.current = null;
         }
 
         // Setup Camera
@@ -1093,6 +1112,19 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
              // Trigger resize to apply projection
              applyProjectionRef.current?.();
 
+        } else if (photoCamera.current && cameraRef.current && controlsRef.current) {
+            // A depth cloud is a bundle of camera rays. Fitting its bounding box instead
+            // exposes gaps between layers even before the user has moved.
+            const { distance } = photoCamera.current;
+            const camera = cameraRef.current;
+            const controls = controlsRef.current;
+            camera.position.set(0, 0, distance);
+            camera.near = distance * 0.001;
+            camera.far = Math.max(100, distance * 32);
+            controls.target.set(0, 0, 0);
+            camera.lookAt(controls.target);
+            controls.update();
+            applyProjectionRef.current?.();
         } else if (mesh.getBoundingBox && cameraRef.current && controlsRef.current) {
             // No camera metadata in the file — every asset the `preview` engine
             // writes is in this branch, because server/app/plywriter.py emits no
@@ -1282,10 +1314,12 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
    * Idempotent and defensive: it is registered as the session's `onEnd`
    * listener, so it runs for a headset being taken off and an Android back
    * gesture as well as for the Exit button — and it also runs on the failure
-   * path of `enterAr`, where half of what it undoes was never done.
+   * path of `enterXr`, where half of what it undoes was never done.
    */
   const restoreFromAr = useCallback(() => {
     arPresentingRef.current = false;
+    headsetMenu.current?.dispose();
+    headsetMenu.current = null;
 
     const renderer = rendererRef.current;
     const scene = sceneRef.current;
@@ -1369,15 +1403,20 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
     setArPhase('off');
   }, [setArPhase]);
 
-  const enterAr = useCallback(async () => {
+  const enterXr = useCallback(async (mode: 'immersive-ar' | 'immersive-vr') => {
     const renderer = rendererRef.current;
     const camera = cameraRef.current;
     const scene = sceneRef.current;
-    if (!renderer || !camera || !scene) return;
-    if (arPhaseRef.current !== 'off') return;
+    const group = memoryGroupRef.current;
+    const bounds = photoBounds.current;
+    const vr = mode === 'immersive-vr';
+    if (!renderer || !camera || !scene || arPhaseRef.current !== 'off' || (vr && (!group || !bounds))) {
+      throw new Error('Wait for the photo to finish opening.');
+    }
 
     setArError(null);
-    setArPhase('entering');
+    setArPhase(vr ? 'viewing' : 'entering');
+    if (!vr) onRoomStart?.();
 
     /*
       First statement after the guards, and deliberately not preceded by an
@@ -1390,21 +1429,22 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
     let handle: XrSessionHandle;
     try {
       handle = await requestXrSession({
-        mode: 'immersive-ar',
+        mode,
         // Without an overlay the page is replaced by the camera feed and there
         // is no Exit button, no placement hint, and no way out but the system
         // back gesture. The root is mounted unconditionally so it is guaranteed
         // to be in the document at this instant; a detached root yields a
         // session whose `domOverlayState` is undefined.
-        domOverlayRoot: overlayRef.current,
+        domOverlayRoot: vr ? undefined : overlayRef.current,
       });
     } catch (e) {
       setArPhase('off');
-      if (isXrSessionError(e)) {
-        setArError(e.message);
-        return;
-      }
       throw e;
+    }
+    if (!handle.active || rendererRef.current !== renderer) {
+      await handle.end();
+      setArPhase('off');
+      return handle;
     }
 
     // Registered before anything can fail, so every failure below unwinds
@@ -1423,7 +1463,11 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
         floor yet still gets a session. Letting three ask blind converts that
         deliberate soft failure back into a hard one.
       */
-      const { type } = await resolveReferenceSpace(handle.session);
+      const type = vr ? 'local' : (await resolveReferenceSpace(handle.session)).type;
+      if (!handle.active || rendererRef.current !== renderer) {
+        await handle.end();
+        return handle;
+      }
       renderer.xr.setReferenceSpaceType(type);
 
       arRestoreRef.current = {
@@ -1442,8 +1486,13 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       // The room has to show through. three builds the XR layer with
       // `alpha: true` regardless of how this renderer's own canvas context was
       // created, so clearing to a transparent black is all passthrough needs.
-      scene.background = null;
-      renderer.setClearAlpha(0);
+      scene.background = vr ? new THREE.Color(0x191815) : null;
+      renderer.setClearAlpha(vr ? 1 : 0);
+      if (vr) {
+        camera.near = 0.02;
+        camera.far = 100;
+        camera.updateProjectionMatrix();
+      }
       if (gridRef.current) gridRef.current.visible = false;
       // Hidden until it is placed: at identity the memory sits on the reference
       // space origin, which on a phone is roughly the user's own feet.
@@ -1452,6 +1501,16 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       renderer.xr.enabled = true;
       arPresentingRef.current = true;
       await renderer.xr.setSession(handle.session);
+      if (!handle.active || rendererRef.current !== renderer) {
+        await handle.end();
+        return handle;
+      }
+      if (vr && group && bounds) {
+        headsetMenu.current = createHeadsetMenu(renderer, scene, handle, (eye, yaw) => {
+          placeDepthPhoto(group, bounds, eye, yaw, photoCamera.current);
+        });
+        return handle;
+      }
 
       /*
         Hit testing against a ray straight out of the viewer, which is what
@@ -1481,17 +1540,16 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
 
         Cheaper and more honest than trying to make the restore re-entrant.
       */
-      if (!handle.active) {
+      if (!handle.active || rendererRef.current !== renderer) {
+        await handle.end();
         restoreFromAr();
-        return;
+        return handle;
       }
 
       handle.session.addEventListener('select', placeAtReticle);
       setArPhase('scanning');
-    } catch (e: any) {
-      setArError(
-        isXrSessionError(e) ? e.message : e?.message || 'The AR session could not be started.',
-      );
+      return handle;
+    } catch (e) {
       // `end()` never rejects, and ending fires `onEnd`, so the restore runs.
       await handle.end();
       /*
@@ -1504,8 +1562,26 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
         idempotent, so the ordinary path pays nothing for it.
       */
       restoreFromAr();
+      throw e;
     }
-  }, [placeAtReticle, restoreFromAr, setArPhase]);
+  }, [onRoomStart, placeAtReticle, restoreFromAr, setArPhase]);
+
+  useEffect(() => {
+    const controls = sceneControlsRef?.current;
+    if (!controls || !frontFacing || !assetReady || !photoBounds.current || !caps?.vr.supported) return;
+    controls.enterHeadset = () => enterXr('immersive-vr');
+    onHeadsetAvailable?.(true);
+    return () => {
+      delete controls.enterHeadset;
+      onHeadsetAvailable?.(false);
+    };
+  }, [assetReady, caps, enterXr, frontFacing, onHeadsetAvailable, sceneControlsRef]);
+
+  const enterAr = () => {
+    void enterXr('immersive-ar').catch((error) => {
+      setArError(isXrSessionError(error) || error instanceof Error ? error.message : 'Could not start AR.');
+    });
+  };
 
   const exitAr = useCallback(() => {
     void endXrSession();
@@ -1651,14 +1727,14 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
         ref={overlayRef}
         data-ar-overlay=""
         className={
-          arPhase === 'off' ? 'pointer-events-none absolute inset-0' : 'absolute inset-0'
+          arPhase === 'off' || arPhase === 'viewing' ? 'pointer-events-none absolute inset-0' : 'absolute inset-0'
         }
         onPointerDown={arPhase === 'placed' ? onOverlayPointerDown : undefined}
         onPointerMove={arPhase === 'placed' ? onOverlayPointerMove : undefined}
         onPointerUp={arPhase === 'placed' ? onOverlayPointerUp : undefined}
         onPointerCancel={arPhase === 'placed' ? onOverlayPointerUp : undefined}
       >
-        {arPhase !== 'off' && (
+        {arPhase !== 'off' && arPhase !== 'viewing' && (
           <div ref={arControlsRef} className="flex items-start justify-between gap-3 p-4 text-white">
             <p className="max-w-[60%] rounded-lg bg-ground/60 px-3 py-2 text-sm leading-snug">
               {arPhase === 'entering' && 'Starting AR…'}

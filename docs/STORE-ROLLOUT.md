@@ -2,7 +2,7 @@
 
 ## First headset release
 
-Open a bundled 360° scene, a saved panorama, or a guest panorama link in a browser that reports
+Open a bundled 360° scene, a saved panorama, a generated depth photo, or a guest link in a browser that reports
 immersive WebXR support. Choose **Enter headset view** after the photo loads. The installed Horizon
 app opens Warm Restaurant and makes one attempt to enter immersive view from the launcher. The
 button remains available if the automatic request is declined. Look around from the
@@ -12,6 +12,11 @@ are facing and keeps the horizon level. Aim at **Exit headset view** and select 
 headset's system exit. The browser viewer still
 supports drag and keyboard controls. Library browsing, scene creation, and link management happen
 in the browser. [Meta's WebXR PWA guide](https://developers.meta.com/vr/documentation/web/pwa-webxr-gs/)
+
+For a depth photo, choose **Enter headset view** to see the photo fixed in space. Lean gently
+to see depth. **Recenter** places it in front of you again. Headset view needs immersive VR
+support. **View in your room** separately requests immersive AR and surface hit testing.
+Verify both flows independently on supported hardware, including exit and a return to touch or mouse controls.
 
 Start with Warm Restaurant and Dinner by the Fire. Validate seated viewing, readability, selection
 and exit with either controller. Turn away, recall the controls, and confirm that only selecting

@@ -240,7 +240,14 @@
 .postcard-form :is(input, label, textarea, select) { min-width: 0; }
 .postcard-form :is(input, select, textarea), .viewer-popover input { font-size: 1rem; }
 .postcard-memory-review li button { flex-shrink: 0; }
-.postcard-memory-review { border: 1px solid var(--line); padding: 18px; border-radius: 8px; display: grid; gap: 12px; }
+.postcard-review-jump {
+  position: sticky; bottom: max(14px, env(safe-area-inset-bottom)); z-index: 2;
+  justify-self: center; box-shadow: 0 3px 16px #0009;
+}
+.postcard-memory-grid button { scroll-margin-block: 122px 76px; }
+.postcard-memory-review { scroll-margin-top: 110px; }
+.postcard-memory-review { border: 1px solid var(--line); padding: 18px; border-radius: 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.postcard-memory-review :is(label, select) { min-width: 0; max-width: 100%; }
 .postcard-memory-review li, .postcard-share-grants li { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
 .postcard-activity ul { display: grid; gap: 10px; }
 .postcard-activity li { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; border: 1px solid var(--line); padding: 14px; border-radius: 8px; }

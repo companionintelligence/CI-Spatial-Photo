@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import { api, waitForJob, AutoRoutes, EngineCapabilities, EngineModelInfo, Intent, Job } from "../api";
-import { getApiTarget } from "../utils/apiTarget";
+import { getConnectionRevision } from "../utils/apiTarget";
 import { jobStatusLine } from "../jobStatus";
 import {
   chooseAutoEngine,
@@ -194,7 +194,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
 
   const submit = async () => {
     if (!files.length) return;
-    const target = getApiTarget();
+    const connection = getConnectionRevision();
     setBusy(true);
     setError(null);
     setJob(null);
@@ -209,7 +209,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
         // whenever the engine changes, so this cannot carry a stale id.
         model: engine ? model || undefined : undefined,
       });
-      if (getApiTarget() !== target) return;
+      if (getConnectionRevision() !== connection) return;
       if (onJobQueued) {
         onJobQueued(created);
         return;

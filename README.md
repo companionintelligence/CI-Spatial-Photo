@@ -33,8 +33,11 @@ with its gallery and share link. See the full tour in [docs/UI-GUIDE.md](docs/UI
   photogrammetry, and **monocular depth** for images and video, with TRELLIS/Hunyuan mesh
   engines slotting in behind one interface.
 - 🎚️ **Pick your model** — Depth Anything V2 Small is the CPU default for photos and video clips
-  in Docker. Other checkpoints include an optional Depth Pro 2 research integration.
+  in Docker. For single photos, try Distill Any Depth Small or ZoeDepth from **Create → Advanced
+  settings → depth-image** or **From Memory → Depth model**. Depth Pro 2 remains research-only.
   See [docs/DEPTH-ENGINES.md](docs/DEPTH-ENGINES.md).
+- **Explore a depth photo** with touch or a mouse, turn on **Magic Window** for front-camera
+  parallax, or choose **Enter headset view** on an immersive WebXR browser.
 - 🐳 **Containerized** — one `docker compose up` for the processing server + web viewer.
 - 🔐 **Companion‑native** — Companion OIDC auth; created assets are written to CI‑Server /
   Hermes memory so your digital twin remembers them.

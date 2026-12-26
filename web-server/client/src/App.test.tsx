@@ -1,10 +1,11 @@
 import React from 'react';
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as THREE from 'three';
 import App from './App';
 import { loadTexture } from './utils/panoramaTexture';
-import { resetApiTargetCache } from './utils/apiTarget';
+import { resetApiTargetCache, setApiTarget } from './utils/apiTarget';
+import { clearPortalSession, setPortalSession } from './utils/portalSession';
 
 // Exercise the real router, panorama, toolbar and keyboard handlers. jsdom supplies
 // neither an image decoder nor a graphics context.
@@ -63,6 +64,36 @@ it('explains why a private scene is waiting for a Hub connection', async () => {
   expect(button('Connect a Hub')).toBeVisible();
   expect(screen.queryByText(/Opening scene/)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+});
+
+it('clears Memory selections for a different Portal session on the same Hub and hides them on expiry', async () => {
+  const endpoint = 'https://hub.example.test';
+  const connect = (token: string) => {
+    setPortalSession(endpoint, token, Date.now() + 60000);
+    setApiTarget(endpoint, 'portal');
+  };
+  const requests = jest.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
+    const token = new Headers(init?.headers).get('Authorization');
+    const title = token === 'Bearer first' ? 'First library' : 'Second library';
+    const payload = String(input).includes('/memory/media')
+      ? { media: [{ ref: 'memory-event:1', kind: 'image', title }] } : { assets: [], engines: [] };
+    return { ok: true, json: async () => payload } as Response;
+  });
+  connect('first');
+  render(<App />);
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Main sections' }))
+    .getByRole('button', { name: 'From Memory' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'First library' }));
+  expect(button('Create private scene')).toBeVisible();
+  act(() => connect('second'));
+  expect(await screen.findByRole('button', { name: 'Second library' })).toBeVisible();
+  expect(screen.queryByText('First library')).toBeNull();
+  expect(screen.queryByText('Create private scene')).toBeNull();
+  requests.mockClear();
+  act(() => clearPortalSession());
+  expect(button('Reconnect Hub')).toBeVisible();
+  expect(screen.queryByText('Second library')).toBeNull();
+  expect(requests).not.toHaveBeenCalled();
 });
 
 it('recovers from a wrong aspect ratio and supports a keyboard-only local viewer', async () => {
