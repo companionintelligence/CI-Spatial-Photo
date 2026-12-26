@@ -15,6 +15,8 @@ from .routes import router
 from .storage import Store
 
 logging.basicConfig(level=logging.INFO)
+# The default httpx INFO record includes signed Memory media URLs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("ptm")
 VERSION = "2.3.0"
 

@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     ci_memory_graphql_url: str = ""
     ci_memory_web_origin: str = ""
     ci_memory_token: str = ""
+    # A rotated secret mount takes precedence over a static token, including on revocation.
+    ci_memory_token_file: Path | None = None
     # Bind the configured Memory credentials to a single Photo principal.
     ci_memory_owner: str = ""
 
@@ -128,9 +130,23 @@ class Settings(BaseSettings):
     def ml_dsa_required(self) -> bool:
         return self.portal_ml_dsa_required.strip().lower() != "off"
 
+    def memory_bearer(self) -> str:
+        """Read at the start of each operation so refreshed grants apply without a restart."""
+        if self.ci_memory_token_file is None:
+            return self.ci_memory_token
+        try:
+            with self.ci_memory_token_file.open("r", encoding="ascii") as secret:
+                token = secret.read(16385)
+        except (OSError, UnicodeError):
+            return ""
+        if len(token) > 16384:
+            return ""
+        token = token.strip()
+        return token if token.isprintable() and " " not in token else ""
+
     @property
     def memory_enabled(self) -> bool:
-        configured = self.memory_mcp_enabled or bool(self.ci_memory_graphql_url and self.ci_memory_token)
+        configured = self.memory_mcp_enabled or bool(self.ci_memory_graphql_url and self.memory_bearer())
         return bool(configured and (self.auth_disabled or self.ci_memory_owner))
 
     @property

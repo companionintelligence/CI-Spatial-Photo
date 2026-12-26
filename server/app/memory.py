@@ -134,6 +134,31 @@ class MemoryClient:
             raise ValueError("Companion Memory returned media outside its configured origin.")
         return resolved
 
+    def _web_origin(self) -> str | None:
+        try:
+            origin = urlsplit(self.settings.ci_memory_web_origin or self.settings.ci_memory_graphql_url)
+            if not origin.hostname or origin.username is not None or origin.password is not None:
+                return None
+            if origin.scheme == "https" or (
+                origin.scheme == "http" and origin.hostname in ("localhost", "127.0.0.1", "::1")
+            ):
+                return f"{origin.scheme}://{origin.netloc}"
+        except ValueError:
+            pass
+        return None
+
+    def _thumbnail_url(self, raw: str) -> str | None:
+        # Check the signed path against the configured API *before* giving it a
+        # browser-facing origin. Preserve the escaped object key and query verbatim.
+        target = urlsplit(self._memory_url(raw))
+        if not self.settings.ci_memory_web_origin:
+            return target.geturl()
+        web = self._web_origin()
+        if not web:
+            return None
+        origin = urlsplit(web)
+        return target._replace(scheme=origin.scheme, netloc=origin.netloc).geturl()
+
     def event_url(self, asset: Asset) -> str | None:
         """Only an owner's saved GraphQL event can supply a return link."""
         if not (self.may_access(asset.owner) and self.settings.ci_memory_graphql_url and asset.memory_id):
@@ -143,14 +168,8 @@ class MemoryClient:
             if not re.fullmatch(r"event:[0-9a-fA-F-]{36}", decoded):
                 return None
             event_id = UUID(decoded[6:])
-            origin = urlsplit(self.settings.ci_memory_web_origin or self.settings.ci_memory_graphql_url)
-            if not origin.hostname or origin.username is not None or origin.password is not None:
-                return None
-            if origin.scheme != "https" and not (
-                origin.scheme == "http" and origin.hostname in ("localhost", "127.0.0.1", "::1")
-            ):
-                return None
-            return f"{origin.scheme}://{origin.netloc}/events/{event_id}"
+            origin = self._web_origin()
+            return f"{origin}/events/{event_id}" if origin else None
         except ValueError:
             return None
 
@@ -165,14 +184,15 @@ class MemoryClient:
                 edge["node"]["name"] for edge in (event.get("participants") or {}).get("edges", [])
                 if (edge.get("node") or {}).get("name")
             ],
-            thumbnail_url=self._memory_url(event["previewUrl"]) if event.get("previewUrl") else None,
+            thumbnail_url=self._thumbnail_url(event["previewUrl"]) if event.get("previewUrl") else None,
         )
 
     async def selected_photo(self, owner: str, event_id: UUID) -> MemoryMedia | None:
-        if not self.may_access(owner) or not self.settings.ci_memory_graphql_url or not self.settings.ci_memory_token:
+        token = self.settings.memory_bearer() if self.may_access(owner) and self.settings.ci_memory_graphql_url else ""
+        if not token:
             return None
         gid = base64.b64encode(f"event:{event_id}".encode()).decode()
-        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=12) as client:
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=12) as client:
             data = await self._query(client, """
                 query SelectedPhoto($id: ID!) {
                   event(id: $id) {
@@ -195,9 +215,10 @@ class MemoryClient:
         if not self.may_access(owner):
             return "disconnected", [], None
         limit = max(1, limit)
-        if self.settings.ci_memory_graphql_url and self.settings.ci_memory_token:
+        token = self.settings.memory_bearer() if self.settings.ci_memory_graphql_url else ""
+        if token:
             try:
-                async with httpx.AsyncClient(headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=12) as client:
+                async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=12) as client:
                     rows: list[MemoryMedia] = []
                     seen = {after}
                     # Consume whole pages so a cursor never skips a matching event.
@@ -253,9 +274,10 @@ class MemoryClient:
     async def download_event_with_title(
         self, owner: Optional[str], ref: str, dest_dir: Path,
     ) -> tuple[Path, str | None]:
-        if not self.may_access(owner) or not self.settings.ci_memory_graphql_url or not self.settings.ci_memory_token:
+        token = self.settings.memory_bearer() if self.may_access(owner) and self.settings.ci_memory_graphql_url else ""
+        if not token:
             raise ValueError("Companion Memory is not connected for this owner.")
-        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=30) as client:
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=30) as client:
             # Resolve a fresh signed URL even for a selection many pages back.
             event_id = ref.removeprefix("memory-event:")
             data = await self._query(client, """
@@ -273,7 +295,9 @@ class MemoryClient:
                 if _presigned(url):
                     client.headers.pop("Authorization", None)
                 async with client.stream("GET", url) as response:
-                    response.raise_for_status()
+                    if not response.is_success:
+                        # HTTPStatusError includes the complete signed download URL.
+                        raise ValueError(f"Memory media download failed (HTTP {response.status_code}).")
                     total = 0
                     with dest.open("wb") as output:
                         async for chunk in response.aiter_bytes():
@@ -324,13 +348,14 @@ class MemoryClient:
             f"Created a 3D {asset.kind} with the {asset.engine} engine from "
             f"{asset.source_type} ({source}). View it at {asset.share_url}."
         )
-        if self.settings.ci_memory_graphql_url and self.settings.ci_memory_token:
+        token = self.settings.memory_bearer() if self.settings.ci_memory_graphql_url else ""
+        if token:
             if asset.source_type == "video" and asset.source_memory_refs:
                 summary = "Open this spatial photo and move your viewpoint to explore a still frame from your video."
             elif asset.source_type == "image" and asset.source_memory_refs:
                 summary = "Open this spatial photo and move your viewpoint to explore the depth of the original image."
             async with httpx.AsyncClient(
-                headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=12,
+                headers={"Authorization": f"Bearer {token}"}, timeout=12,
             ) as client:
                 response = await client.post(self.settings.ci_memory_graphql_url, json={
                     "query": "mutation SavePostcard($input: CreateEventInput!) { createEvent(input: $input) { id } }",

@@ -27,5 +27,10 @@ ENV API_UPSTREAM=http://server:8000 \
     API_RESOLVER=127.0.0.11
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/build /usr/share/nginx/html
+# Static files may be produced under a restrictive umask. The nginx
+# worker needs read access to the bundle, including WASM and the face model.
+RUN chmod -R a+rX /usr/share/nginx/html
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:3000/index.html || exit 1
 EXPOSE 3000
 CMD ["nginx", "-g", "daemon off;"]

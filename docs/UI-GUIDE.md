@@ -27,7 +27,12 @@ place, or participant. **Load older memories** keeps your selections. Choose **R
 in a long list to jump to the sources. With one photo or video selected, choose a **Depth model**
 or use the Hub default. Start the private job and open it from **Activity**.
 Configure `CI_MEMORY_GRAPHQL_URL`, `CI_MEMORY_TOKEN`, and `CI_MEMORY_OWNER`
-on the Hub to use the authenticated media query and writeback. The legacy MCP adapter remains
+on the Hub to use the authenticated media query and writeback. For a rotating grant,
+set `CI_MEMORY_TOKEN_FILE` to a read-only secret file containing just the bearer value.
+Mount its parent directory so an external refresher can replace the file atomically.
+The file takes priority over a static token. Removing or emptying it disables GraphQL access.
+Use an authenticated Photo principal for any personal library.
+The legacy MCP adapter remains
 available through `CI_MEMORY_MCP_URL`.
 
 On a paired Hub with a single Memory, choose **Create spatial photo** on a saved image or video.

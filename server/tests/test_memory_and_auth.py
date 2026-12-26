@@ -452,3 +452,46 @@ def test_return_link_uses_owner_memory_and_never_a_share_capability():
     scene.owner = "alice"
     scene.memory_id = base64.b64encode(b"content:../../admin").decode()
     assert client.event_url(scene) is None
+
+async def test_rotating_memory_secret_is_read_per_request_and_revocation_fails_closed(tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    path = tmp_path / "grant"
+    memory = MemoryClient(_settings(ci_memory_graphql_url="https://memory.test/graphql",
+                                    ci_memory_token="stale", ci_memory_token_file=path,
+                                    ci_memory_owner="alice"))
+    seen = []
+
+    def answer(request):
+        seen.append(request.headers["authorization"])
+        return httpx.Response(200, json={"data": {"event": None}})
+
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr("app.memory.httpx.AsyncClient",
+                        lambda **kw: client_type(**kw, transport=httpx.MockTransport(answer)))
+    assert not memory.enabled
+    for value in ("first", "second"):
+        path.write_text(value + "\n")
+        assert memory.enabled
+        await memory.selected_photo("someone-else", uuid4())
+        await memory.selected_photo("alice", uuid4())
+    for invalid in (b"", b"a\nb", b"\xff", b"a" * 16385):
+        path.write_bytes(invalid)
+        assert not memory.enabled
+    path.unlink()
+    assert await memory.selected_photo("alice", uuid4()) is None
+    assert seen == ["Bearer first", "Bearer second"]
+
+
+def test_signed_thumbnails_use_the_browser_origin_but_not_for_media_downloads():
+    settings = _settings(ci_memory_graphql_url="http://gateway:8642/api/graphql",
+                         ci_memory_web_origin="http://127.0.0.1:4381")
+    client = MemoryClient(settings)
+    preview = "/files/p%2Bq?X-Amz-Signature=a%2Fb&part=1"
+    event = {"id": "video", "mediaUrl": "/movie", "previewUrl": preview, "mediaContentType": "video/mp4"}
+    assert client._event_media(event, "video").thumbnail_url == "http://127.0.0.1:4381/static" + preview
+    assert client._memory_url(preview) == "http://gateway:8642/static" + preview
+    with pytest.raises(ValueError, match="outside"):
+        client._thumbnail_url("https://other.test" + preview)
+    settings.ci_memory_web_origin = "http://not-loopback.test"
+    assert client._thumbnail_url(preview) is None

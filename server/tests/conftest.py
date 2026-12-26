@@ -32,6 +32,7 @@ os.environ["CI_MEMORY_MCP_URL"] = ""
 os.environ["CI_MEMORY_GRAPHQL_URL"] = ""
 os.environ["CI_MEMORY_WEB_ORIGIN"] = ""
 os.environ["CI_MEMORY_TOKEN"] = ""
+os.environ.pop("CI_MEMORY_TOKEN_FILE", None)
 # CORS extras: test_cors.py asserts the exact origin list, so an exported value must not leak in.
 os.environ["ALLOWED_ORIGINS"] = ""
 
