@@ -5,7 +5,8 @@
 //! like the website, it asks for the user's server on first start and keeps the answer in
 //! the webview's local storage (`web-server/client/src/utils/apiTarget.ts`).
 //!
-//! The one native behaviour is where links go. The viewer's links to ci.computer, the docs
+//! Linux also asks for camera access through GTK when Magic Window is enabled.
+//! The viewer's links to ci.computer, the docs
 //! and the shop are ordinary same-tab links. In an app window a same-tab link would replace
 //! the app with a web page and leave no way back, so anything that is not one of the app's
 //! own pages opens in the system browser instead, and the window stays where it was.
@@ -17,6 +18,9 @@
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Runtime, Url, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
+
+#[cfg(target_os = "linux")]
+mod camera;
 
 /// True for the app's own pages: the bundled viewer, and the dev server under `tauri dev`.
 ///
@@ -78,7 +82,9 @@ fn main() {
 
             let nav_app = handle.clone();
             let popup_app = handle.clone();
-            WebviewWindowBuilder::from_config(&handle, &config)?
+            #[cfg(target_os = "linux")]
+            let camera_dev_url = dev_url.clone();
+            let window = WebviewWindowBuilder::from_config(&handle, &config)?
                 .on_navigation(move |url| allow_navigation(&nav_app, url, dev_url.as_ref()))
                 // A modifier-click or `window.open`: never a second app window. A web link goes
                 // to the browser, the same as a plain click.
@@ -89,6 +95,12 @@ fn main() {
                     NewWindowResponse::Deny
                 })
                 .build()?;
+            #[cfg(target_os = "linux")]
+            window.with_webview(move |webview| {
+                camera::install(&webview.inner(), camera_dev_url);
+            })?;
+            #[cfg(not(target_os = "linux"))]
+            let _ = window;
             Ok(())
         })
         .run(tauri::generate_context!())
