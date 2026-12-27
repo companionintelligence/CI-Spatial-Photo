@@ -6,12 +6,17 @@ import { join, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import assert from 'node:assert/strict';
 
-const { values: { build, scene, aspect, distance } } = parseArgs({ options: {
+const { values: { build, scene, aspect, distance, drop, twice } } = parseArgs({ options: {
   build: { type: 'string', default: resolve(import.meta.dirname, '../../web-server/client/build') },
   scene: { type: 'string' },
   distance: { type: 'string', default: '3' },
   aspect: { type: 'string', default: '1.7777777778' },
+  drop: { type: 'string' },
+  twice: { type: 'boolean' },
 } });
+if ((twice || drop !== undefined) && !['metadata', 'file'].includes(drop)) {
+  throw new Error('Use --drop metadata or --drop file, optionally with --twice');
+}
 if (!scene?.toLowerCase().endsWith('.ply') || !statSync(scene).isFile()) {
   throw new Error('Supply --scene <Photo.ply> and optionally --build <viewer build directory>');
 }
@@ -40,14 +45,26 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   const errors = [];
+  const reads = [];
+  let remaining = drop ? (twice ? 2 : 1) : 0;
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
+    if (url.origin === origin && url.pathname === '/api/v1/jobs' && route.request().method() === 'POST') {
+      errors.push('Opening an existing scene tried to submit a job');
+    }
     if (url.origin !== origin || route.request().method() !== 'GET') return route.abort();
     const path = url.pathname;
     if (path === view) return route.fulfill({ path: index });
-    if (path === api) return route.fulfill({ json: asset });
-    if (path === api + '/file' && url.searchParams.get('format') === 'ply') {
+    const isFile = path === api + '/file' && url.searchParams.get('format') === 'ply';
+    if (path === api || isFile) {
+      const kind = isFile ? 'file' : 'metadata';
+      reads.push(kind);
+      if (drop === kind && remaining > 0) {
+        remaining--;
+        return route.abort('connectionclosed');
+      }
+      if (!isFile) return route.fulfill({ json: asset });
       return route.fulfill({ path: resolve(scene), contentType: 'application/octet-stream' });
     }
     if (path === '/api/v1/assets') return route.fulfill({ json: { assets: [asset] } });
@@ -80,6 +97,13 @@ try {
   }
   await page.addInitScript({ content: iwer + '\n;(' + install.toString() + ')();' });
   await page.goto(origin + view);
+  const beforeManualRetry = drop === 'file' ? ['metadata', 'file', 'file'] : ['metadata', 'metadata'];
+  if (twice) {
+    const retry = page.getByRole('button', { name: 'Try again', exact: true });
+    await retry.waitFor();
+    assert.deepEqual(reads, beforeManualRetry);
+    await retry.click();
+  }
   await page.locator('[data-splat-status=ready]').waitFor({ state: 'attached', timeout: 60000 });
   console.log('Scene loaded');
   const enter = page.getByRole('button', { name: 'Enter headset view', exact: true });
@@ -113,6 +137,12 @@ try {
   const stats = await page.evaluate(() => window.measured);
   assert.equal(stats.selects, 2);
   assert.deepEqual(errors, []);
+  if (drop) {
+    // Manual recovery fetches fresh metadata before starting exactly one download.
+    const expected = twice ? [...beforeManualRetry, 'metadata', 'file'] : ['metadata', drop, 'file'];
+    assert.deepEqual(reads, expected);
+    console.log('Scene requests:', reads.join(' → '));
+  }
   console.log('PASS IWER Quest 3, %d stereo frames, two controller selections, returned to Photo', stats.frames);
 } finally {
   await browser.close();

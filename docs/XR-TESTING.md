@@ -86,6 +86,24 @@ frames queried by the viewer with left and right views. It aims at both
 in-headset controls and requires the viewer to return to the entry button.
 IWER and Playwright stay in this test package.
 
+### Check recovery after a dropped connection
+
+Run these four cases from `scripts/xr` against each viewer build. Supply the
+same camera arguments as above if your export uses different values.
+
+```sh
+npm test -- --scene /path/to/photo.ply --drop metadata
+npm test -- --scene /path/to/photo.ply --drop file
+npm test -- --scene /path/to/photo.ply --drop metadata --twice
+npm test -- --scene /path/to/photo.ply --drop file --twice
+```
+
+The test closes the selected connection before any response headers arrive.
+One interruption should recover automatically. With `--twice`, the test waits for
+**Try again**, clicks it once and checks for fresh metadata followed by exactly
+one file download. Each case verifies the request order, rejects attempts to
+create a job and exercises the same stereo and controller checks.
+
 ## End-to-end and camera checks
 
 The file checks skip account access and reconstruction. Separately, sign in on
