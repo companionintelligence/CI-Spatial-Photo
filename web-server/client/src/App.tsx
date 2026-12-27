@@ -46,15 +46,6 @@ const sections = [
   { id: 'activity', label: 'Activity', icon: Clock3 },
 ] as const;
 
-function revealCreateForm() {
-  // Wait for the form to mount and the connection dialog to return focus to its trigger.
-  window.requestAnimationFrame(() => {
-    const form = document.getElementById('postcard-create-form');
-    form?.focus({ preventScroll: true });
-    form?.scrollIntoView({ block: 'nearest' });
-  });
-}
-
 function App() {
   const [eventId, setEventId] = useState(incomingPhoto);
   const [section, setSection] = useState<Section>(eventId ? 'memory' : 'explore');
@@ -71,6 +62,8 @@ function App() {
   const [dialog, setDialog] = useState<'connect' | 'save' | 'share' | 'ar' | 'details' | null>(null);
   const [controlsHidden, setControlsHidden] = useState(false);
   const [pendingAction, setPendingAction] = useState<'create' | 'memory' | 'activity' | 'save' | null>(null);
+  const [focusCreate, setFocusCreate] = useState(false);
+  const createForm = useRef<HTMLDivElement>(null);
   const [tracking, setTracking] = useState(false);
   const [panoramaReady, setPanoramaReady] = useState(false);
   const [depthHeadsetAvailable, setDepthHeadsetAvailable] = useState(false);
@@ -123,6 +116,15 @@ function App() {
   const story = asset?.postcard?.story || demo?.story || '';
   const cover = demo?.cover;
   const sameWebOrigin = /^https?:$/.test(window.location.protocol);
+
+  // Dialog cleanup restores its trigger. Move focus after that cleanup and the
+  // form mount, even if a browser frame ran before React committed the change.
+  useEffect(() => {
+    if (!focusCreate) return;
+    setFocusCreate(false);
+    createForm.current?.focus({ preventScroll: true });
+    createForm.current?.scrollIntoView({ block: 'nearest' });
+  }, [focusCreate]);
 
   useEffect(() => {
     if (!isPanorama) return;
@@ -358,7 +360,7 @@ function App() {
     setIntent(mode);
     if (!connected) { setPendingAction('create'); setDialog('connect'); return; }
     setSection('create');
-    revealCreateForm();
+    setFocusCreate(true);
   };
 
   const onConnected = () => {
@@ -368,7 +370,7 @@ function App() {
     else {
       setDialog(null);
       if (pendingAction) setSection(pendingAction);
-      if (pendingAction === 'create') revealCreateForm();
+      if (pendingAction === 'create') setFocusCreate(true);
     }
     setPendingAction(null);
   };
@@ -498,7 +500,7 @@ function App() {
                     <span>Use your Hub to build an object you can place in your room.</span>
                   </button>
                 </div>
-                {connected && <div id="postcard-create-form" role="group" aria-label="Choose media" tabIndex={-1}>
+                {connected && <div ref={createForm} id="postcard-create-form" role="group" aria-label="Choose media" tabIndex={-1}>
                   <CreatePanel key={`${connection}:${intent}`} initialIntent={intent} onCreated={openCreated} onJobQueued={onQueued} />
                 </div>}
               </>}

@@ -57,7 +57,7 @@ it('explains disconnected options and offers a local panorama without selecting 
   expect(screen.getByRole('button', { name: /Open a 360° photo/ })).toHaveTextContent('No Hub needed');
 });
 
-it('brings the Scan paste control into reach after connecting from Create', async () => {
+it.each(['normal', 'early'])('focuses the Scan media controls after connection with %s frame timing', async (timing) => {
   const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   const read = jest.fn();
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { read } });
@@ -75,10 +75,16 @@ it('brings the Scan paste control into reach after connecting from Create', asyn
     fireEvent.click(button('Create'));
     const depth = screen.getByRole('button', { name: /Make a depth photo/ });
     expect(depth).toHaveTextContent(/Connect your Hub.*paste a frame from Scan/);
+    depth.focus();
     fireEvent.click(depth);
     expect(screen.queryByRole('button', { name: /Paste photo from Scan/ })).toBeNull();
     const manual = screen.queryByText('Connect another way');
     if (manual) fireEvent.click(manual);
+    // A browser frame can run before React commits the dialog dismissal.
+    if (timing === 'early') jest.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callback(performance.now());
+      return 1;
+    });
     fireEvent.click(button('Same host as this page'));
     const form = await screen.findByRole('group', { name: 'Choose media' });
     await waitFor(() => expect(form).toHaveFocus());
