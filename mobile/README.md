@@ -12,6 +12,19 @@ you trust that relays device approval to your private Portal. Verify the Portal 
 match the displayed code before approving. The app checks the selected server with the
 grant before switching. It retries an interrupted configuration lookup once.
 
+On Android, if the browser closes or fails to load, return to Photo and tap
+**Reopen CI Portal**. You can also enter the same code at the displayed
+`/device` address in another trusted browser. Stop if you see a certificate
+warning. Once you approve, Photo retries a dropped HTTPS health or engine
+request once within the original connection timeout. It keeps the grant on
+the selected server without requesting another code.
+
+The Android test driver can use `openApprovalPage(page, issuer, address)` from
+`scripts/approval-navigation.mjs` for a separate Playwright approval browser.
+It retries a navigation only when Chromium replaces its certificate verifier
+before the page commits. Wait for the form before submitting it once. The APK
+cannot control certificate verification in another browser.
+
 **Sign in with CI Portal** still starts hosted discovery. A session-only web launcher,
 an unauthenticated server and a public scene link cannot accept a private device grant.
 

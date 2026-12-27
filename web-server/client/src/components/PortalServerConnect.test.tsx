@@ -102,6 +102,85 @@ it('refuses private sign-in on a legacy server without issuing a device code', a
   expect(getApiTarget()).toBeNull();
 });
 
+it('reopens Android approval with the same code and pending grant after a browser interruption', async () => {
+  const calls = mockRequests([], { privateHub: true, pending: true });
+  const connected = mountConnection(backend);
+  const link = await screen.findByRole('link', { name: 'Open CI Portal' });
+  link.addEventListener('click', event => event.preventDefault());
+  fireEvent.click(link);
+  const reopen = screen.getByRole('link', { name: 'Reopen CI Portal' });
+  expect(reopen.getAttribute('target')).toBe('_self');
+  expect(reopen.getAttribute('href')).toBe(portal + '/device?user_code=ABCD-EFGH');
+  expect(screen.getByText(portal + '/device')).toBeTruthy();
+  fireEvent.click(reopen);
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(3));
+  expect(calls.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+    '/api/v1/portal/config', '/api/v1/portal/device/code', '/api/v1/portal/device/token',
+  ]);
+  expect(calls.mock.calls[2][1]?.signal?.aborted).toBe(false);
+  expect(connected).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Back to connection options' }));
+  expect(calls.mock.calls[2][1]?.signal?.aborted).toBe(true);
+  expect(screen.queryByText('ABCD-EFGH')).toBeNull();
+});
+
+it.each(['/healthz', '/api/v1/engines'])('recovers Android approval after a dropped %s read', async path => {
+  const calls = mockRequests([], { privateHub: true });
+  const respond = calls.getMockImplementation()!;
+  let attempts = 0;
+  calls.mockImplementation(async (url, init) => {
+    if (url === backend + path && ++attempts === 1) throw new TypeError('Failed to fetch');
+    return respond(url, init);
+  });
+  const connected = mountConnection(backend);
+  await waitFor(() => expect(connected).toHaveBeenCalledTimes(1), { timeout: 3000 });
+  expect(calls.mock.calls.filter(([url]) => url === backend + '/api/v1/portal/device/code')).toHaveLength(1);
+  const probes = calls.mock.calls.filter(([url]) => !String(url).includes('/portal/'));
+  expect(probes.map(([url]) => new URL(String(url)).pathname)).toEqual(['/healthz', path, '/api/v1/engines']);
+  for (const [url, init] of probes) {
+    expect(new URL(String(url)).origin).toBe(backend);
+    expect(init).toMatchObject({ method: 'GET', redirect: 'error', credentials: 'omit',
+      headers: { Authorization: 'Bearer portal-token' } });
+  }
+});
+
+it('does not retry a refused Android grant or replace it with hosted discovery', async () => {
+  const calls = mockRequests([], { privateHub: true });
+  const respond = calls.getMockImplementation()!;
+  calls.mockImplementation(async (url, init) => url === backend + '/healthz'
+    ? { ok: false, status: 403, json: async () => ({}) } as Response : respond(url, init));
+  const connected = mountConnection(backend);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/403/);
+  expect(connected).not.toHaveBeenCalled();
+  expect(calls.mock.calls.filter(([url]) => url === backend + '/healthz')).toHaveLength(1);
+  expect(calls.mock.calls.every(([url]) => new URL(String(url)).origin === backend)).toBe(true);
+});
+
+it.each([true, false])('bounds Android probe retries after disconnect (cancel = %s)', async cancel => {
+  const calls = mockRequests([], { privateHub: true });
+  const respond = calls.getMockImplementation()!;
+  let reads = 0;
+  calls.mockImplementation(async (url, init) => {
+    if (url === backend + '/api/v1/engines') {
+      reads++;
+      throw new TypeError('Failed to fetch');
+    }
+    return respond(url, init);
+  });
+  const connected = mountConnection(backend);
+  await waitFor(() => expect(reads).toBe(1));
+  if (cancel) {
+    fireEvent.click(screen.getByRole('button', { name: 'Back to connection options' }));
+    await new Promise(resolve => setTimeout(resolve, 450));
+  } else {
+    await screen.findByRole('alert');
+  }
+  expect(reads).toBe(cancel ? 1 : 2);
+  expect(Boolean(screen.queryByRole('alert'))).toBe(!cancel);
+  expect(connected).not.toHaveBeenCalled();
+  expect(getApiTarget()).toBeNull();
+});
+
 it('does not automatically repeat a device code POST on disconnect', async () => {
   const calls = mockRequests([], { privateHub: true });
   calls.mockResolvedValueOnce({

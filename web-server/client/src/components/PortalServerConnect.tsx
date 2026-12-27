@@ -17,7 +17,7 @@ import { clearPortalSession, setPortalSession } from '../utils/portalSession';
 type Stage =
   | { type: 'private' }
   | { type: 'starting' | 'finding' }
-  | { type: 'approval'; signIn: PortalSignIn }
+  | { type: 'approval'; signIn: PortalSignIn; opened?: boolean }
   | { type: 'servers'; results: PortalBackends; error?: string; connecting?: string }
   | { type: 'error'; message: string };
 
@@ -183,9 +183,21 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
             href={stage.signIn.verificationUrl}
             target={nativeShell() === 'android' ? '_self' : '_blank'}
             rel="noopener noreferrer"
+            onClick={() => {
+              // Android hands this navigation to another browser. Keep polling the
+              // original grant even if that browser fails before loading Portal.
+              if (nativeShell() === 'android') setStage({ ...stage, opened: true });
+            }}
           >
-            Open CI Portal <ExternalLink size={15} aria-hidden="true" />
+            {stage.opened ? 'Reopen CI Portal' : 'Open CI Portal'} <ExternalLink size={15} aria-hidden="true" />
           </a>
+          {stage.opened && (
+            <p className="break-words text-xs text-gray-300">
+              If the browser didn’t load, reopen it with this code or visit{' '}
+              <span className="select-text break-all">{stage.signIn.endpoint.issuer}/device</span>{' '}
+              in another browser. Never bypass a certificate warning.
+            </p>
+          )}
           <p role="status" className="text-xs text-gray-400">Waiting for approval</p>
         </>
       )}
