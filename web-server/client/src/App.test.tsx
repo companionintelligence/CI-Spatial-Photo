@@ -66,6 +66,34 @@ it('explains why a private scene is waiting for a Hub connection', async () => {
   expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
 });
 
+it.each(['/view/a_sample', '/#memory-event=d757497b-1a97-4ea1-bbce-a7850a911335'])(
+  'keeps the sign-in action available when a fresh link to %s reaches a protected Hub',
+  async (link) => {
+    window.history.replaceState({}, '', link);
+    const fetcher = jest.spyOn(global, 'fetch').mockImplementation(async (input) => {
+      const health = String(input) === '/healthz';
+      return { ok: health, status: health ? 200 : 401, json: async () => ({ status: 'ok' }) } as Response;
+    });
+    await act(async () => { render(<App />); });
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/healthz', '/api/v1/engines']);
+    expect(button(link.includes('memory-event') ? 'Reconnect Hub' : 'Connect a Hub')).toBeVisible();
+    expect(window.location.pathname + window.location.hash).toBe(link);
+  },
+);
+
+it('opens a same-origin Memory link when the Hub accepts this session, even with no engines listed', async () => {
+  const id = 'd757497b-1a97-4ea1-bbce-a7850a911335';
+  window.history.replaceState({}, '', '/#memory-event=' + id);
+  const fetcher = jest.spyOn(global, 'fetch').mockImplementation(async () => ({
+    ok: true, json: async () => ({ status: 'ok', assets: [], engines: [], media: [] }),
+  } as Response));
+  render(<App />);
+  await waitFor(() => expect(fetcher).toHaveBeenCalledWith('/api/v1/memory/selection', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ event_id: id }),
+  })));
+  expect(screen.queryByRole('button', { name: 'Reconnect Hub' })).toBeNull();
+});
+
 it('clears Memory selections for a different Portal session on the same Hub and hides them on expiry', async () => {
   const endpoint = 'https://hub.example.test';
   const connect = (token: string) => {

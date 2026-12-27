@@ -130,7 +130,9 @@ function App() {
       !/^https?:$/.test(window.location.protocol)) return;
     const attempt = new AbortController();
     void probeServer(SAME_ORIGIN, { signal: attempt.signal }).then((result) => {
-      if (!attempt.signal.aborted && result.ok && getApiTarget() === null &&
+      // Health is public even when a fresh tab still needs device approval.
+      // Preserve the incoming scene or Memory link until this browser has access.
+      if (!attempt.signal.aborted && result.ok && result.engineCount !== undefined && getApiTarget() === null &&
         getConnectionRevision() === connection) setApiTarget(SAME_ORIGIN);
     });
     return () => attempt.abort();
