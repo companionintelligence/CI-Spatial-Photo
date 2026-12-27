@@ -130,6 +130,11 @@ to connect to the only server found or select one by Hub name if several are lis
 install requires access to that VPN. Use **Enter a server address instead** for a standalone
 server or an install CI Portal cannot reach from your device.
 
+For an isolated Portal on a private network, select **Sign in to a private Hub** in the native
+app. Enter the HTTPS address and port of the authenticated Photo server. Check the Portal
+address and compare the code on both screens before approving. The selected server relays
+the request and receives the grant. A different server listed by Portal cannot replace it.
+
 Use **Refresh Hubs** to check the list again while your Portal approval is valid.
 To change or disconnect later, open **Hub connected** and select **Change server** or **Sign out**.
 The Portal bearer also authorizes the viewer's API, model, and thumbnail requests to the
@@ -142,8 +147,13 @@ On an authenticated Photo Time Machine release, the Hub administrator can allow 
 `/healthz` and `/api/v1` paths through the Hub login. Photo Time Machine still checks Portal
 tokens on account routes. Keep the Hub login in front of older packages that lack account auth.
 
-When moving an existing single-owner library to Portal sign-in, stop Photo Time Machine and
-back up its data volume. Use the exact Portal principal for the account that owns the old library.
+Before a managed upgrade, finish pending jobs, stop Photo Time Machine and back up the data
+volume. Restore a copy to a separate directory and compare the original uploads, metadata and
+scene files. Keep the Hub's pre-update backup as well. Check the installed version and the
+health of both services after the update. An accepted update request can still roll back.
+
+When moving an existing single-owner library to Portal sign-in, keep the updated app stopped
+for migration. Use the exact Portal principal for the account that owns the old library.
 Run `python -m app.migrate_legacy_owner --asset-dir /data/assets --owner PORTAL_PRINCIPAL` against
 the stopped app's mounted asset directory to see the asset and job counts. Add `--apply` to move
 the old `dev@local` records to that account. Reconstruction outputs stay in place.

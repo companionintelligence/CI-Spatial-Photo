@@ -4,6 +4,17 @@ The Android and iOS apps bundle the same viewer. Connect the app to your Photo T
 processing server to create depth from photos or video, browse saved memories and use Magic
 Window. The browser and app do their own front-camera tracking. Video frames stay on the device.
 
+## Private Hub sign-in
+
+Connect to the private network, then select **Connect Hub** and **Sign in to a private Hub**.
+Enter the HTTPS origin of your authenticated Photo server, including the port. Use a server
+you trust that relays device approval to your private Portal. Verify the Portal address and
+match the displayed code before approving. The app checks the selected server with the
+grant before switching. It retries an interrupted configuration lookup once.
+
+**Sign in with CI Portal** still starts hosted discovery. A session-only web launcher,
+an unauthenticated server and a public scene link cannot accept a private device grant.
+
 ## iPhone and iPad
 
 Use Xcode 26 or later and the iOS 15+ simulator or device runtime. Install the CLI dependencies
