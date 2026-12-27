@@ -22,6 +22,9 @@ export interface PortalSignIn {
 export interface PortalEndpoint {
   issuer: string;
   viaServer: boolean;
+  useCurrentHub?: boolean;
+  /** Entered in the native picker. Never read this origin from a server response. */
+  nativeOrigin?: string;
 }
 
 export interface PortalGrant {
@@ -45,40 +48,63 @@ export function canDiscoverPortalBackend(): boolean {
     (nativeShell() !== null || ['http:', 'https:'].includes(window.location.protocol));
 }
 
-async function portalEndpoint(signal: AbortSignal): Promise<PortalEndpoint> {
-  if (nativeShell() !== null || PHOTO_WEB_ORIGINS.has(window.location.origin)) {
+function privateOrigin(input: string): string {
+  const message = 'Enter the HTTPS address of your Photo server, including its port if needed.';
+  const value = input.trim();
+  if (!nativeShell() || !/^https:\/\/[^\s/?#@\\]+\/?$/i.test(value)) throw new Error(message);
+  try {
+    return new URL(value).origin;
+  } catch {
+    throw new Error(message);
+  }
+}
+
+async function portalEndpoint(signal: AbortSignal, nativeHub?: string): Promise<PortalEndpoint> {
+  if (nativeHub === undefined && (nativeShell() !== null || PHOTO_WEB_ORIGINS.has(window.location.origin))) {
     return { issuer: PORTAL_ORIGIN, viaServer: false };
   }
-  const response = await fetch('/api/v1/portal/config', {
-    credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal,
+  const nativeOrigin = nativeHub === undefined ? undefined : privateOrigin(nativeHub);
+  const config = () => requestJson(`${nativeOrigin ?? ''}/api/v1/portal/config`, {}, signal);
+  // Recover a dropped connection only for the anonymous configuration GET.
+  const { ok, body } = await config().catch(async error => {
+    if (signal.aborted || !(error instanceof TypeError || error?.name === 'AbortError')) throw error;
+    await delay(350, signal);
+    return config();
   });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || typeof body?.issuer !== 'string') {
+  if (!ok || typeof body?.issuer !== 'string') {
     throw new Error('This Photo Time Machine server has no CI Portal issuer configured.');
+  }
+  if (nativeOrigin && body.use_current_hub !== true) {
+    throw new Error('This Photo server does not support private Portal sign-in. Check the server address.');
   }
   const issuer = new URL(body.issuer);
   if (issuer.protocol !== 'https:' || issuer.href !== `${issuer.origin}/`) {
     throw new Error('This Photo Time Machine server returned an invalid CI Portal issuer.');
   }
-  return { issuer: issuer.origin, viaServer: true };
+  return { issuer: issuer.origin, viaServer: true, useCurrentHub: body.use_current_hub === true, nativeOrigin };
 }
 
 function portalPath(endpoint: PortalEndpoint, path: string): string {
   if (!endpoint.viaServer) return new URL(path, endpoint.issuer).href;
-  if (path === '/api/auth/device/code') return '/api/v1/portal/device/code';
-  if (path === '/api/auth/device/token') return '/api/v1/portal/device/token';
+  const base = endpoint.nativeOrigin ?? '';
+  if (path === '/api/auth/device/code') return base + '/api/v1/portal/device/code';
+  if (path === '/api/auth/device/token') return base + '/api/v1/portal/device/token';
   if (path === `/api/users/me/apps?slug=${CLIENT_ID}`) return '/api/v1/portal/apps';
   throw new Error('Unsupported Portal route');
 }
 
 async function portalRequest(endpoint: PortalEndpoint, path: string, init: RequestInit, signal: AbortSignal) {
+  return requestJson(portalPath(endpoint, path), init, signal);
+}
+
+async function requestJson(url: string, init: RequestInit, signal: AbortSignal) {
   const request = new AbortController();
   const abort = () => request.abort();
   signal.addEventListener('abort', abort, { once: true });
   if (signal.aborted) abort();
   const timeout = window.setTimeout(abort, REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(portalPath(endpoint, path), {
+    const response = await fetch(url, {
       ...init,
       credentials: 'omit',
       redirect: 'error',
@@ -103,8 +129,8 @@ function devicePost(endpoint: PortalEndpoint, path: string, values: Record<strin
 const positiveNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
 
-export async function startPortalSignIn(signal: AbortSignal): Promise<PortalSignIn> {
-  const endpoint = await portalEndpoint(signal);
+export async function startPortalSignIn(signal: AbortSignal, nativeHub?: string): Promise<PortalSignIn> {
+  const endpoint = await portalEndpoint(signal, nativeHub);
   const shell = nativeShell();
   const platform = shell === 'ios' ? 'iOS' : shell === 'android' ? 'Android' : shell === 'desktop' ? 'Desktop' : 'Web browser';
   const { ok, body } = await devicePost(endpoint, 'code', {
@@ -218,7 +244,16 @@ export function parsePortalBackends(value: unknown): PortalBackends {
   return { servers: Array.from(servers.values()), localOnly };
 }
 
+// A relayed device grant is already issued through this origin. Never use
+// an address supplied by the config response as the bearer destination.
+export function currentHub(endpoint: PortalEndpoint, location: Pick<Location, 'protocol' | 'origin' | 'hostname'>): PortalBackend | null {
+  if (!endpoint.viaServer || !endpoint.useCurrentHub || location.protocol !== 'https:') return null;
+  return { url: location.origin, name: location.hostname, reach: location.hostname.endsWith('.ts.net') ? 'tailnet' : 'public' };
+}
+
 export async function findPortalBackends(token: string, signal: AbortSignal, endpoint: PortalEndpoint): Promise<PortalBackends> {
+  const local = currentHub(endpoint, endpoint.nativeOrigin ? new URL(endpoint.nativeOrigin) : window.location);
+  if (local) return { servers: [local], localOnly: 0 };
   const { ok, body } = await portalRequest(endpoint, `/api/users/me/apps?slug=${CLIENT_ID}`, {
     headers: { Authorization: `Bearer ${token}` },
   }, signal);

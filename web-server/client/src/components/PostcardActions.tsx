@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import { Asset, Postcard, PostcardShare, api } from '../api';
 import PostcardDialog from './PostcardDialog';
 import { nativeShell } from '../utils/nativeShell';
@@ -80,10 +81,13 @@ export function SharePostcard({ asset, title, cover, demoUrl, arHandoff, onClose
   if (arHandoff) sendLink?.searchParams.set('mode', 'ar');
   const link = sendLink?.href || '';
   let reach = '';
+  let portable = false;
   if (link) {
     const viewer = new URL(link);
     const hub = new URLSearchParams(viewer.hash.slice(1)).get('hub');
     const address = hub ? new URL(hub) : viewer;
+    portable = address.protocol === 'https:' && viewer.protocol === 'https:' &&
+      classifyHost(address.hostname) !== 'loopback' && classifyHost(viewer.hostname) !== 'loopback';
     if (!/^https?:$/.test(address.protocol) || classifyHost(address.hostname) === 'loopback') {
       reach = 'This address only opens on this device. Set a reachable public or Private VPN address on the Hub.';
     } else if (classifyHost(address.hostname) === 'private' || address.hostname.endsWith('.ts.net')) {
@@ -118,9 +122,16 @@ export function SharePostcard({ asset, title, cover, demoUrl, arHandoff, onClose
         )}
         {!asset && !demoUrl && <p className="postcard-muted">{nativeShell() ? 'Save this scene to a reachable Hub to send it from the app.' : 'Save the scene to your library before sharing it.'}</p>}
         {link && <div className="postcard-share-link">
+          {active && <p className="postcard-muted">Guest access ends <time dateTime={active.expires_at}>{new Date(active.expires_at).toLocaleString()}</time>. Your original Memory stays private. Guests can keep a copy of the scene.</p>}
           <label>Postcard link<input readOnly value={link} onFocus={(event) => event.target.select()} /></label>
           {reach && <p className="postcard-error">{reach}</p>}
+          {portable && <details className="postcard-code">
+            <summary>Show QR code</summary>
+            <p className="postcard-muted">Anyone who scans this code gets the same access as the link.</p>
+            <QRCodeSVG value={link} title="Scan to open this postcard" size={208} marginSize={4} />
+          </details>}
           <div className="postcard-row-actions">
+            {portable && <a className="postcard-secondary" href={link} target="_blank" rel="noreferrer">Preview as guest</a>}
             <button className="postcard-secondary" onClick={async () => {
               try { await navigator.clipboard.writeText(link); setNote('Link copied.'); }
               catch { setNote('Select the link to copy it manually.'); }

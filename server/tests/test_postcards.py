@@ -252,3 +252,22 @@ async def test_memory_adapter_reads_authorized_media_and_records_derivation(monk
     assert "spatial photo" in derived["description"] and "https://" not in derived["description"]
     assert derived["metadata"]["source_memory_refs"] == ["memory-event:dinner-event"]
     assert derived["metadata"]["engine_model"] == "distill-any-depth-small"
+
+
+def test_separate_guest_endpoint_does_not_publish_the_private_owner_host():
+    import pytest
+    from app.config import Settings
+
+    viewer = "https://viewer.example"
+    private = "http://127.0.0.1:18812"
+    settings = Settings(public_base_url=private, postcard_viewer_origin=viewer,
+                        postcard_api_origin="https://guests.example:443/")
+    url = urlsplit(settings.postcard_url("a_test", "id.key"))
+    assert url.netloc == "viewer.example" and url.query == ""
+    assert parse_qs(url.fragment) == {"share": ["id.key"], "hub": ["https://guests.example"]}
+    assert settings.share_url("a_test") == private + "/view/a_test"
+    with pytest.raises(ValueError):
+        Settings(postcard_api_origin="https://guests.example")
+    for address in ("http://guests.example", "https://user@example.com", "https://example.com/path"):
+        with pytest.raises(ValueError):
+            Settings(postcard_viewer_origin=viewer, postcard_api_origin=address)

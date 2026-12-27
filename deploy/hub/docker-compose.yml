@@ -1,0 +1,21 @@
+# Hub user-config overlay. Use with the marketplace compose, never standalone.
+# No ports, networks, data paths, credentials, access controls or routing overrides.
+services:
+  ci-photo-time-machine:
+    image: ci-photo-hub:viewer-depth-v1
+    pull_policy: never
+  ci-photo-time-machine-server:
+    image: ci-photo-hub:server-depth-v1
+    pull_policy: never
+    environment:
+      DEFAULT_ENGINE: depth-image
+      DEPTH_MODEL: distill-any-depth-small
+      DEPTH_VIDEO_MODEL: distill-any-depth-small
+      DEPTH_AUTO_ROUTE: "1"
+      DEPTH_VIDEO_MAX_FRAMES: "8"
+      DEPTH_VIDEO_FPS: "1"
+      DEPTH_MAX_POINTS: "180000"
+      OMP_NUM_THREADS: "6"
+      HF_HOME: /models
+      MODEL_WEIGHTS_DIR: /models/hub
+      HF_HUB_OFFLINE: "1"

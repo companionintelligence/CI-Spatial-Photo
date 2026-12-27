@@ -24,14 +24,21 @@ link to the selected GLB so it can open a private model without carrying the Por
 
 **From Memory** shows the connection state and filters the available items by date, title,
 place, or participant. **Load older memories** keeps your selections. Choose **Review selection**
-in a long list to jump to the sources. With one photo selected, choose a **Depth model**
+in a long list to jump to the sources. With one photo or video selected, choose a **Depth model**
 or use the Hub default. Start the private job and open it from **Activity**.
 Configure `CI_MEMORY_GRAPHQL_URL`, `CI_MEMORY_TOKEN`, and `CI_MEMORY_OWNER`
-on the Hub to use the authenticated media query and writeback. The legacy MCP adapter remains
+on the Hub to use the authenticated media query and writeback. For a rotating grant,
+set `CI_MEMORY_TOKEN_FILE` to a read-only secret file containing just the bearer value.
+Mount its parent directory so an external refresher can replace the file atomically.
+The file takes priority over a static token. Removing or emptying it disables GraphQL access.
+Use an authenticated Photo principal for any personal library.
+The legacy MCP adapter remains
 available through `CI_MEMORY_MCP_URL`.
 
-On a paired Hub with a single Memory, choose **Create spatial photo** on a saved image.
-Portal confirms the matching install. Select **Review photo** to open just that event.
+On a paired Hub with a single Memory, choose **Create spatial photo** on a saved image or video.
+Portal confirms the matching install. Select **Review memory** to open just that event.
+A video produces one spatial still from a sharp frame. Distill Any Depth Small can
+process either source when its weights are installed.
 After reconstruction, **View in Memory** opens the private event. Choose **View original
 memory** there to return to the source, or **Open spatial photo** to revisit the scene.
 Set `CI_MEMORY_WEB_ORIGIN` to the public HTTPS Memory origin if GraphQL uses an internal
@@ -116,10 +123,17 @@ the headset's system exit. See the [headset and store rollout](STORE-ROLLOUT.md)
 ### Connect to your processing server
 
 On the hosted viewer and in the iOS, Android and desktop apps, choose **Sign in with CI Portal**.
-Open CI Portal, check the displayed code, and approve the request. Return to Photo Time Machine
+Open CI Portal, check the displayed code, and approve the request.
+When you open a 2.3 authenticated Hub viewer over HTTPS, the viewer checks its own
+processing server at the same origin. This works even if the private Portal has no device listing. On the hosted viewer or in a native app, return to Photo Time Machine
 to connect to the only server found or select one by Hub name if several are listed. A Private VPN
 install requires access to that VPN. Use **Enter a server address instead** for a standalone
 server or an install CI Portal cannot reach from your device.
+
+For an isolated Portal on a private network, select **Sign in to a private Hub** in the native
+app. Enter the HTTPS address and port of the authenticated Photo server. Check the Portal
+address and compare the code on both screens before approving. The selected server relays
+the request and receives the grant. A different server listed by Portal cannot replace it.
 
 Use **Refresh Hubs** to check the list again while your Portal approval is valid.
 To change or disconnect later, open **Hub connected** and select **Change server** or **Sign out**.
@@ -133,8 +147,13 @@ On an authenticated Photo Time Machine release, the Hub administrator can allow 
 `/healthz` and `/api/v1` paths through the Hub login. Photo Time Machine still checks Portal
 tokens on account routes. Keep the Hub login in front of older packages that lack account auth.
 
-When moving an existing single-owner library to Portal sign-in, stop Photo Time Machine and
-back up its data volume. Use the exact Portal principal for the account that owns the old library.
+Before a managed upgrade, finish pending jobs, stop Photo Time Machine and back up the data
+volume. Restore a copy to a separate directory and compare the original uploads, metadata and
+scene files. Keep the Hub's pre-update backup as well. Check the installed version and the
+health of both services after the update. An accepted update request can still roll back.
+
+When moving an existing single-owner library to Portal sign-in, keep the updated app stopped
+for migration. Use the exact Portal principal for the account that owns the old library.
 Run `python -m app.migrate_legacy_owner --asset-dir /data/assets --owner PORTAL_PRINCIPAL` against
 the stopped app's mounted asset directory to see the asset and job counts. Add `--apply` to move
 the old `dev@local` records to that account. Reconstruction outputs stay in place.
@@ -404,16 +423,20 @@ appliance and set the model URL when building the viewer.
 | `REACT_APP_FACE_LANDMARKER_MODEL_URL` | `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task` | Override the face model |
 | `REACT_APP_FACE_LANDMARKER_DELEGATE` | `GPU` | Try GPU first and fall back to CPU, or set `CPU` to start there |
 
-From `web-server/client/`, put the model in your static files and build with a local URL.
+For offline Magic Window, build from `web-server/client/` with the pinned model.
 
 ```bash
-mkdir -p public/mediapipe
-curl -Lo public/mediapipe/face_landmarker.task \
+curl -fLo face_landmarker.task \
   https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
-REACT_APP_FACE_LANDMARKER_MODEL_URL=/mediapipe/face_landmarker.task npm run build
+REACT_APP_BUNDLE_FACE_LANDMARKER=1 npm run build
 ```
 
-The viewer checks that its WASM version and MediaPipe JavaScript dependency agree.
+For Docker, keep that file in the client build context and pass
+`--build-arg REACT_APP_BUNDLE_FACE_LANDMARKER=1`. For a local build you can
+also set `FACE_LANDMARKER_FILE` to a file outside the checkout. Bundling verifies
+the v1 checksum and takes precedence over the model URL override. Both the model
+and the matching WASM load from the viewer origin when you turn on Magic Window.
+Use HTTPS on a phone or headset. Localhost works for desktop development.
 
 ---
 

@@ -20,7 +20,7 @@ import logging
 import re
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 from uuid import UUID
 
 import httpx
@@ -43,6 +43,10 @@ query PostcardMedia($after: String, $first: Int!) {
   }
 }
 """
+
+
+def _presigned(url: str) -> bool:
+    return any(key.lower() == "x-amz-signature" and bool(value) for key, value in parse_qsl(urlsplit(url).query))
 
 
 class MemoryClient:
@@ -122,13 +126,38 @@ class MemoryClient:
         # Memory's FileService returns the signed S3 path /<bucket>/<key>.
         # Its gateway serves those objects under /static. Preserve the signature.
         if (raw.startswith("/") and not raw.startswith(("//", "/static/"))
-                and "x-amz-signature=" in urlsplit(raw).query.lower()):
+                and _presigned(raw)):
             raw = "/static" + raw
         resolved = urljoin(base, raw)
         site, target = urlsplit(base), urlsplit(resolved)
         if not raw or site.scheme not in {"http", "https"} or (site.scheme, site.netloc) != (target.scheme, target.netloc):
             raise ValueError("Companion Memory returned media outside its configured origin.")
         return resolved
+
+    def _web_origin(self) -> str | None:
+        try:
+            origin = urlsplit(self.settings.ci_memory_web_origin or self.settings.ci_memory_graphql_url)
+            if not origin.hostname or origin.username is not None or origin.password is not None:
+                return None
+            if origin.scheme == "https" or (
+                origin.scheme == "http" and origin.hostname in ("localhost", "127.0.0.1", "::1")
+            ):
+                return f"{origin.scheme}://{origin.netloc}"
+        except ValueError:
+            pass
+        return None
+
+    def _thumbnail_url(self, raw: str) -> str | None:
+        # Check the signed path against the configured API *before* giving it a
+        # browser-facing origin. Preserve the escaped object key and query verbatim.
+        target = urlsplit(self._memory_url(raw))
+        if not self.settings.ci_memory_web_origin:
+            return target.geturl()
+        web = self._web_origin()
+        if not web:
+            return None
+        origin = urlsplit(web)
+        return target._replace(scheme=origin.scheme, netloc=origin.netloc).geturl()
 
     def event_url(self, asset: Asset) -> str | None:
         """Only an owner's saved GraphQL event can supply a return link."""
@@ -139,19 +168,13 @@ class MemoryClient:
             if not re.fullmatch(r"event:[0-9a-fA-F-]{36}", decoded):
                 return None
             event_id = UUID(decoded[6:])
-            origin = urlsplit(self.settings.ci_memory_web_origin or self.settings.ci_memory_graphql_url)
-            if not origin.hostname or origin.username is not None or origin.password is not None:
-                return None
-            if origin.scheme != "https" and not (
-                origin.scheme == "http" and origin.hostname in ("localhost", "127.0.0.1", "::1")
-            ):
-                return None
-            return f"{origin.scheme}://{origin.netloc}/events/{event_id}"
+            origin = self._web_origin()
+            return f"{origin}/events/{event_id}" if origin else None
         except ValueError:
             return None
 
     def _event_media(self, event: dict | None, media_type: str) -> MemoryMedia | None:
-        if not event or not event.get("mediaUrl") or not str(event.get("mediaContentType")).startswith(media_type + "/"):
+        if not event or not event.get("mediaUrl") or _media_kind(event) != media_type:
             return None
         return MemoryMedia(
             ref=f'memory-event:{event["id"]}', kind=media_type,
@@ -161,14 +184,15 @@ class MemoryClient:
                 edge["node"]["name"] for edge in (event.get("participants") or {}).get("edges", [])
                 if (edge.get("node") or {}).get("name")
             ],
-            thumbnail_url=self._memory_url(event["previewUrl"]) if event.get("previewUrl") else None,
+            thumbnail_url=self._thumbnail_url(event["previewUrl"]) if event.get("previewUrl") else None,
         )
 
     async def selected_photo(self, owner: str, event_id: UUID) -> MemoryMedia | None:
-        if not self.may_access(owner) or not self.settings.ci_memory_graphql_url or not self.settings.ci_memory_token:
+        token = self.settings.memory_bearer() if self.may_access(owner) and self.settings.ci_memory_graphql_url else ""
+        if not token:
             return None
         gid = base64.b64encode(f"event:{event_id}".encode()).decode()
-        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=12) as client:
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=12) as client:
             data = await self._query(client, """
                 query SelectedPhoto($id: ID!) {
                   event(id: $id) {
@@ -179,7 +203,8 @@ class MemoryClient:
         event = data.get("event")
         if not event or event.get("id") != gid:
             return None
-        return self._event_media(event, "image")
+        kind = _media_kind(event)
+        return self._event_media(event, kind) if kind else None
 
     async def library(self, owner: str, media_type: str = "image", limit: int = 50):
         status, items, _ = await self.media_page(owner, media_type, limit)
@@ -190,9 +215,10 @@ class MemoryClient:
         if not self.may_access(owner):
             return "disconnected", [], None
         limit = max(1, limit)
-        if self.settings.ci_memory_graphql_url and self.settings.ci_memory_token:
+        token = self.settings.memory_bearer() if self.settings.ci_memory_graphql_url else ""
+        if token:
             try:
-                async with httpx.AsyncClient(headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=12) as client:
+                async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=12) as client:
                     rows: list[MemoryMedia] = []
                     seen = {after}
                     # Consume whole pages so a cursor never skips a matching event.
@@ -248,9 +274,10 @@ class MemoryClient:
     async def download_event_with_title(
         self, owner: Optional[str], ref: str, dest_dir: Path,
     ) -> tuple[Path, str | None]:
-        if not self.may_access(owner) or not self.settings.ci_memory_graphql_url or not self.settings.ci_memory_token:
+        token = self.settings.memory_bearer() if self.may_access(owner) and self.settings.ci_memory_graphql_url else ""
+        if not token:
             raise ValueError("Companion Memory is not connected for this owner.")
-        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=30) as client:
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=30) as client:
             # Resolve a fresh signed URL even for a selection many pages back.
             event_id = ref.removeprefix("memory-event:")
             data = await self._query(client, """
@@ -258,13 +285,19 @@ class MemoryClient:
             """, id=event_id)
             event = data.get("event")
             if (event and event.get("id") == event_id and event.get("mediaUrl") and
-                    str(event.get("mediaContentType")).startswith(("image/", "video/"))):
+                    _media_kind(event)):
                 url = self._memory_url(event["mediaUrl"])
                 dest_dir.mkdir(parents=True, exist_ok=True)
                 filename = Path(urlsplit(url).path).name
                 dest = dest_dir / (filename if filename not in ("", ".", "..") else "memory_media")
+                # A presigned object URL already authenticates the request. The
+                # gateway rejects an additional GraphQL bearer token with 403.
+                if _presigned(url):
+                    client.headers.pop("Authorization", None)
                 async with client.stream("GET", url) as response:
-                    response.raise_for_status()
+                    if not response.is_success:
+                        # HTTPStatusError includes the complete signed download URL.
+                        raise ValueError(f"Memory media download failed (HTTP {response.status_code}).")
                     total = 0
                     with dest.open("wb") as output:
                         async for chunk in response.aiter_bytes():
@@ -315,11 +348,14 @@ class MemoryClient:
             f"Created a 3D {asset.kind} with the {asset.engine} engine from "
             f"{asset.source_type} ({source}). View it at {asset.share_url}."
         )
-        if self.settings.ci_memory_graphql_url and self.settings.ci_memory_token:
-            if asset.source_type == "image" and asset.source_memory_refs:
+        token = self.settings.memory_bearer() if self.settings.ci_memory_graphql_url else ""
+        if token:
+            if asset.source_type == "video" and asset.source_memory_refs:
+                summary = "Open this spatial photo and move your viewpoint to explore a still frame from your video."
+            elif asset.source_type == "image" and asset.source_memory_refs:
                 summary = "Open this spatial photo and move your viewpoint to explore the depth of the original image."
             async with httpx.AsyncClient(
-                headers={"Authorization": f"Bearer {self.settings.ci_memory_token}"}, timeout=12,
+                headers={"Authorization": f"Bearer {token}"}, timeout=12,
             ) as client:
                 response = await client.post(self.settings.ci_memory_graphql_url, json={
                     "query": "mutation SavePostcard($input: CreateEventInput!) { createEvent(input: $input) { id } }",
@@ -379,12 +415,9 @@ def _content_global_id(ref: str) -> str:
 
 
 def _media_kind(entry: dict[str, Any]) -> Optional[str]:
-    mime = entry.get("mimetype")
-    if isinstance(mime, str):
-        if mime.startswith("image/"):
-            return "image"
-        if mime.startswith("video/"):
-            return "video"
+    mime = entry.get("mediaContentType", entry.get("mimetype"))
+    if isinstance(mime, str) and re.fullmatch(r"(image|video)/[^/\s]+", mime, re.IGNORECASE):
+        return mime.partition("/")[0].lower()
     return None
 
 

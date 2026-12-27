@@ -16,7 +16,7 @@ import { Asset, Intent, Job, Postcard, PostcardAccess, api, fetchAssetAsFile, sc
 import { getApiTarget, getConnectionRevision, probeServer, SAME_ORIGIN, setApiTarget, subscribeApiTarget } from './utils/apiTarget';
 import { detectXrCapabilities, isIOSLike, XrSessionHandle } from './utils/webxrSession';
 import {
-  DEFAULT_VIEW, DEMOS, DemoScene, SceneControls, humanTitle, incomingPhoto, postcardFor, readDestination, savedMemoryLink, sceneFormat, sceneLabel,
+  DEFAULT_VIEW, DEMOS, DemoScene, SceneControls, humanTitle, incomingPhoto, isFrontFacingPhoto, postcardFor, readDestination, savedMemoryLink, sceneFormat, sceneLabel,
 } from './postcards';
 
 const SplatViewer = lazy(() => import('./components/SplatViewer'));
@@ -130,7 +130,9 @@ function App() {
       !/^https?:$/.test(window.location.protocol)) return;
     const attempt = new AbortController();
     void probeServer(SAME_ORIGIN, { signal: attempt.signal }).then((result) => {
-      if (!attempt.signal.aborted && result.ok && getApiTarget() === null &&
+      // Health is public even when a fresh tab still needs device approval.
+      // Preserve the incoming scene or Memory link until this browser has access.
+      if (!attempt.signal.aborted && result.ok && result.engineCount !== undefined && getApiTarget() === null &&
         getConnectionRevision() === connection) setApiTarget(SAME_ORIGIN);
     });
     return () => attempt.abort();
@@ -489,7 +491,7 @@ function App() {
                 <h2>{section === 'memory' ? 'From Memory' : 'Activity'}</h2>
                 {!connected ? <div className="postcard-form">
                   <p role="status">{wrongHub ? 'This memory belongs to a different Hub. Connect to ' + window.location.host + ' to continue.' :
-                    eventId ? 'Connect to this Hub to review the selected photo.' : 'Your Hub session ended. Reconnect to continue.'}</p>
+                    eventId ? 'Connect to this Hub to review the selected memory.' : 'Your Hub session ended. Reconnect to continue.'}</p>
                   <button className="postcard-primary" onClick={() => choose(section)}>Reconnect Hub</button>
                 </div> : section === 'memory'
                   ? <MemoryPicker key={`${connection}:${eventId || ''}`} eventId={eventId} onBrowse={clearIncoming} onCreated={openCreated} onJobQueued={onQueued} />
@@ -512,7 +514,7 @@ function App() {
               sceneViewerAsset={!grant && canMesh && assetId ? sceneViewerAsset(assetId, !asset?.private) : undefined}
               relief={asset?.kind === 'splat'} />}
             {!isPanorama && !isMesh && activeFile && <SplatViewer key={viewerKey} className="h-full w-full" file={activeFile}
-              opening={savedCard?.opening} sceneControlsRef={controls} frontFacing={canMesh || Boolean(asset?.depth_camera)}
+              opening={savedCard?.opening} sceneControlsRef={controls} frontFacing={isFrontFacingPhoto(asset)}
               depthCamera={asset?.depth_camera}
               onHeadsetAvailable={setDepthHeadsetAvailable} onRoomStart={stopCamera}
               hasArAlternative={canMesh} headPosition={tracking && allowTracking ? head.headPosition : null} />}

@@ -10,13 +10,15 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
 from .jobs import JobManager
+from . import __version__ as VERSION
 from .mcp_server import build_mcp, build_mcp_app
 from .routes import router
 from .storage import Store
 
 logging.basicConfig(level=logging.INFO)
+# The default httpx INFO record includes signed Memory media URLs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("ptm")
-VERSION = "2.3.0"
 
 
 @asynccontextmanager

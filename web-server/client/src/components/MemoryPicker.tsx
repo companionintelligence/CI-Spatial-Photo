@@ -15,7 +15,7 @@ interface Props {
 export default function MemoryPicker({ eventId, onBrowse, onCreated, onJobQueued }: Props) {
   const [media, setMedia] = useState<MemoryMedia[]>([]);
   const [selected, setSelected] = useState<MemoryMedia[]>([]);
-  const [type, setType] = useState<'image' | 'video'>('image');
+  const [browseType, setBrowseType] = useState<'image' | 'video'>('image');
   const [query, setQuery] = useState('');
   const [from, setFrom] = useState('');
   const [until, setUntil] = useState('');
@@ -26,8 +26,9 @@ export default function MemoryPicker({ eventId, onBrowse, onCreated, onJobQueued
   const [loadingMore, setLoadingMore] = useState(false);
   const [engine, setEngine] = useState<EngineCapabilities>();
   const [modelId, setModelId] = useState('');
-  const singlePhoto = type === 'image' && selected.length === 1;
-  const model = singlePhoto && engine?.models.find((item) =>
+  const type = eventId ? media[0]?.kind ?? 'image' : browseType;
+  const singleSource = selected.length === 1;
+  const model = singleSource && engine?.models.find((item) =>
     item.id === (modelId || engine.default_model) && item.available);
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState('');
@@ -44,7 +45,7 @@ export default function MemoryPicker({ eventId, onBrowse, onCreated, onJobQueued
       setNext(undefined);
     }
     const load = eventId ? api.selectMemoryPhoto(eventId, controller.signal)
-      : api.listMemoryMedia(type, controller.signal, after);
+      : api.listMemoryMedia(browseType, controller.signal, after);
     load.then((response) => {
       if (controller.signal.aborted) return;
       if (response.status === 'unavailable') throw new Error();
@@ -69,20 +70,18 @@ export default function MemoryPicker({ eventId, onBrowse, onCreated, onJobQueued
       else setState('unavailable');
     }).finally(() => { if (!controller.signal.aborted) setLoadingMore(false); });
     return () => controller.abort();
-  }, [type, recheck, after, eventId]);
+  }, [browseType, recheck, after, eventId]);
 
   useEffect(() => {
-    if (!singlePhoto) setModelId('');
-  }, [singlePhoto]);
-
-  useEffect(() => {
-    if (type !== 'image' || state !== 'ready') return;
+    setEngine(undefined);
+    setModelId('');
+    if (!singleSource || state !== 'ready') return;
     const controller = new AbortController();
     api.listEngines(controller.signal).then(({ engines }) => {
-      if (!controller.signal.aborted) setEngine(engines.find((entry) => entry.name === 'depth-image' && entry.available));
+      if (!controller.signal.aborted) setEngine(engines.find((entry) => entry.name === `depth-${type}` && entry.available));
     }).catch(() => { /* Older Hubs can still auto-route a photo. */ });
     return () => controller.abort();
-  }, [state, type]);
+  }, [singleSource, state, type]);
 
   const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   const filtered = media.filter((item) => {
@@ -99,7 +98,7 @@ export default function MemoryPicker({ eventId, onBrowse, onCreated, onJobQueued
     try {
       const created = await api.createJob({
         memoryRefs: selected.map((item) => item.ref), intent: 'scene', privateDraft: true,
-        ...(singlePhoto && engine ? { engine: engine.name, model: model && modelId ? model.id : undefined } : {}),
+        ...(singleSource && engine ? { engine: engine.name, model: model && modelId ? model.id : undefined } : {}),
         sourceType: type === 'video' ? 'video' : selected.length > 1 ? 'images' : 'image',
       });
       if (getConnectionRevision() !== connection) return;
@@ -119,14 +118,14 @@ export default function MemoryPicker({ eventId, onBrowse, onCreated, onJobQueued
       <div className="postcard-row-actions" aria-label="Media type">
         {(['image', 'video'] as const).map((kind) => (
           <button type="button" key={kind} className="postcard-secondary" aria-pressed={type === kind}
-            onClick={() => { if (kind !== type) { setType(kind); setAfter(undefined); setSelected([]); setError(''); } }}>
+            onClick={() => { if (kind !== type) { setBrowseType(kind); setAfter(undefined); setSelected([]); setError(''); } }}>
             {kind === 'image' ? 'Photos' : 'Videos'}
           </button>
         ))}
       </div>}
       {state === 'loading' && <p role="status" className="postcard-muted">Checking Companion Memory…</p>}
       {state === 'disconnected' && <p role="status" className="postcard-muted">Companion Memory is not connected for this library. Connect it on your Hub, then check again.</p>}
-      {state === 'unavailable' && <p role="alert" className="postcard-error">{eventId ? 'This photo is unavailable. Check the Memory connection and your account on this Hub.' : 'Could not reach Companion Memory. Check its connection on your Hub and try again.'}</p>}
+      {state === 'unavailable' && <p role="alert" className="postcard-error">{eventId ? 'This memory is unavailable. Check the Memory connection and your account on this Hub.' : 'Could not reach Companion Memory. Check its connection on your Hub and try again.'}</p>}
       {(state === 'disconnected' || state === 'unavailable') && <button className="postcard-secondary" onClick={() => setRecheck((n) => n + 1)}>Check connection</button>}
       {state === 'ready' && <>
         {!eventId && <div className="postcard-memory-filters postcard-form">
@@ -166,7 +165,7 @@ export default function MemoryPicker({ eventId, onBrowse, onCreated, onJobQueued
         <ul>{selected.map((item) => <li key={item.ref}>{item.title || (item.kind === 'image' ? 'Untitled photo' : 'Untitled video')}
           <button className="postcard-link" onClick={() => setSelected((previous) => previous.filter((entry) => entry.ref !== item.ref))}>Remove</button></li>)}</ul>
         <p className="postcard-muted">{type === 'video' ? 'Creates a still spatial scene from the clip.' : selected.length > 1 ? 'Overlapping photos require a configured photo-set engine on your Hub.' : engine ? 'Creates a private depth scene from this photo.' : 'Your Hub will choose an available photo engine.'}</p>
-        {singlePhoto && engine && engine.models.some((item) => item.available) && (
+        {singleSource && engine && engine.models.some((item) => item.available) && (
           <div className="postcard-form">
             <label>Depth model
               <select value={modelId} disabled={busy} onChange={(event) => setModelId(event.target.value)}>

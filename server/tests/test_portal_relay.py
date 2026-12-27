@@ -8,6 +8,11 @@ from app.main import create_app
 from app import routes
 
 
+def test_local_preview_does_not_claim_to_be_an_authenticated_hub():
+    result = routes.portal_config(Settings(auth_disabled=True, companion_oidc_issuer="https://hub.test"))
+    assert result["use_current_hub"] is False
+
+
 def test_portal_relay_forwards_only_photo_grant_and_discovery(monkeypatch):
     calls = []
 
@@ -34,7 +39,9 @@ def test_portal_relay_forwards_only_photo_grant_and_discovery(monkeypatch):
     )
     try:
         with TestClient(app) as client:
-            assert client.get("/api/v1/portal/config").json() == {"issuer": "https://hub.example.test"}
+            assert client.get("/api/v1/portal/config").json() == {
+                "issuer": "https://hub.example.test", "use_current_hub": True,
+            }
             assert client.post("/api/v1/portal/device/code", json={
                 "client_id": "attacker", "scope": "admin", "device_platform": "Web browser",
             }).status_code == 200

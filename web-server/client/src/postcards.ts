@@ -102,8 +102,15 @@ export function sceneFormat(asset: Asset): string {
   return ['spz', 'sog', 'ply'].find((format) => asset.formats[format]) || Object.keys(asset.formats)[0];
 }
 
+// The original preview engine produced a flat image plane with no camera or
+// companion GLB. It still has a known front and can be placed in a headset.
+export function isFrontFacingPhoto(asset?: Pick<Asset, 'kind' | 'engine' | 'formats' | 'depth_camera'> | null) {
+  return asset?.kind === 'splat' && Boolean(asset.engine === 'preview' || asset.formats.glb || asset.depth_camera);
+}
+
 export function sceneLabel(asset: Asset) {
   if (asset.kind === 'panorama') return '360° photo';
   if (asset.kind === 'mesh') return '3D object';
+  if (asset.engine === 'preview') return 'Photo preview';
   return asset.formats.glb ? 'Depth photo' : '3D scene';
 }

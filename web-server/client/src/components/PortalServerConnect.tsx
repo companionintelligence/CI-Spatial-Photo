@@ -15,6 +15,7 @@ import {
 import { clearPortalSession, setPortalSession } from '../utils/portalSession';
 
 type Stage =
+  | { type: 'private' }
   | { type: 'starting' | 'finding' }
   | { type: 'approval'; signIn: PortalSignIn }
   | { type: 'servers'; results: PortalBackends; error?: string; connecting?: string }
@@ -32,6 +33,8 @@ interface Props {
 
 export default function PortalServerConnect({ active, setActive, onConnected }: Props) {
   const [stage, setStage] = useState<Stage>({ type: 'starting' });
+  const [address, setAddress] = useState('');
+  const selectedHub = useRef<string | undefined>(undefined);
   const attemptRef = useRef<AbortController | null>(null);
   const grantRef = useRef<PortalGrant | null>(null);
   const endpointRef = useRef<PortalEndpoint | null>(null);
@@ -105,7 +108,7 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
     setStage({ type: 'starting' });
     setActive(true);
     try {
-      const signIn = await startPortalSignIn(attempt.signal);
+      const signIn = await startPortalSignIn(attempt.signal, selectedHub.current);
       if (attempt.signal.aborted) return;
       setStage({ type: 'approval', signIn });
       const grant = await waitForPortalApproval(signIn, attempt.signal);
@@ -125,23 +128,54 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
   const cancel = () => {
     attemptRef.current?.abort();
     grantRef.current = null;
+    selectedHub.current = undefined;
     setActive(false);
   };
 
   if (!active) {
     return (
-      <button type="button" onClick={start} className={PRIMARY_BUTTON}>
-        <LogIn size={18} aria-hidden="true" /> Sign in with CI Portal
-      </button>
+      <>
+        <button type="button" onClick={start} className={PRIMARY_BUTTON}>
+          <LogIn size={18} aria-hidden="true" /> Sign in with CI Portal
+        </button>
+        {nativeShell() && (
+          <button type="button" className="postcard-secondary w-full" onClick={() => {
+            setStage({ type: 'private' });
+            setActive(true);
+          }}>Sign in to a private Hub</button>
+        )}
+      </>
     );
   }
 
   return (
     <section aria-label="CI Portal sign-in" className="space-y-3 rounded-lg border border-gray-700 px-3 py-3">
+      {stage.type === 'private' && (
+        <form className="space-y-3" onSubmit={event => {
+          event.preventDefault();
+          selectedHub.current = address;
+          void start();
+        }}>
+          <label className="block text-sm font-semibold text-white">
+            Photo server address
+            <input type="url" required autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              autoComplete="off" value={address} onChange={event => setAddress(event.target.value)}
+              placeholder="https://photo.example.org"
+              className="mt-2 min-h-11 w-full rounded-md border border-gray-600 bg-gray-950 px-3 text-base font-normal" />
+          </label>
+          <p className="text-xs text-gray-300">Use the HTTPS address of a Photo server you trust. Connect to its private network first.</p>
+          <button type="submit" className={PRIMARY_BUTTON}>Continue with private Hub</button>
+        </form>
+      )}
       {stage.type === 'approval' && (
         <>
           <div className="space-y-1.5">
             <p className="text-sm font-semibold text-white">Confirm this code in CI Portal</p>
+            {stage.signIn.endpoint.nativeOrigin && (
+              <p className="break-all text-xs text-gray-300">
+                Only approve if you recognize {stage.signIn.endpoint.issuer} and the code matches.
+              </p>
+            )}
             <p className="select-all font-mono text-lg font-semibold tracking-wider text-primary-200">{stage.signIn.code}</p>
           </div>
           <a
@@ -213,7 +247,9 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
           </div>}
         </>
       )}
-      <button type="button" onClick={cancel} className={TEXT_BUTTON}>Enter a server address instead</button>
+      <button type="button" onClick={cancel} className={TEXT_BUTTON}>
+        {stage.type === 'private' || selectedHub.current !== undefined ? 'Back to connection options' : 'Enter a server address instead'}
+      </button>
     </section>
   );
 }

@@ -135,7 +135,7 @@ DEPTH_ANYTHING_V2_METRIC_OUTDOOR_SMALL = DepthModelSpec(
 DISTILL_ANY_DEPTH_SMALL = DepthModelSpec(
     id="distill-any-depth-small",
     label="Distill Any Depth — Small",
-    description="A compact relative depth model for a second interpretation of a single photo.",
+    description="A compact model that estimates relative depth in photos and video frames.",
     loader="transformers",
     kind="relative",
     license="MIT",
@@ -303,6 +303,7 @@ VIDEO_MODELS: tuple[DepthModelSpec, ...] = (
     # Per-frame fallbacks. Same checkpoints as the image engine; temporal consistency is
     # recovered afterwards by fitting each frame's disparity onto the running reference.
     DEPTH_ANYTHING_V2_SMALL,
+    DISTILL_ANY_DEPTH_SMALL,
     DEPTH_ANYTHING_V2_BASE,
     DEPTH_ANYTHING_V2_LARGE,
     MIDAS_DPT_HYBRID,

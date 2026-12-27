@@ -64,7 +64,9 @@ async def _portal_relay(settings: Settings, path: str, *, body: dict | None = No
 
 @router.get("/portal/config")
 def portal_config(settings: Settings = Depends(get_settings)):
-    return {"issuer": _portal_origin(settings)}
+    # A hosted viewer still uses Portal discovery. The authenticated Hub pair
+    # can connect to itself even when the private issuer has no device listing.
+    return {"issuer": _portal_origin(settings), "use_current_hub": not settings.auth_disabled}
 
 
 @router.post("/portal/device/code")
@@ -276,7 +278,8 @@ def get_asset(request: Request, access: tuple[Asset, bool] = Depends(_readable_a
 def _asset_response(asset: Asset, guest: bool, memory_url: str | None = None) -> JSONResponse:
     data = asset.model_dump(mode="json")
     if guest:
-        data.update(owner="", source_filenames=[], source_memory_refs=[], source_title=None, memory_id=None, share_url="")
+        data.update(owner="", source_filenames=[], source_memory_refs=[], source_title=None,
+                    memory_id=None, share_url="", tags=[])
     elif memory_url:
         data["memory_url"] = memory_url
     return JSONResponse(data, headers={"Cache-Control": "private, no-store"})

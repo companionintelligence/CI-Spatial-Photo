@@ -71,6 +71,10 @@ EXPECTED_TOOLS = {
     "list_assets",
     "get_asset",
     "get_share_url",
+    "reconstruct_memory",
+    "create_postcard_link",
+    "list_postcard_links",
+    "revoke_postcard_link",
 }
 
 
@@ -87,7 +91,7 @@ def test_mcp_is_mounted_and_running():
 
 
 def test_mcp_advertises_every_tool_the_manifest_promises():
-    """companion-app.json and the README list seven tools; the mount must serve all seven."""
+    """companion-app.json and the README list tools the mount must serve."""
     with TestClient(create_app()) as client:
         handshake = client.post("/mcp/", json=INITIALIZE, headers=MCP_HEADERS)
         assert handshake.status_code == 200, handshake.text

@@ -8,10 +8,11 @@ const portal = 'https://hub.ci.computer';
 const backend = 'https://my-photo.example.test';
 const entry = { deviceName: 'Living room Hub', url: backend, reach: 'public' };
 const originalFetch = global.fetch;
+const shell = window as unknown as { Capacitor?: unknown };
 
 function mockRequests(
   apps: unknown[],
-  { backendHealthy = true, pending = false } = {},
+  { backendHealthy = true, pending = false, privateHub = false } = {},
 ) {
   let polls = 0;
   const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -20,8 +21,10 @@ function mockRequests(
     }
 
     const request = new URL(String(input), window.location.origin);
-    if (request.pathname === '/api/v1/portal/config') return json({ issuer: portal });
-    if (request.origin === window.location.origin) {
+    if (request.pathname === '/api/v1/portal/config') return json({
+      issuer: portal, use_current_hub: privateHub, nativeOrigin: 'https://wrong.example.test',
+    });
+    if (request.origin === (privateHub ? backend : window.location.origin)) {
       if (request.pathname === '/api/v1/portal/device/code') {
         return json({ device_code: 'device-secret', user_code: 'ABCD-EFGH', interval: 0.01, expires_in: 600 });
       }
@@ -44,24 +47,91 @@ function mockRequests(
   return fetchMock;
 }
 
-function mountConnection() {
+function mountConnection(address?: string) {
   const onConnected = jest.fn();
   function Connection() {
     const [active, setActive] = useState(false);
     return <PortalServerConnect active={active} setActive={setActive} onConnected={onConnected} />;
   }
+  if (address !== undefined) shell.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android' };
   render(<Connection />);
-  fireEvent.click(screen.getByRole('button', { name: 'Sign in with CI Portal' }));
+  if (address !== undefined) {
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to a private Hub' }));
+    fireEvent.change(screen.getByLabelText('Photo server address'), { target: { value: address } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue with private Hub' }));
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with CI Portal' }));
+  }
   return onConnected;
 }
 
 beforeEach(() => { setApiTarget(null); });
 afterEach(() => {
+  delete shell.Capacitor;
   clearPortalSession();
   global.fetch = originalFetch;
   localStorage.clear();
   resetApiTargetCache();
 });
+
+it('recovers a dropped native config GET and keeps the grant on the address the user entered', async () => {
+  const calls = mockRequests([], { privateHub: true });
+  calls.mockRejectedValueOnce(new TypeError('Connection closed'));
+  const connected = mountConnection(backend + '/');
+  expect((await screen.findByRole('link', { name: 'Open CI Portal' })).getAttribute('href'))
+    .toBe(portal + '/device?user_code=ABCD-EFGH');
+  await waitFor(() => expect(connected).toHaveBeenCalledTimes(1));
+  expect(getApiTarget()).toBe(backend);
+  const urls = calls.mock.calls.map(([url]) => new URL(String(url)));
+  expect(urls.every(url => url.origin === backend)).toBe(true);
+  expect(urls.map(url => url.pathname)).toEqual([
+    '/api/v1/portal/config', '/api/v1/portal/config', '/api/v1/portal/device/code',
+    '/api/v1/portal/device/token', '/api/v1/portal/device/token', '/healthz', '/api/v1/engines',
+  ]);
+  expect(JSON.parse(String(calls.mock.calls[2][1]?.body)).device_platform).toBe('Android');
+  for (const [, init] of calls.mock.calls) {
+    expect(init).toMatchObject({ credentials: 'omit', redirect: 'error' });
+  }
+});
+
+it('refuses private sign-in on a legacy server without issuing a device code', async () => {
+  const calls = mockRequests([]);
+  mountConnection(backend);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/does not support private Portal/);
+  expect(calls).toHaveBeenCalledTimes(1);
+  expect(getApiTarget()).toBeNull();
+});
+
+it('does not automatically repeat a device code POST on disconnect', async () => {
+  const calls = mockRequests([], { privateHub: true });
+  calls.mockResolvedValueOnce({
+    ok: true, json: async () => ({ issuer: portal, use_current_hub: true }),
+  } as Response);
+  calls.mockRejectedValueOnce(new TypeError('Connection closed'));
+  mountConnection(backend);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/Could not reach/);
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([
+    backend + '/api/v1/portal/config', backend + '/api/v1/portal/device/code',
+  ]);
+  expect(getApiTarget()).toBeNull();
+});
+
+it('never falls back to hosted discovery when the private config remains unreachable', async () => {
+  const calls = mockRequests([], { privateHub: true });
+  calls.mockRejectedValue(new TypeError('Connection closed'));
+  mountConnection(backend);
+  await screen.findByRole('alert');
+  expect(calls.mock.calls.map(([url]) => url)).toEqual(Array(2).fill(backend + '/api/v1/portal/config'));
+});
+
+it.each(['http://phone.local', 'https://user@server.test', backend + '/view', backend + '?secret', backend + '#grant'])(
+  'rejects unsafe private Hub addresses before making requests (%s)', async address => {
+    const calls = mockRequests([]);
+    mountConnection(address);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/HTTPS address/);
+    expect(calls).not.toHaveBeenCalled();
+  },
+);
 
 it('connects to one verified server and uses its Portal token for protected API calls', async () => {
   const calls = mockRequests([entry]);

@@ -26,6 +26,7 @@
  *     unreachable googletagmanager.com costs the page nothing.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,6 +95,15 @@ export function versionLine(env = process.env, cwd = process.cwd()) {
   return `${sha}${dirty ? '-dirty' : ''}\n`;
 }
 
+/** Describe the compiled choices to the offline installer without publishing endpoints. */
+export function viewerProfile(env = process.env) {
+  const api = env.REACT_APP_API_BASE;
+  const mode = api === '' ? 'same-origin' : api === undefined || api === 'prompt' ? 'prompt' : 'external';
+  const localTracker = env.REACT_APP_BUNDLE_FACE_LANDMARKER === '1' ||
+    env.REACT_APP_FACE_LANDMARKER_MODEL_URL === '/static/mediapipe/face_landmarker.task';
+  return { schema: 1, mode, localTracker };
+}
+
 function main() {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const build = join(root, 'build');
@@ -125,6 +135,16 @@ function main() {
   const runtime = join(build, 'static', 'mediapipe', version);
   mkdirSync(runtime, { recursive: true });
   cpSync(join(vision, 'wasm'), runtime, { recursive: true });
+  if (process.env.REACT_APP_BUNDLE_FACE_LANDMARKER === '1') {
+    // Never ship a login page or an incomplete download in place of a tracker.
+    const file = process.env.FACE_LANDMARKER_FILE || join(root, 'face_landmarker.task');
+    const model = readFileSync(file);
+    if (createHash('sha256').update(model).digest('hex') !== '64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff') {
+      throw new Error('Expected the MediaPipe float16 v1 face_landmarker.task. See docs/UI-GUIDE.md.');
+    }
+    writeFileSync(join(build, 'static', 'mediapipe', 'face_landmarker.task'), model);
+  }
+  writeFileSync(join(build, 'hub-viewer.json'), JSON.stringify(viewerProfile()));
   writeFileSync(join(build, 'version.txt'), versionLine(process.env, root));
 }
 

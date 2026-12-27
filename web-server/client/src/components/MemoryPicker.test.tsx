@@ -2,7 +2,7 @@ import React from 'react';
 // Imported here rather than from a `src/setupTests.ts`: CRA loads that file into
 // every suite in the project, and this worktree has other people's tests in it.
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import MemoryPicker from './MemoryPicker';
 import { Job, MemoryMedia } from '../api';
 
@@ -56,8 +56,11 @@ beforeEach(() => {
         { id: 'distill-any-depth-small', label: 'Distill Any Depth', license: 'MIT', commercial: true },
         { id: 'unavailable', label: 'Missing model', available: false },
       ],
+    }, {
+      name: 'depth-video', available: true, inputs: ['video'], intents: ['scene'],
+      models: [{ id: 'distill-any-depth-small', label: 'Distill Any Depth', license: 'MIT', commercial: true }],
     }] }) as Response);
-    if (href.includes('/memory/media')) {
+    if (href.includes('/memory/media') || href.endsWith('/memory/selection')) {
       mediaRequests.push(href);
       if (href.includes('&after=')) return Promise.resolve(okBody({ media: route.older }) as Response);
       return route.mediaFails
@@ -97,10 +100,7 @@ const media = (over: Partial<MemoryMedia> = {}): MemoryMedia => ({
 const mount = async (r: Route) => {
   route = { ...route, ...r };
   const view = render(<MemoryPicker onCreated={jest.fn()} />);
-  await waitFor(() => expect(mediaRequests.length).toBeGreaterThan(0));
-  // Let the response settle before any assertion — the whole panel is driven
-  // off that one request.
-  await act(async () => {});
+  await waitFor(() => expect(screen.queryByText('Checking Companion Memory…')).not.toBeInTheDocument());
   return view;
 };
 
@@ -156,7 +156,7 @@ describe('browsing Companion memory', () => {
 
     expect(screen.getByText('Porch, summer 1998')).toBeInTheDocument();
     expect(screen.getByText('Untitled video')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Porch, summer 1998' }).querySelector('img')).toHaveAttribute(
+    expect(screen.getByAltText('')).toHaveAttribute(
       'src',
       'https://companion.test/t/0001.webp',
     );
@@ -183,6 +183,22 @@ describe('creating from a memory item', () => {
     const [, request] = (global.fetch as jest.Mock).mock.calls.find(([, init]) => init?.method === 'POST')!;
     expect(Object.fromEntries(request.body)).toMatchObject({
       engine: 'depth-image', model: 'distill-any-depth-small', source_type: 'image', private_draft: 'true',
+    });
+  });
+
+  it('reviews a selected clip and submits one video reference to the matching depth engine', async () => {
+    route.media = [media({ kind: 'video', ref: 'memory-event:clip' })];
+    const onCreated = jest.fn();
+    render(<MemoryPicker eventId="clip" onCreated={onCreated} />);
+    expect(await screen.findByText(/still spatial scene from the clip/)).toBeVisible();
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Depth model' }), { target: { value: 'distill-any-depth-small' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create private scene' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('a1'));
+    expect(mediaRequests).toHaveLength(1);
+    const [, request] = (global.fetch as jest.Mock).mock.calls.find(([url]) => url.endsWith('/jobs'))!;
+    expect(Object.fromEntries(request.body)).toMatchObject({
+      engine: 'depth-video', model: 'distill-any-depth-small', source_type: 'video',
+      private_draft: 'true', memory_refs: '["memory-event:clip"]',
     });
   });
 
@@ -226,7 +242,7 @@ describe('creating from a memory item', () => {
     render(<MemoryPicker onCreated={onCreated} />);
     await screen.findByText('Porch, summer 1998');
 
-    fireEvent.click(screen.getByText('Porch, summer 1998').closest('button')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Porch, summer 1998' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create private scene' }));
     // jobStatus.ts collapses the duplicate word; what must never appear is
     // "Status: running — running …".
@@ -247,7 +263,7 @@ describe('creating from a memory item', () => {
     render(<MemoryPicker onCreated={onCreated} />);
     await screen.findByText('Porch, summer 1998');
 
-    fireEvent.click(screen.getByText('Porch, summer 1998').closest('button')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Porch, summer 1998' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create private scene' }));
     await screen.findByText('Status: error — failed');
     expect(onCreated).not.toHaveBeenCalled();
@@ -259,7 +275,7 @@ describe('creating from a memory item', () => {
     render(<MemoryPicker onCreated={onCreated} />);
     await screen.findByText('Porch, summer 1998');
 
-    fireEvent.click(screen.getByText('Porch, summer 1998').closest('button')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Porch, summer 1998' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create private scene' }));
     await screen.findByText('memory ref not found');
     expect(onCreated).not.toHaveBeenCalled();

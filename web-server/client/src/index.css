@@ -251,6 +251,7 @@
 .postcard-memory-review li, .postcard-share-grants li { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
 .postcard-activity ul { display: grid; gap: 10px; }
 .postcard-activity li { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; border: 1px solid var(--line); padding: 14px; border-radius: 8px; }
+.postcard-activity li[aria-current="true"] { border-color: var(--sun); }
 .postcard-activity li div { flex: 1; min-width: 155px; }
 .postcard-activity li p { color: var(--soft); font-size: .84rem; }
 /* A single dock and a bounded caption leave the centre of the photograph draggable. */
@@ -384,11 +385,22 @@
 @media (max-width: 30rem) {
   .postcard-nav button { flex: 1 0 auto; flex-direction: column; gap: 1px; padding: 3px 2px 6px; }
   .postcard-nav button svg { width: 17px; }
-  .postcard-create-label, .viewer-tracking-label { display: none; }
+  .postcard-create-label { display: none; }
+  .viewer-dock .viewer-tracking { padding-inline: 8px; gap: 5px; }
+  .viewer-tracking-label { font-size: .75rem; line-height: 1.12; }
   .postcard-section-head { gap: 8px; margin-bottom: 8px; }
   .postcard-scene-media .postcard-ar-facing { top: calc(var(--viewer-top) + 112px); left: auto; right: var(--viewer-right); }
   .postcard-scene-media .postcard-ar-error { top: calc(var(--viewer-top) + 175px); }
   .postcard-scene-media [data-ar-overlay] p { max-width: 100%; }
+}
+/* Keep the camera action discoverable alongside even the longest back label. */
+@media (max-width: 25rem) {
+  .viewer-tracking-label { max-width: 3.5rem; white-space: normal; }
+}
+@media (max-width: 23rem) {
+  .viewer-tracking > svg { display: none; }
+  .postcard-immersive .postcard-back { max-width: 6.5rem; padding-inline: 7px; white-space: normal; }
+  .postcard-back svg { flex-shrink: 0; }
 }
 @media (max-width: 22rem) {
   .postcard-brand { font-size: .81rem; }
@@ -443,3 +455,8 @@
   }
   .postcard-memory[data-selection] > :not(.postcard-memory-grid, .postcard-memory-review) { grid-column: 1 / -1; }
 }
+
+.postcard-code summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
+.postcard-code svg { display: block; margin: 12px auto; max-width: 100%; height: auto; border-radius: 8px; }
+.postcard-share-link .postcard-row-actions { flex-wrap: wrap; }
+.postcard-share-link a.postcard-secondary { text-decoration: none; display: inline-flex; align-items: center; }

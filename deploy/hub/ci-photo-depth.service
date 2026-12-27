@@ -1,0 +1,10 @@
+[Unit]
+Description=Verify Photo viewer, offline depth and installed releases
+
+[Service]
+Type=oneshot
+UMask=0077
+NoNewPrivileges=yes
+Nice=10
+TimeoutStartSec=20min
+ExecStart=/usr/bin/python3 %h/.local/share/ci-photo-depth/update_depth.py --apply --fetch-installed

@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     # Sharing / URLs
     public_base_url: str = "http://localhost:3000"
     postcard_viewer_origin: str = ""
+    # Optional capability-only proxy, distinct from the private owner origin.
+    postcard_api_origin: str = ""
 
     # Browser origins allowed to call the REST API when auth is OFF, comma-separated
     # (`https://viewer.example.com`). Ignored when auth is on, where every origin is allowed
@@ -68,6 +70,8 @@ class Settings(BaseSettings):
     ci_memory_graphql_url: str = ""
     ci_memory_web_origin: str = ""
     ci_memory_token: str = ""
+    # A rotated secret mount takes precedence over a static token, including on revocation.
+    ci_memory_token_file: Path | None = None
     # Bind the configured Memory credentials to a single Photo principal.
     ci_memory_owner: str = ""
 
@@ -128,9 +132,23 @@ class Settings(BaseSettings):
     def ml_dsa_required(self) -> bool:
         return self.portal_ml_dsa_required.strip().lower() != "off"
 
+    def memory_bearer(self) -> str:
+        """Read at the start of each operation so refreshed grants apply without a restart."""
+        if self.ci_memory_token_file is None:
+            return self.ci_memory_token
+        try:
+            with self.ci_memory_token_file.open("r", encoding="ascii") as secret:
+                token = secret.read(16385)
+        except (OSError, UnicodeError):
+            return ""
+        if len(token) > 16384:
+            return ""
+        token = token.strip()
+        return token if token.isprintable() and " " not in token else ""
+
     @property
     def memory_enabled(self) -> bool:
-        configured = self.memory_mcp_enabled or bool(self.ci_memory_graphql_url and self.ci_memory_token)
+        configured = self.memory_mcp_enabled or bool(self.ci_memory_graphql_url and self.memory_bearer())
         return bool(configured and (self.auth_disabled or self.ci_memory_owner))
 
     @property
@@ -143,15 +161,21 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_postcard_viewer(self) -> Settings:
         self.postcard_viewer_origin = self.postcard_viewer_origin.strip()
+        self.postcard_api_origin = self.postcard_api_origin.strip()
+        if self.postcard_api_origin:
+            if not self.postcard_viewer_origin:
+                raise ValueError("POSTCARD_API_ORIGIN requires POSTCARD_VIEWER_ORIGIN")
+            self.postcard_api_origin = _https_origin(self.postcard_api_origin, "POSTCARD_API_ORIGIN")
         if self.postcard_viewer_origin:
             self.postcard_viewer_origin = _https_origin(self.postcard_viewer_origin, "POSTCARD_VIEWER_ORIGIN")
-            self.public_base_url = _https_origin(self.public_base_url, "PUBLIC_BASE_URL")
+            if not self.postcard_api_origin:
+                self.public_base_url = _https_origin(self.public_base_url, "PUBLIC_BASE_URL")
         return self
 
     def postcard_url(self, asset_id: str, capability: str) -> str:
         if not self.postcard_viewer_origin:
             return f"{self.share_url(asset_id)}#share={capability}"
-        host = self.public_base_url.rstrip("/")
+        host = self.postcard_api_origin or self.public_base_url.rstrip("/")
         fragment = urlencode({"share": capability, "hub": host})
         return f"{self.postcard_viewer_origin.rstrip('/')}/view/{asset_id}#{fragment}"
 
