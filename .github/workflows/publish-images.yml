@@ -60,12 +60,15 @@ jobs:
         id: build
         with:
           context: ${{ matrix.context }}
+          build-args: |
+            GITHUB_SHA=${{ github.sha }}
           platforms: linux/amd64,linux/arm64
           push: ${{ inputs.publish }}
           tags: |
             ghcr.io/companionintelligence/ci-spatial-photo-${{ matrix.name }}:${{ inputs.tag }}
             ${{ inputs.publish_latest && format('ghcr.io/companionintelligence/ci-spatial-photo-{0}:latest', matrix.name) || '' }}
           labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.licenses=PolyForm-Noncommercial-1.0.0
 

@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.3.0-rc.12]
+
+- Report the source commit in both published viewers and image labels so a Hub
+  upgrade can be verified even when the application bundle is unchanged.
+- Check Portal passkey discovery, Memory model discovery and Scan artifact
+  requests during private photo round trips. The companion services ship their
+  own fixes separately.
+
 ## [2.3.0-rc.4]
 
 - Keep an authenticated HTTPS Hub viewer on its own origin after Portal approval.

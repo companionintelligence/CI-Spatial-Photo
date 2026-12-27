@@ -7,6 +7,12 @@ server {
     root /usr/share/nginx/html;
     index index.html;
 
+    # An upgrade can keep the same JavaScript bundle while changing the image.
+    location = /version.txt {
+        add_header Cache-Control "no-store" always;
+        try_files $uri =404;
+    }
+
     # The image's bundle is built same-origin: it asks this host for /api/v1/... and
     # /healthz, and these locations hand them to the processing server. The upstream is
     # resolved per request through Docker's DNS, so the viewer still starts while the
