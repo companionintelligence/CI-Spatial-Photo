@@ -6,3 +6,6 @@ src-tauri/gen/
 src-tauri/icons/
 # Generated from the lockfiles by `npm run notices` before every build.
 src-tauri/notices/
+
+# Local Windows simulator probe
+openxr/build/
