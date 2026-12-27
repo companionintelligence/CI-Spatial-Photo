@@ -194,6 +194,9 @@ function App() {
     return () => attempt.abort();
   }, [assetId, connected, grant, requestedAr, server, connection, reopen]);
 
+  // Hub retries refresh the asset above. Only bundled demos need to restart
+  // the file request directly, or we'd download once with stale metadata too.
+  const demoRetry = demo ? reopen : 0;
   useEffect(() => {
     setFileEntry(null);
     setPanoramaReady(false);
@@ -217,7 +220,7 @@ function App() {
       attempt.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [asset, demo, fileKey, format, grant, isMesh, reopen]);
+  }, [asset, demo, fileKey, format, grant, isMesh, demoRetry]);
 
   const resetSceneControls = useCallback(() => {
     setTracking(false);
