@@ -129,11 +129,12 @@ function main() {
     }
   }
 
-  // Ship the WASM that belongs to the bundled JS, including SIMD and module variants.
+  // Keep the lazy ES module and its SIMD and non-SIMD WASM files together.
   const vision = join(root, 'node_modules', '@mediapipe', 'tasks-vision');
   const { version } = JSON.parse(readFileSync(join(vision, 'package.json'), 'utf8'));
   const runtime = join(build, 'static', 'mediapipe', version);
   mkdirSync(runtime, { recursive: true });
+  cpSync(join(vision, 'vision_bundle.mjs'), join(runtime, 'vision.js'));
   cpSync(join(vision, 'wasm'), runtime, { recursive: true });
   if (process.env.REACT_APP_BUNDLE_FACE_LANDMARKER === '1') {
     // Never ship a login page or an incomplete download in place of a tracker.

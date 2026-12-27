@@ -1,23 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-/*
-  TYPE-ONLY. `import type` is erased at compile time, so naming FaceLandmarker
-  in signatures below costs nothing at runtime — the actual module is fetched by
-  the dynamic `import()` in `createLandmarker`, and only when XR is switched on.
-
-  This matters more than it looks. `@mediapipe/tasks-vision` was a value import,
-  which put the whole vision runtime in `main.js` for every visitor — including
-  the overwhelming majority who open the Create tab, make one memory, and never
-  touch the XR button. It is the second-largest thing the app can avoid
-  downloading, after three.js and Spark (which App.tsx now splits out via
-  React.lazy).
-
-  Keep it `import type`. Adding any value import of this module here silently
-  puts it back in the entry chunk, and nothing in CI will tell you.
-*/
+// Keep MediaPipe off the startup path. Only enable it after a camera request.
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import { OneEuroFilter } from '../utils/oneEuroFilter';
 import { estimateHeadPose } from '../utils/headPose';
-import { resolveHeadTrackingAssets, HeadTrackingAssets } from '../utils/headTrackingConfig';
+import { MEDIAPIPE_TASKS_VISION_VERSION, resolveHeadTrackingAssets, HeadTrackingAssets } from '../utils/headTrackingConfig';
 
 /**
  * Webcam head tracking for the magic-window viewer.
@@ -339,7 +325,12 @@ const MODEL_START_TIMEOUT_MS = 30000;
 const INFERENCE_ERROR_LIMIT = 3;
 
 const createLandmarker = async (assets: HeadTrackingAssets, delegate = assets.delegate) => {
-  const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
+  // MediaPipe resolves its worker scripts at runtime. Serve its ES module beside
+  // the matching WASM so webpack never turns those URLs into a module search.
+  const { FaceLandmarker, FilesetResolver }: typeof import('@mediapipe/tasks-vision') =
+    process.env.NODE_ENV === 'production'
+      ? await import(/* webpackIgnore: true */ `/static/mediapipe/${MEDIAPIPE_TASKS_VISION_VERSION}/vision.js`)
+      : await import('@mediapipe/tasks-vision');
   const vision = await FilesetResolver.forVisionTasks(assets.wasmBase);
   return FaceLandmarker.createFromOptions(vision, {
     baseOptions: { modelAssetPath: assets.modelUrl, delegate },

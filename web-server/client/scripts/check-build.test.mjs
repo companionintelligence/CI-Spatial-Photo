@@ -17,6 +17,9 @@ import {
 import { gaInitSource, injectGa } from './postbuild.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const cameraVersion = constantValue(readFileSync(join(root, 'src/utils/headTrackingConfig.ts'), 'utf8'),
+  'MEDIAPIPE_TASKS_VISION_VERSION');
+const cameraDir = join('static', 'mediapipe', cameraVersion);
 
 /** 1x1-header PNG with the size fields set; only the IHDR is ever read. */
 function png(width, height) {
@@ -76,6 +79,11 @@ function goodBuild(dir) {
     }),
   );
   writeFileSync(join(dir, 'version.txt'), 'abc123\n');
+  mkdirSync(join(dir, cameraDir), { recursive: true });
+  for (const name of ['vision.js', 'vision_wasm_internal.js', 'vision_wasm_internal.wasm',
+    'vision_wasm_nosimd_internal.js', 'vision_wasm_nosimd_internal.wasm']) {
+    writeFileSync(join(dir, cameraDir, name), 'fixture');
+  }
 }
 
 let dir;
@@ -96,6 +104,13 @@ describe('helpers', () => {
 });
 
 describe('checkBuild', () => {
+  it('requires the lazily imported camera module and both WASM variants at the pinned URL', () => {
+    for (const name of ['vision.js', 'vision_wasm_internal.wasm', 'vision_wasm_nosimd_internal.wasm']) {
+      rmSync(join(dir, cameraDir, name));
+      assert.ok(checkBuild(dir).some(problem => problem.endsWith('/' + name)));
+    }
+  });
+
   it('passes a complete build, with and without GA4', () => {
     assert.deepEqual(checkBuild(dir), []);
     const html = readFileSync(join(dir, 'index.html'), 'utf8');

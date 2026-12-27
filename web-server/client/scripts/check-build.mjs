@@ -215,6 +215,15 @@ export function checkBuild(dir) {
 
   if (!has('version.txt') || read('version.txt').trim() === '') fail('version.txt is missing or empty');
 
+  // Production imports the camera runtime on demand, outside webpack's asset graph.
+  const config = readFileSync(join(root, 'src/utils/headTrackingConfig.ts'), 'utf8');
+  const version = constantValue(config, 'MEDIAPIPE_TASKS_VISION_VERSION');
+  for (const file of ['vision.js', 'vision_wasm_internal.js', 'vision_wasm_internal.wasm',
+    'vision_wasm_nosimd_internal.js', 'vision_wasm_nosimd_internal.wasm']) {
+    const path = `static/mediapipe/${version}/${file}`;
+    if (!has(path)) fail(`Missing Magic Window runtime file ${path}`);
+  }
+
   return failures;
 }
 
@@ -225,7 +234,7 @@ function main() {
     for (const f of failures) console.error(`  - ${f}`);
     process.exit(1);
   }
-  console.log('check-build: cross-links, SEO files, manifest and GA4 state all check out');
+  console.log('check-build: cross-links, SEO files, manifest, Magic Window runtime and GA4 state all check out');
 }
 
 // Only when run directly (the tests import checkBuild). Real-path compare: /tmp is a symlink on macOS.
