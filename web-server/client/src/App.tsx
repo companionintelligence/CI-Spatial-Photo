@@ -46,6 +46,15 @@ const sections = [
   { id: 'activity', label: 'Activity', icon: Clock3 },
 ] as const;
 
+function revealCreateForm() {
+  // Wait for the form to mount and the connection dialog to return focus to its trigger.
+  window.requestAnimationFrame(() => {
+    const form = document.getElementById('postcard-create-form');
+    form?.focus({ preventScroll: true });
+    form?.scrollIntoView({ block: 'nearest' });
+  });
+}
+
 function App() {
   const [eventId, setEventId] = useState(incomingPhoto);
   const [section, setSection] = useState<Section>(eventId ? 'memory' : 'explore');
@@ -349,7 +358,7 @@ function App() {
     setIntent(mode);
     if (!connected) { setPendingAction('create'); setDialog('connect'); return; }
     setSection('create');
-    window.requestAnimationFrame(() => document.getElementById('postcard-create-form')?.scrollIntoView({ block: 'nearest' }));
+    revealCreateForm();
   };
 
   const onConnected = () => {
@@ -359,6 +368,7 @@ function App() {
     else {
       setDialog(null);
       if (pendingAction) setSection(pendingAction);
+      if (pendingAction === 'create') revealCreateForm();
     }
     setPendingAction(null);
   };
@@ -474,7 +484,10 @@ function App() {
                 <div className="postcard-create-options">
                   <button aria-pressed={connected ? intent === 'scene' : undefined} onClick={() => beginCreate('scene')}>
                     <Image aria-hidden="true" /><strong>Make a depth photo</strong>
-                    <span>Use your Hub to add depth to a photo or clip.</span>
+                    <span>{connected ? 'Use your Hub to add depth to a photo or clip.'
+                      : typeof navigator.clipboard?.read === 'function'
+                        ? 'Connect your Hub to upload a photo or clip, or paste a frame from Scan.'
+                        : 'Connect your Hub to choose a photo, clip or saved Scan frame.'}</span>
                   </button>
                   <button onClick={pickPanorama}>
                     <Globe aria-hidden="true" /><strong>Open a 360° photo</strong>
@@ -485,7 +498,9 @@ function App() {
                     <span>Use your Hub to build an object you can place in your room.</span>
                   </button>
                 </div>
-                {connected && <div id="postcard-create-form"><CreatePanel key={`${connection}:${intent}`} initialIntent={intent} onCreated={openCreated} onJobQueued={onQueued} /></div>}
+                {connected && <div id="postcard-create-form" role="group" aria-label="Choose media" tabIndex={-1}>
+                  <CreatePanel key={`${connection}:${intent}`} initialIntent={intent} onCreated={openCreated} onJobQueued={onQueued} />
+                </div>}
               </>}
               {(section === 'memory' || section === 'activity') && <>
                 <h2>{section === 'memory' ? 'From Memory' : 'Activity'}</h2>

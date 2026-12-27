@@ -10,6 +10,18 @@ controls are in **Advanced settings**. **Activity** keeps processing jobs visibl
 Create and offers cancellation, retry, and review. Cancelled engine work winds down at a safe
 stage, and jobs interrupted by a server restart can be retried with their original inputs.
 
+### Bring a frame from Companion Scan
+
+1. Open a photo in Scan and select **Copy for Photo Time Machine**.
+2. Open **Create** in Photo. If you see **Connect Hub**, choose **Make a depth photo**
+   and [connect to your Hub](#connect-to-your-processing-server). On a Hub that requires
+   Portal approval, match the code on both screens before approving.
+3. Select **Paste photo from Scan or clipboard**. If the button is missing or the browser blocks access,
+   choose **Save for Photo Time Machine** in Scan and select the saved PNG in Photo.
+4. Review the frame and select **Create 3D** to start processing.
+
+### Save and share
+
 **Save postcard** saves a title, story, opening angle, and cover in the Hub library. For a
 panorama it also saves the original 2:1 image, so the scene can reopen on another device. **Share**
 creates a one-, seven-, or thirty-day link when you choose **Create share link**. **Manage links**

@@ -53,7 +53,45 @@ it('explains disconnected options and offers a local panorama without selecting 
   expect(button('Open 360° photo')).toBeEnabled();
   fireEvent.click(button('Create'));
   expect(screen.getByRole('button', { name: /Make a depth photo/ })).not.toHaveAttribute('aria-pressed');
+  expect(screen.getByRole('button', { name: /Make a depth photo/ })).toHaveTextContent(/saved Scan frame/);
   expect(screen.getByRole('button', { name: /Open a 360° photo/ })).toHaveTextContent('No Hub needed');
+});
+
+it('brings the Scan paste control into reach after connecting from Create', async () => {
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const read = jest.fn();
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { read } });
+  const { showModal, close } = HTMLDialogElement.prototype;
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+  const scroll = jest.fn();
+  const originalScroll = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = scroll;
+  const fetcher = jest.spyOn(global, 'fetch').mockImplementation(async () => ({
+    ok: true, json: async () => ({ status: 'ok', assets: [], engines: [] }),
+  } as Response));
+  try {
+    render(<App />);
+    fireEvent.click(button('Create'));
+    const depth = screen.getByRole('button', { name: /Make a depth photo/ });
+    expect(depth).toHaveTextContent(/Connect your Hub.*paste a frame from Scan/);
+    fireEvent.click(depth);
+    expect(screen.queryByRole('button', { name: /Paste photo from Scan/ })).toBeNull();
+    const manual = screen.queryByText('Connect another way');
+    if (manual) fireEvent.click(manual);
+    fireEvent.click(button('Same host as this page'));
+    const form = await screen.findByRole('group', { name: 'Choose media' });
+    await waitFor(() => expect(form).toHaveFocus());
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+    expect(within(form).getByRole('button', { name: /Paste photo from Scan/ })).toBeEnabled();
+    expect(read).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
+  } finally {
+    HTMLElement.prototype.scrollIntoView = originalScroll;
+    Object.assign(HTMLDialogElement.prototype, { showModal, close });
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
 });
 
 it('explains why a private scene is waiting for a Hub connection', async () => {
