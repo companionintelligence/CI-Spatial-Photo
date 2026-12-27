@@ -64,7 +64,9 @@ async def _portal_relay(settings: Settings, path: str, *, body: dict | None = No
 
 @router.get("/portal/config")
 def portal_config(settings: Settings = Depends(get_settings)):
-    return {"issuer": _portal_origin(settings)}
+    # A hosted viewer still uses Portal discovery. The authenticated Hub pair
+    # can connect to itself even when the private issuer has no device listing.
+    return {"issuer": _portal_origin(settings), "use_current_hub": not settings.auth_disabled}
 
 
 @router.post("/portal/device/code")

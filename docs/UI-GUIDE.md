@@ -123,7 +123,9 @@ the headset's system exit. See the [headset and store rollout](STORE-ROLLOUT.md)
 ### Connect to your processing server
 
 On the hosted viewer and in the iOS, Android and desktop apps, choose **Sign in with CI Portal**.
-Open CI Portal, check the displayed code, and approve the request. Return to Photo Time Machine
+Open CI Portal, check the displayed code, and approve the request.
+When you open a 2.3 authenticated Hub viewer over HTTPS, the viewer checks its own
+processing server at the same origin. This works even if the private Portal has no device listing. On the hosted viewer or in a native app, return to Photo Time Machine
 to connect to the only server found or select one by Hub name if several are listed. A Private VPN
 install requires access to that VPN. Use **Enter a server address instead** for a standalone
 server or an install CI Portal cannot reach from your device.

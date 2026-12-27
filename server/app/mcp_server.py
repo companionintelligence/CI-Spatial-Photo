@@ -20,6 +20,7 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from . import __version__ as SERVER_VERSION
 from .auth import Principal, principal_from_authorization
 from .config import Settings
 from .jobs import JobManager
@@ -38,9 +39,6 @@ except Exception:  # noqa: BLE001
 # Where the streamable-HTTP app answers *within* its own sub-app. It is mounted at /mcp by
 # main.py, so the route inside it is the root and the surface lands on /mcp/.
 STREAMABLE_HTTP_PATH = "/"
-
-# Reported to agents as serverInfo.version. Kept in step with the FastAPI app's version.
-SERVER_VERSION = "2.3.0"
 
 
 def _request_principal(ctx: Context) -> Principal:

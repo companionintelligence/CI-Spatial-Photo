@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.3.0-rc.4]
+
+- Keep an authenticated HTTPS Hub viewer on its own origin after Portal approval.
+- Package the prompt and private viewer profiles together. Verify both image digests and
+  probe staged depth models offline before switching a private Hub.
+- Preserve the owner migration dry run for existing shared libraries.
+
 - Add an Explore library with guest 360° scenes, saved opening angles, and expiring postcard links.
 - Keep reconstruction jobs in Activity and support private drafts from Companion Memory.
 - Bind Portal sign-in and Companion Memory access to the signed-in account. Give Android Scene

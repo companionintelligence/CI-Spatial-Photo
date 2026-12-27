@@ -4,4 +4,4 @@ A containerized, MCP-native service that turns any image, image set, or video in
 shareable 3D asset (Gaussian splat or mesh) for the Companion Intelligence suite.
 """
 
-__version__ = "2.0.0"
+__version__ = "2.3.0"

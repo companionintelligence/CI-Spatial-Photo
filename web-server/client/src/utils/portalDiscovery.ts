@@ -22,6 +22,7 @@ export interface PortalSignIn {
 export interface PortalEndpoint {
   issuer: string;
   viaServer: boolean;
+  useCurrentHub?: boolean;
 }
 
 export interface PortalGrant {
@@ -60,7 +61,7 @@ async function portalEndpoint(signal: AbortSignal): Promise<PortalEndpoint> {
   if (issuer.protocol !== 'https:' || issuer.href !== `${issuer.origin}/`) {
     throw new Error('This Photo Time Machine server returned an invalid CI Portal issuer.');
   }
-  return { issuer: issuer.origin, viaServer: true };
+  return { issuer: issuer.origin, viaServer: true, useCurrentHub: body.use_current_hub === true };
 }
 
 function portalPath(endpoint: PortalEndpoint, path: string): string {
@@ -218,7 +219,16 @@ export function parsePortalBackends(value: unknown): PortalBackends {
   return { servers: Array.from(servers.values()), localOnly };
 }
 
+// A relayed device grant is already issued through this origin. Never use
+// an address supplied by the config response as the bearer destination.
+export function currentHub(endpoint: PortalEndpoint, location: Pick<Location, 'protocol' | 'origin' | 'hostname'>): PortalBackend | null {
+  if (!endpoint.viaServer || !endpoint.useCurrentHub || location.protocol !== 'https:') return null;
+  return { url: location.origin, name: location.hostname, reach: location.hostname.endsWith('.ts.net') ? 'tailnet' : 'public' };
+}
+
 export async function findPortalBackends(token: string, signal: AbortSignal, endpoint: PortalEndpoint): Promise<PortalBackends> {
+  const local = currentHub(endpoint, window.location);
+  if (local) return { servers: [local], localOnly: 0 };
   const { ok, body } = await portalRequest(endpoint, `/api/users/me/apps?slug=${CLIENT_ID}`, {
     headers: { Authorization: `Bearer ${token}` },
   }, signal);
