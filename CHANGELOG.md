@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.3.0-rc.13]
+
+- Keep mobile Portal approval open while a restarted Hub completes a slow
+  token exchange. The viewer waits longer than the relay for the single-use grant.
+- Show when Photo is reconnecting and retry temporary gateway failures with the
+  original device code. Respect Portal's polling limits, denial and code expiry.
+
 ## [2.3.0-rc.12]
 
 - Report the source commit in both published viewers and image labels so a Hub

@@ -12,7 +12,7 @@ const shell = window as unknown as { Capacitor?: unknown };
 
 function mockRequests(
   apps: unknown[],
-  { backendHealthy = true, pending = false, privateHub = false } = {},
+  { backendHealthy = true, pending = false, privateHub = false, recovering = false } = {},
 ) {
   let polls = 0;
   const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -29,6 +29,9 @@ function mockRequests(
         return json({ device_code: 'device-secret', user_code: 'ABCD-EFGH', interval: 0.01, expires_in: 600 });
       }
       if (request.pathname === '/api/v1/portal/device/token') {
+        if (recovering && polls++ === 0) {
+          return { ...json({ error: 'temporarily_unavailable' }, false), status: 503 };
+        }
         if (pending) {
           return new Promise<Response>((_, reject) => {
             init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
@@ -300,4 +303,16 @@ it('cancels pending sign-in when switching to a manual address', async () => {
   expect(calls.mock.calls[2][1]?.signal?.aborted).toBe(true);
   expect(screen.queryByText('Waiting for approval')).toBeNull();
   expect(getApiTarget()).toBeNull();
+});
+
+it('keeps the same mobile code visible during relay recovery and lets the user cancel', async () => {
+  const calls = mockRequests([], { privateHub: true, pending: true, recovering: true });
+  const connected = mountConnection(backend);
+  await screen.findByText(/Reconnecting to CI Portal with this code/);
+  expect(screen.getByText('ABCD-EFGH')).toBeTruthy();
+  await waitFor(() => expect(calls.mock.calls.filter(([url]) => String(url).endsWith('/token'))).toHaveLength(2));
+  fireEvent.click(screen.getByRole('button', { name: 'Back to connection options' }));
+  expect(calls.mock.calls.filter(([url]) => String(url).endsWith('/code'))).toHaveLength(1);
+  expect(calls.mock.calls[3][1]?.signal?.aborted).toBe(true);
+  expect(connected).not.toHaveBeenCalled();
 });

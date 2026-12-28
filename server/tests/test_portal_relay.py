@@ -83,3 +83,68 @@ def test_portal_relay_rejects_an_invalid_issuer_before_network(monkeypatch):
             assert client.post("/api/v1/portal/device/code", json={}).status_code == 503
     finally:
         app.dependency_overrides.clear()
+
+
+def _exchange(monkeypatch, handler):
+    original = httpx.AsyncClient
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(routes.httpx, "AsyncClient", lambda **opts: original(transport=transport, **opts))
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        auth_disabled=False, companion_oidc_issuer="https://hub.example.test",
+        companion_oidc_audience="ci-photo-time-machine",
+    )
+    with TestClient(app) as client:
+        return client.post("/api/v1/portal/device/token", json={"device_code": "opaque-code"})
+
+
+def test_token_exchange_has_a_bounded_cold_start_budget_and_no_relay_retries(monkeypatch):
+    calls = []
+
+    def unavailable(request):
+        calls.append(request.url.path)
+        assert request.extensions["timeout"]["read"] == 30
+        assert request.extensions["timeout"]["connect"] == 12
+        return httpx.Response(503, text="starting", headers={"Retry-After": "18", "Set-Cookie": "ignored"})
+
+    result = _exchange(monkeypatch, unavailable)
+    assert calls == ["/api/auth/device/token"]
+    assert result.status_code == 503
+    assert result.headers["retry-after"] == "18"
+    assert result.headers["cache-control"] == "no-store"
+    assert "set-cookie" not in result.headers
+    assert result.json() == {"error": "temporarily_unavailable"}
+
+
+def test_token_deadline_cancels_a_stalled_upstream(monkeypatch):
+    import asyncio
+
+    cancelled = []
+
+    async def stalled(request):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.append(request.url.path)
+
+    monkeypatch.setattr(routes, "TOKEN_EXCHANGE_SECONDS", 0.05)
+    result = _exchange(monkeypatch, stalled)
+    assert cancelled == ["/api/auth/device/token"]
+    assert result.status_code == 503
+    assert result.json() == {"error": "temporarily_unavailable"}
+
+
+def test_token_exchange_rejects_redirect_and_malformed_success(monkeypatch):
+    for reply in (httpx.Response(307, headers={"Location": "https://other.test"}),
+                  httpx.Response(200, text="not JSON")):
+        with monkeypatch.context() as patch:
+            result = _exchange(patch, lambda request: reply)
+        assert result.status_code == 502
+        assert "location" not in result.headers
+        assert result.json() == {"error": "invalid_response"}
+
+
+def test_token_exchange_does_not_mask_a_spent_code(monkeypatch):
+    result = _exchange(monkeypatch, lambda request: httpx.Response(500, json={"error": "server_error"}))
+    assert result.status_code == 500
+    assert result.json() == {"error": "server_error"}

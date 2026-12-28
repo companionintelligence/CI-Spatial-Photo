@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import secrets
@@ -24,6 +25,10 @@ router = APIRouter(prefix="/api/v1")
 
 PHOTO_PORTAL_CLIENT = "ci-photo-time-machine"
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+DEVICE_TOKEN_PATH = "/api/auth/device/token"
+# A cold issuer can take longer than a discovery request to sign a grant.
+# Stay inside the viewer's 40s deadline, including connection and body reads.
+TOKEN_EXCHANGE_SECONDS = 30
 
 
 def _portal_origin(settings: Settings) -> str:
@@ -46,19 +51,48 @@ class PortalDeviceToken(BaseModel):
     device_code: str = Field(min_length=1, max_length=512)
 
 
+def _token_reply(response: httpx.Response) -> JSONResponse:
+    headers = {"Cache-Control": "no-store"}
+    temporary = response.status_code in (408, 429, 502, 503, 504)
+    if temporary and (retry := response.headers.get("Retry-After")):
+        headers["Retry-After"] = retry
+    if not response.is_redirect:
+        try:
+            return JSONResponse(response.json(), status_code=response.status_code, headers=headers)
+        except ValueError:
+            # A starting gateway can return HTML instead of an OAuth response.
+            if temporary:
+                return JSONResponse({"error": "temporarily_unavailable"},
+                                    status_code=response.status_code, headers=headers)
+    return JSONResponse({"error": "invalid_response"}, status_code=502, headers=headers)
+
+
 async def _portal_relay(settings: Settings, path: str, *, body: dict | None = None,
                         authorization: str | None = None) -> JSONResponse:
     url = f"{_portal_origin(settings)}{path}"
     headers = {"Authorization": authorization} if authorization else {}
+    exchange = path == DEVICE_TOKEN_PATH
+    timeout = httpx.Timeout(12, read=TOKEN_EXCHANGE_SECONDS) if exchange else 12
     try:
-        async with httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+            if exchange:
+                # No automatic POST retries or token cache. Only the device
+                # knows whether it still wants to poll this single-use code.
+                response = await asyncio.wait_for(client.post(url, json=body, headers=headers),
+                                                  timeout=TOKEN_EXCHANGE_SECONDS)
+                return _token_reply(response)
             response = (await client.post(url, json=body, headers=headers) if body is not None
                         else await client.get(url, headers=headers))
         if response.is_redirect:
             raise HTTPException(502, "Portal returned a redirect")
         return JSONResponse(response.json(), status_code=response.status_code,
                             headers={"Cache-Control": "no-store"})
-    except (httpx.RequestError, ValueError) as error:
+    except (httpx.RequestError, asyncio.TimeoutError) as error:
+        if exchange:
+            return JSONResponse({"error": "temporarily_unavailable"}, status_code=503,
+                                headers={"Cache-Control": "no-store"})
+        raise HTTPException(502, "Could not reach Portal") from error
+    except ValueError as error:
         raise HTTPException(502, "Could not reach Portal") from error
 
 
@@ -79,7 +113,7 @@ async def portal_device_code(body: PortalDeviceCode, settings: Settings = Depend
 
 @router.post("/portal/device/token")
 async def portal_device_token(body: PortalDeviceToken, settings: Settings = Depends(get_settings)):
-    return await _portal_relay(settings, "/api/auth/device/token", body={
+    return await _portal_relay(settings, DEVICE_TOKEN_PATH, body={
         "client_id": PHOTO_PORTAL_CLIENT, "grant_type": DEVICE_GRANT,
         "device_code": body.device_code,
     })

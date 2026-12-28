@@ -17,7 +17,7 @@ import { clearPortalSession, setPortalSession } from '../utils/portalSession';
 type Stage =
   | { type: 'private' }
   | { type: 'starting' | 'finding' }
-  | { type: 'approval'; signIn: PortalSignIn; opened?: boolean }
+  | { type: 'approval'; signIn: PortalSignIn; opened?: boolean; retrying?: boolean }
   | { type: 'servers'; results: PortalBackends; error?: string; connecting?: string }
   | { type: 'error'; message: string };
 
@@ -111,7 +111,11 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
       const signIn = await startPortalSignIn(attempt.signal, selectedHub.current);
       if (attempt.signal.aborted) return;
       setStage({ type: 'approval', signIn });
-      const grant = await waitForPortalApproval(signIn, attempt.signal);
+      const grant = await waitForPortalApproval(signIn, attempt.signal, retrying => {
+        if (attempt.signal.aborted) return;
+        setStage(current => current.type === 'approval' && current.signIn === signIn
+          ? { ...current, retrying } : current);
+      });
       if (attempt.signal.aborted) return;
       grantRef.current = grant;
       endpointRef.current = signIn.endpoint;
@@ -198,7 +202,9 @@ export default function PortalServerConnect({ active, setActive, onConnected }: 
               in another browser. Never bypass a certificate warning.
             </p>
           )}
-          <p role="status" className="text-xs text-gray-400">Waiting for approval</p>
+          <p role="status" className="text-xs text-gray-400">
+            {stage.retrying ? 'Reconnecting to CI Portal with this code…' : 'Waiting for approval'}
+          </p>
         </>
       )}
       {(stage.type === 'starting' || stage.type === 'finding') && (

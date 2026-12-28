@@ -4,6 +4,9 @@ const PORTAL_ORIGIN = 'https://hub.ci.computer';
 const CLIENT_ID = 'ci-photo-time-machine';
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 const REQUEST_TIMEOUT_MS = 12000;
+// Portal consumes an approved device code once. Give the relay's 30s exchange
+// time to return through a cold Hub before cancelling the browser request.
+const TOKEN_TIMEOUT_MS = 40000;
 const PHOTO_WEB_ORIGINS = new Set([
   'https://photo.ci.computer',
   'http://localhost:3000',
@@ -93,16 +96,12 @@ function portalPath(endpoint: PortalEndpoint, path: string): string {
   throw new Error('Unsupported Portal route');
 }
 
-async function portalRequest(endpoint: PortalEndpoint, path: string, init: RequestInit, signal: AbortSignal) {
-  return requestJson(portalPath(endpoint, path), init, signal);
-}
-
-async function requestJson(url: string, init: RequestInit, signal: AbortSignal) {
+async function requestJson(url: string, init: RequestInit, signal: AbortSignal, timeoutMs = REQUEST_TIMEOUT_MS) {
   const request = new AbortController();
   const abort = () => request.abort();
   signal.addEventListener('abort', abort, { once: true });
   if (signal.aborted) abort();
-  const timeout = window.setTimeout(abort, REQUEST_TIMEOUT_MS);
+  const timeout = window.setTimeout(abort, timeoutMs);
   try {
     const response = await fetch(url, {
       ...init,
@@ -111,19 +110,24 @@ async function requestJson(url: string, init: RequestInit, signal: AbortSignal) 
       referrerPolicy: 'no-referrer',
       signal: request.signal,
     });
-    return { ok: response.ok, body: await response.json().catch(() => null) };
+    const body = await response.json().catch(() => null);
+    if (request.signal.aborted) throw new DOMException('Request cancelled', 'AbortError');
+    return { ok: response.ok, status: response.status, body, retryAfter: response.headers?.get('Retry-After') };
   } finally {
     window.clearTimeout(timeout);
     signal.removeEventListener('abort', abort);
   }
 }
 
-function devicePost(endpoint: PortalEndpoint, path: string, values: Record<string, string>, signal: AbortSignal) {
-  return portalRequest(endpoint, `/api/auth/device/${path}`, {
+function devicePost(
+  endpoint: PortalEndpoint, path: 'code' | 'token', values: Record<string, string>,
+  signal: AbortSignal, timeoutMs?: number,
+) {
+  return requestJson(portalPath(endpoint, `/api/auth/device/${path}`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...values, client_id: CLIENT_ID }),
-  }, signal);
+  }, signal, timeoutMs);
 }
 
 const positiveNumber = (value: unknown): value is number =>
@@ -178,37 +182,68 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-export async function waitForPortalApproval(signIn: PortalSignIn, signal: AbortSignal): Promise<PortalGrant> {
+function pollBackoff(interval: number): number {
+  // Preserve any longer slow_down interval already required by Portal.
+  return Math.max(interval, Math.min(interval * 2, 30000));
+}
+
+function retryDelay(value?: string | null): number {
+  if (!value) return 0;
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 0;
+}
+
+export async function waitForPortalApproval(
+  signIn: PortalSignIn, signal: AbortSignal, onRetry?: (retrying: boolean) => void,
+): Promise<PortalGrant> {
   let interval = signIn.intervalMs;
+  let retryAfter = 0;
   while (Date.now() < signIn.expiresAt) {
-    await delay(Math.min(interval, signIn.expiresAt - Date.now()), signal);
-    if (Date.now() >= signIn.expiresAt) break;
+    await delay(Math.min(Math.max(interval, retryAfter), signIn.expiresAt - Date.now()), signal);
+    retryAfter = 0;
+    const remaining = signIn.expiresAt - Date.now();
+    if (remaining <= 0) break;
 
     let result;
     try {
       result = await devicePost(signIn.endpoint, 'token', {
         grant_type: DEVICE_GRANT,
         device_code: signIn.deviceCode,
-      }, signal);
+      }, signal, Math.min(TOKEN_TIMEOUT_MS, remaining));
     } catch (error) {
       if (signal.aborted) throw error;
       // RFC 8628 requires lowering the poll frequency after a connection timeout.
-      interval = Math.max(interval, Math.min(interval * 2, 30000));
+      onRetry?.(true);
+      interval = pollBackoff(interval);
       continue;
     }
 
-    const { ok, body } = result;
+    if (Date.now() >= signIn.expiresAt) break;
+    const { ok, body, status } = result;
     if (ok && typeof body?.access_token === 'string' && body.access_token &&
         positiveNumber(body.expires_in)) {
       return { accessToken: body.access_token, expiresAt: Date.now() + body.expires_in * 1000 };
     }
-    if (body?.error === 'authorization_pending') continue;
+    if (body?.error === 'authorization_pending') {
+      onRetry?.(false);
+      continue;
+    }
     if (body?.error === 'slow_down') {
       interval += 5000;
       continue;
     }
     if (body?.error === 'expired_token') break;
     if (body?.error === 'access_denied') throw new Error('CI Portal sign-in was declined.');
+    // A warming gateway may return HTML or no body. Never replay a terminal
+    // OAuth error (including server_error after the grant has been spent).
+    if ([408, 429, 502, 503, 504].includes(status) &&
+        (!body?.error || body.error === 'temporarily_unavailable')) {
+      onRetry?.(true);
+      interval = pollBackoff(interval);
+      retryAfter = retryDelay(result.retryAfter);
+      continue;
+    }
     throw new Error('CI Portal could not complete sign-in. Start a new sign-in to try again.');
   }
   throw new Error('The sign-in code expired. Start a new sign-in to try again.');
@@ -254,7 +289,7 @@ export function currentHub(endpoint: PortalEndpoint, location: Pick<Location, 'p
 export async function findPortalBackends(token: string, signal: AbortSignal, endpoint: PortalEndpoint): Promise<PortalBackends> {
   const local = currentHub(endpoint, endpoint.nativeOrigin ? new URL(endpoint.nativeOrigin) : window.location);
   if (local) return { servers: [local], localOnly: 0 };
-  const { ok, body } = await portalRequest(endpoint, `/api/users/me/apps?slug=${CLIENT_ID}`, {
+  const { ok, body } = await requestJson(portalPath(endpoint, `/api/users/me/apps?slug=${CLIENT_ID}`), {
     headers: { Authorization: `Bearer ${token}` },
   }, signal);
   if (!ok) throw new Error('CI Portal could not list your Photo Time Machine servers. Try signing in again.');
