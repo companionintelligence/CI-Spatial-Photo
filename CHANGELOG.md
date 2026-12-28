@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.3.0-rc.14]
+
+- Recover an approved private Hub sign-in if the connection drops while Photo is
+  returning the result. Keep the original code visible and use the same approval.
+- Acknowledge delivery and remove the encrypted copy. It expires automatically
+  after at most one minute and never includes a refresh token.
+
 ## [2.3.0-rc.13]
 
 - Keep mobile Portal approval open while a restarted Hub completes a slow

@@ -26,6 +26,7 @@ export interface PortalEndpoint {
   issuer: string;
   viaServer: boolean;
   useCurrentHub?: boolean;
+  delivery?: boolean;
   /** Entered in the native picker. Never read this origin from a server response. */
   nativeOrigin?: string;
 }
@@ -84,7 +85,11 @@ async function portalEndpoint(signal: AbortSignal, nativeHub?: string): Promise<
   if (issuer.protocol !== 'https:' || issuer.href !== `${issuer.origin}/`) {
     throw new Error('This Photo Time Machine server returned an invalid CI Portal issuer.');
   }
-  return { issuer: issuer.origin, viaServer: true, useCurrentHub: body.use_current_hub === true, nativeOrigin };
+  return {
+    issuer: issuer.origin, viaServer: true, useCurrentHub: body.use_current_hub === true, nativeOrigin,
+    delivery: body.device_delivery === true && body.use_current_hub === true &&
+      (nativeOrigin !== undefined || window.location.protocol === 'https:'),
+  };
 }
 
 function portalPath(endpoint: PortalEndpoint, path: string): string {
@@ -92,6 +97,7 @@ function portalPath(endpoint: PortalEndpoint, path: string): string {
   const base = endpoint.nativeOrigin ?? '';
   if (path === '/api/auth/device/code') return base + '/api/v1/portal/device/code';
   if (path === '/api/auth/device/token') return base + '/api/v1/portal/device/token';
+  if (path === '/api/auth/device/ack') return base + '/api/v1/portal/device/ack';
   if (path === `/api/users/me/apps?slug=${CLIENT_ID}`) return '/api/v1/portal/apps';
   throw new Error('Unsupported Portal route');
 }
@@ -197,6 +203,11 @@ function retryDelay(value?: string | null): number {
 export async function waitForPortalApproval(
   signIn: PortalSignIn, signal: AbortSignal, onRetry?: (retrying: boolean) => void,
 ): Promise<PortalGrant> {
+  // The proof lives only in this polling attempt. A device code alone cannot
+  // retrieve a lost grant. Direct Portal requests and older Hubs stay unchanged.
+  const delivery = signIn.endpoint.viaServer && signIn.endpoint.delivery
+    ? Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('')
+    : undefined;
   let interval = signIn.intervalMs;
   let retryAfter = 0;
   while (Date.now() < signIn.expiresAt) {
@@ -210,6 +221,7 @@ export async function waitForPortalApproval(
       result = await devicePost(signIn.endpoint, 'token', {
         grant_type: DEVICE_GRANT,
         device_code: signIn.deviceCode,
+        ...(delivery ? { delivery_key: delivery } : {}),
       }, signal, Math.min(TOKEN_TIMEOUT_MS, remaining));
     } catch (error) {
       if (signal.aborted) throw error;
@@ -223,6 +235,15 @@ export async function waitForPortalApproval(
     const { ok, body, status } = result;
     if (ok && typeof body?.access_token === 'string' && body.access_token &&
         positiveNumber(body.expires_in)) {
+      if (delivery) {
+        // Forget the sealed copy immediately. An unavailable acknowledgement
+        // must not undo a successful sign-in or delay connection to the Hub.
+        void requestJson(portalPath(signIn.endpoint, '/api/auth/device/ack'), {
+          method: 'POST', keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ device_code: signIn.deviceCode, delivery_key: delivery }),
+        }, new AbortController().signal, 3000).catch(() => {});
+      }
       return { accessToken: body.access_token, expiresAt: Date.now() + body.expires_in * 1000 };
     }
     if (body?.error === 'authorization_pending') {
@@ -235,6 +256,12 @@ export async function waitForPortalApproval(
     }
     if (body?.error === 'expired_token') break;
     if (body?.error === 'access_denied') throw new Error('CI Portal sign-in was declined.');
+    // A connection can also die after HTTP 200 but before the body arrives.
+    if (delivery && ok && body === null) {
+      onRetry?.(true);
+      interval = pollBackoff(interval);
+      continue;
+    }
     // A warming gateway may return HTML or no body. Never replay a terminal
     // OAuth error (including server_error after the grant has been spent).
     if ([408, 429, 502, 503, 504].includes(status) &&

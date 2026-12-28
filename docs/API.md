@@ -13,7 +13,23 @@ expose identical capabilities.
 
 The asset, job, engine, and Memory `/api/v1/*` routes require a **Companion OIDC bearer token**
 unless `AUTH_DISABLED=1`. The fixed `/api/v1/portal/config` and device-code/token relay routes
-are public so the viewer can sign in; `/api/v1/portal/apps` forwards its Portal bearer to Portal.
+are public so the viewer can sign in. `/api/v1/portal/apps` forwards its Portal bearer to Portal.
+
+On private HTTPS Hubs advertising `device_delivery: true`, the viewer generates a fresh
+32-byte random key per sign-in attempt. It sends the lowercase hex `delivery_key` with
+`device_code` in the JSON body of each `POST /api/v1/portal/device/token`. Neither key
+nor code belongs in URLs, logs or persistent viewer storage. Photo forwards only the
+standard device grant to Portal. If the downstream connection drops, the same issuer,
+code and key can retrieve that access token with its remaining lifetime. The viewer
+posts the same two fields to `/api/v1/portal/device/ack` after receipt. This always
+returns 204 for well-formed requests and removes a matching copy.
+
+The relay retains up to 256 encrypted access tokens per process for at most 60 seconds,
+bounded by token lifetime. It stores no refresh token or decryption key. Use one worker
+or sticky routing for this feature. Direct Portal sign-in and legacy clients keep the
+original single-use protocol. If Portal's reply never reaches Photo, the relay restarts
+or the window expires, start a new sign-in. See `server/tests/test_portal_relay.py` and
+`web-server/client/src/utils/portalApproval.test.ts`.
 
 ```
 Authorization: Bearer <access token>

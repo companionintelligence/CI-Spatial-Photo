@@ -1,5 +1,7 @@
+import { webcrypto } from 'crypto';
 import { PortalSignIn, waitForPortalApproval } from './portalDiscovery';
 
+const cryptoBeforeTest = Object.getOwnPropertyDescriptor(global, 'crypto');
 const fetchBeforeTest = global.fetch;
 const nextTask = window.setTimeout.bind(window);
 const grant = { access_token: 'test-grant', expires_in: 60 };
@@ -38,11 +40,14 @@ async function advance(ms: number) {
 
 beforeEach(() => {
   jest.useFakeTimers();
+  Object.defineProperty(global, 'crypto', { value: webcrypto, configurable: true });
   poll.mockReset();
   global.fetch = poll;
 });
 
 afterEach(() => {
+  if (cryptoBeforeTest) Object.defineProperty(global, 'crypto', cryptoBeforeTest);
+  else Reflect.deleteProperty(global, 'crypto');
   global.fetch = fetchBeforeTest;
   jest.useRealTimers();
 });
@@ -145,4 +150,53 @@ it('stops at code expiry when the relay asks for a longer wait', async () => {
   await Promise.all([expect(result).rejects.toThrow(/expired/i), advance(55000)]);
   expect(poll).toHaveBeenCalledTimes(1);
   expect(jest.getTimerCount()).toBe(0);
+});
+
+it('recovers a dropped response with the same private proof and acknowledges receipt', async () => {
+  const attempt = approval();
+  Object.assign(attempt.endpoint, { delivery: true });
+  poll.mockRejectedValueOnce(new TypeError('connection closed after approval'))
+    .mockResolvedValueOnce(response(200, grant))
+    .mockResolvedValueOnce(response(204, {}));
+  const result = waitForPortalApproval(attempt, new AbortController().signal);
+  await advance(5000);
+  await advance(10000);
+  await expect(result).resolves.toMatchObject({ accessToken: 'test-grant' });
+  expect(poll).toHaveBeenCalledTimes(3);
+  const [first, retry, ack] = poll.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+  expect(first.delivery_key).toMatch(/^[0-9a-f]{64}$/);
+  expect(retry).toEqual(first);
+  expect(ack).toMatchObject({device_code: first.device_code, delivery_key: first.delivery_key});
+  expect(poll.mock.calls[2][0]).toBe('https://photo.test:8443/api/v1/portal/device/ack');
+  expect(JSON.stringify(ack)).not.toContain(grant.access_token);
+});
+
+it('recovers a truncated body and keeps the grant when acknowledgement is lost', async () => {
+  const keys = [];
+  for (let i = 0; i < 2; i++) {
+    const attempt = approval();
+    attempt.endpoint.delivery = true;
+    poll.mockReset().mockResolvedValueOnce({
+      status: 200, ok: true, json: async () => { throw new TypeError('truncated'); },
+    } as unknown as Response).mockResolvedValueOnce(response(200, grant))
+      .mockRejectedValueOnce(new TypeError('ack dropped'));
+    const result = waitForPortalApproval(attempt, new AbortController().signal);
+    await advance(5000);
+    await advance(10000);
+    await expect(result).resolves.toMatchObject({ accessToken: 'test-grant' });
+    expect(poll).toHaveBeenCalledTimes(3);
+    keys.push(JSON.parse(String(poll.mock.calls[0][1]?.body)).delivery_key);
+  }
+  expect(keys[0]).not.toEqual(keys[1]);
+});
+
+it.each([true, false])('does not send delivery keys to legacy or direct endpoints (viaServer %s)', async viaServer => {
+  const attempt = approval();
+  attempt.endpoint = { issuer: 'https://issuer.test', viaServer, delivery: !viaServer };
+  poll.mockResolvedValueOnce(response(200, grant));
+  const result = waitForPortalApproval(attempt, new AbortController().signal);
+  await advance(5000);
+  await expect(result).resolves.toMatchObject({ accessToken: 'test-grant' });
+  expect(poll).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(poll.mock.calls[0][1]?.body))).not.toHaveProperty('delivery_key');
 });
