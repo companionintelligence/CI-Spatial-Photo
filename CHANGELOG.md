@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.3.0-rc.15]
+
+- Resume the normal approval interval once Portal responds after an outage.
+  Keep any longer interval requested by Portal for the rest of that sign-in.
+
 ## [2.3.0-rc.14]
 
 - Recover an approved private Hub sign-in if the connection drops while Photo is
