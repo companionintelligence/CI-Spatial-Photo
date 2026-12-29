@@ -12,6 +12,7 @@ from .config import get_settings
 from .jobs import JobManager
 from . import __version__ as VERSION
 from .mcp_server import build_mcp, build_mcp_app
+from .portal_delivery import PortalDeliveries
 from .routes import router
 from .storage import Store
 
@@ -57,6 +58,7 @@ def create_app() -> FastAPI:
         description="Turn any image, image set, or video into a shareable 3D asset.",
         lifespan=lifespan,
     )
+    app.state.portal_deliveries = PortalDeliveries()
     # Wildcard only when requests are gated by a bearer token; see Settings.cors_policy.
     app.add_middleware(
         CORSMiddleware,

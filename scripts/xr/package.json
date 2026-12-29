@@ -1,0 +1,12 @@
+{
+  "name": "photo-webxr-smoke",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node webxr.mjs"
+  },
+  "devDependencies": {
+    "iwer": "2.10.0",
+    "playwright": "1.63.0"
+  }
+}

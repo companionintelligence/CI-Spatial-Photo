@@ -17,6 +17,8 @@ ARG REACT_APP_API_BASE=prompt
 ENV REACT_APP_API_BASE=$REACT_APP_API_BASE
 # Opt in with the pinned face_landmarker.task in the client build context.
 ARG REACT_APP_BUNDLE_FACE_LANDMARKER=0
+# The Docker context has no .git. Both viewer profiles use this for version.txt.
+ARG GITHUB_SHA
 RUN npm run build
 
 # A private, already authenticated Hub needs the same application with same-origin

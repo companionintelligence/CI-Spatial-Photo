@@ -11,7 +11,7 @@ import {
   viewerSplatFormat,
   waitForJob,
 } from './api';
-import { getApiTarget, resetApiTargetCache, setApiTarget } from './utils/apiTarget';
+import { getApiTarget, resetApiTargetCache, SAME_ORIGIN, setApiTarget } from './utils/apiTarget';
 import { clearPortalSession, setPortalSession } from './utils/portalSession';
 
 /**
@@ -50,9 +50,9 @@ beforeEach(() => {
   calls = [];
   respond = () => ok({});
   localStorage.clear();
-  global.fetch = jest.fn((url: unknown, init: unknown) => {
+  global.fetch = jest.fn(async (url: unknown, init: unknown) => {
     calls.push({ url: String(url), init: (init || {}) as RequestInit });
-    return Promise.resolve(respond(String(url), (init || {}) as RequestInit) as Response);
+    return respond(String(url), (init || {}) as RequestInit) as Response;
   }) as unknown as typeof fetch;
 });
 
@@ -232,6 +232,66 @@ describe('createJob multipart assembly', () => {
     respond = () => ok({ job_id: 'j1', status: 'queued' });
     await api.createJob({ files: [new File(['x'], 'a.png')], model: '', engine: '', memoryRefs: [] });
     expect(fields(calls[0])).toEqual({ files: ['a.png'] });
+  });
+});
+
+describe('opening a scene after a network change', () => {
+  const dropped = new TypeError('Failed to fetch');
+  beforeEach(() => {
+    setApiTarget(SAME_ORIGIN);
+    respond = () => { throw dropped; };
+  });
+
+  it('retries the interrupted metadata and file GETs once each with the same authorization', async () => {
+    localStorage.setItem('ci_token', 'current');
+    respond = () => {
+      if (calls.length % 2) throw dropped;
+      return { ...ok(asset()), blob: async () => new Blob(['points']) };
+    };
+    const scene = await api.getAsset('a1');
+    const file = await fetchAssetAsFile(scene, 'ply');
+    expect(file.size).toBe(6);
+    expect(calls.map(call => call.url)).toEqual([
+      '/api/v1/assets/a1', '/api/v1/assets/a1',
+      '/api/v1/assets/a1/file?format=ply', '/api/v1/assets/a1/file?format=ply',
+    ]);
+    expect(calls.every(call => headersOf(call).Authorization === 'Bearer current')).toBe(true);
+  });
+
+  it('leaves a persistent failure to the manual retry button', async () => {
+    await expect(api.getAsset('a1')).rejects.toBe(dropped);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('leaves HTTP failures and interrupted response bodies alone', async () => {
+    respond = () => failure(401, 'Unauthorized');
+    await expect(api.getAsset('a1')).rejects.toThrow('Unauthorized');
+    respond = () => ({ ...ok({}), blob: async () => { throw dropped; } });
+    await expect(fetchAssetAsFile(asset(), 'ply')).rejects.toBe(dropped);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('does not replay shared links, job submissions or remote reads', async () => {
+    const share = { key: `${'1'.repeat(32)}.${'a'.repeat(43)}` };
+    await expect(api.getAsset('a1', share)).rejects.toBe(dropped);
+    await expect(fetchAssetAsFile(asset(), 'ply', undefined, share)).rejects.toBe(dropped);
+    await expect(api.createJob({ files: [] })).rejects.toBe(dropped);
+    setApiTarget('https://other.example.test');
+    await expect(api.getAsset('a1')).rejects.toBe(dropped);
+    expect(calls).toHaveLength(4);
+  });
+
+  it.each(['abort', 'disconnect', 'reconnect', 'token'])('stops on %s during the first request', async change => {
+    const controller = new AbortController();
+    respond = () => {
+      if (change === 'abort') controller.abort();
+      if (change === 'disconnect') setApiTarget(null);
+      if (change === 'reconnect') setApiTarget(SAME_ORIGIN);
+      if (change === 'token') localStorage.setItem('ci_token', 'another');
+      throw dropped;
+    };
+    await expect(api.getAsset('a1', undefined, controller.signal)).rejects.toBe(dropped);
+    expect(calls).toHaveLength(1);
   });
 });
 

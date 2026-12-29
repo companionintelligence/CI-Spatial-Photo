@@ -49,6 +49,13 @@ it.
 `npm run dev` opens the app on the viewer's dev server (`npm start` in `web-server/client`,
 port 3000), which you start first.
 
+## XR tests
+
+Use `npm run test:openxr` with the x64 simulator, Khronos SDK and a Photo PLY
+for the standalone Windows stereo test. Use IWER for WebXR in Chromium.
+See [Testing spatial photos in XR](../docs/XR-TESTING.md) for setup, commands
+and the separate Magic Window checks. Both test runtimes stay outside the installer.
+
 ## What the shell does
 
 - **Links leave the app.** The viewer's links to ci.computer, the docs and the shop are same-tab

@@ -62,6 +62,8 @@ function App() {
   const [dialog, setDialog] = useState<'connect' | 'save' | 'share' | 'ar' | 'details' | null>(null);
   const [controlsHidden, setControlsHidden] = useState(false);
   const [pendingAction, setPendingAction] = useState<'create' | 'memory' | 'activity' | 'save' | null>(null);
+  const [focusCreate, setFocusCreate] = useState(false);
+  const createForm = useRef<HTMLDivElement>(null);
   const [tracking, setTracking] = useState(false);
   const [panoramaReady, setPanoramaReady] = useState(false);
   const [depthHeadsetAvailable, setDepthHeadsetAvailable] = useState(false);
@@ -114,6 +116,15 @@ function App() {
   const story = asset?.postcard?.story || demo?.story || '';
   const cover = demo?.cover;
   const sameWebOrigin = /^https?:$/.test(window.location.protocol);
+
+  // Dialog cleanup restores its trigger. Move focus after that cleanup and the
+  // form mount, even if a browser frame ran before React committed the change.
+  useEffect(() => {
+    if (!focusCreate) return;
+    setFocusCreate(false);
+    createForm.current?.focus({ preventScroll: true });
+    createForm.current?.scrollIntoView({ block: 'nearest' });
+  }, [focusCreate]);
 
   useEffect(() => {
     if (!isPanorama) return;
@@ -183,6 +194,9 @@ function App() {
     return () => attempt.abort();
   }, [assetId, connected, grant, requestedAr, server, connection, reopen]);
 
+  // Hub retries refresh the asset above. Only bundled demos need to restart
+  // the file request directly, or we'd download once with stale metadata too.
+  const demoRetry = demo ? reopen : 0;
   useEffect(() => {
     setFileEntry(null);
     setPanoramaReady(false);
@@ -206,7 +220,7 @@ function App() {
       attempt.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [asset, demo, fileKey, format, grant, isMesh, reopen]);
+  }, [asset, demo, fileKey, format, grant, isMesh, demoRetry]);
 
   const resetSceneControls = useCallback(() => {
     setTracking(false);
@@ -349,7 +363,7 @@ function App() {
     setIntent(mode);
     if (!connected) { setPendingAction('create'); setDialog('connect'); return; }
     setSection('create');
-    window.requestAnimationFrame(() => document.getElementById('postcard-create-form')?.scrollIntoView({ block: 'nearest' }));
+    setFocusCreate(true);
   };
 
   const onConnected = () => {
@@ -359,6 +373,7 @@ function App() {
     else {
       setDialog(null);
       if (pendingAction) setSection(pendingAction);
+      if (pendingAction === 'create') setFocusCreate(true);
     }
     setPendingAction(null);
   };
@@ -474,7 +489,10 @@ function App() {
                 <div className="postcard-create-options">
                   <button aria-pressed={connected ? intent === 'scene' : undefined} onClick={() => beginCreate('scene')}>
                     <Image aria-hidden="true" /><strong>Make a depth photo</strong>
-                    <span>Use your Hub to add depth to a photo or clip.</span>
+                    <span>{connected ? 'Use your Hub to add depth to a photo or clip.'
+                      : typeof navigator.clipboard?.read === 'function'
+                        ? 'Connect your Hub to upload a photo or clip, or paste a frame from Scan.'
+                        : 'Connect your Hub to choose a photo, clip or saved Scan frame.'}</span>
                   </button>
                   <button onClick={pickPanorama}>
                     <Globe aria-hidden="true" /><strong>Open a 360° photo</strong>
@@ -485,7 +503,9 @@ function App() {
                     <span>Use your Hub to build an object you can place in your room.</span>
                   </button>
                 </div>
-                {connected && <div id="postcard-create-form"><CreatePanel key={`${connection}:${intent}`} initialIntent={intent} onCreated={openCreated} onJobQueued={onQueued} /></div>}
+                {connected && <div ref={createForm} id="postcard-create-form" role="group" aria-label="Choose media" tabIndex={-1}>
+                  <CreatePanel key={`${connection}:${intent}`} initialIntent={intent} onCreated={openCreated} onJobQueued={onQueued} />
+                </div>}
               </>}
               {(section === 'memory' || section === 'activity') && <>
                 <h2>{section === 'memory' ? 'From Memory' : 'Activity'}</h2>

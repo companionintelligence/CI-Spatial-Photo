@@ -1,18 +1,18 @@
-import { PlyReader } from "@sparkjsdev/spark";
 import { buildCameraMetadata } from "./cameraMetadata.js";
 
-// Fallback if PlyReader is not available
-const MockPlyReader = class {
+// Only read the binary camera fields. Spark loads the splats in formats/ply.js.
+class CameraPlyReader {
     constructor(buffer) {
         this.buffer = buffer;
         this.header = this.parseHeader();
     }
     
     parseHeader() {
-        const textDecoder = new TextDecoder();
-        const headerText = textDecoder.decode(this.buffer.slice(0, 10000)); // Read first 10KB
-        const headerEnd = headerText.indexOf('end_header');
-        if (headerEnd === -1) throw new Error('Invalid PLY header');
+        // PLY headers are ASCII. Keep byte offsets stable even for non-ASCII comments.
+        const headerText = String.fromCharCode(...new Uint8Array(this.buffer, 0, Math.min(10000, this.buffer.byteLength)));
+        const end = /^end_header\r?\n/m.exec(headerText);
+        if (!end) throw new Error('Invalid PLY header');
+        const headerEnd = end.index;
         
         const lines = headerText.slice(0, headerEnd).split('\n');
         const elements = [];
@@ -33,12 +33,10 @@ const MockPlyReader = class {
                 }
             }
         }
-        return { elements, headerLength: headerEnd + 11 }; // +11 for "end_header\n"
+        return { elements, headerLength: headerEnd + end[0].length };
     }
     
     readElementData(elementName) {
-        // This is a very basic reader, might not support all PLY features (like binary/ascii distinction properly)
-        // Assuming binary little endian for now as that's what ml-sharp produces
         
         const element = this.header.elements.find(e => e.name === elementName);
         if (!element) return null;
@@ -89,9 +87,7 @@ const MockPlyReader = class {
         }
         return null;
     }
-};
-
-const Reader = PlyReader || MockPlyReader;
+}
 
 const FIELD_BYTES = {
   char: 1,
@@ -127,123 +123,13 @@ const readScalar = (dataView, offset, type, littleEndian) => {
   }
 };
 
-const computeStrideForItem = (properties, dataView, itemOffset, littleEndian) => {
-  let offset = itemOffset;
-  const listLengths = {};
-
-  for (const [propertyName, property] of properties) {
-    if (!property.isList) {
-      const bytes = FIELD_BYTES[property.type];
-      if (bytes == null) {
-        throw new Error(`Unsupported PLY field type: ${property.type}`);
-      }
-      offset += bytes;
-      continue;
-    }
-
-    const countType = property.countType;
-    const countTypeBytes = FIELD_BYTES[countType];
-    const valueBytes = FIELD_BYTES[property.type];
-    if (countTypeBytes == null || valueBytes == null) {
-      throw new Error(`Unsupported PLY list field types: ${countType}, ${property.type}`);
-    }
-
-    const length = readScalar(dataView, offset, countType, littleEndian);
-    offset += countTypeBytes;
-    listLengths[propertyName] = length;
-    offset += length * valueBytes;
-  }
-
-  return { stride: offset - itemOffset, listLengths };
-};
-
-const computeElementStrideInfo = (element, dataView, elementOffset, littleEndian) => {
-  const properties = Object.entries(element.properties);
-  const hasLists = properties.some(([, prop]) => prop.isList);
-
-  if (!hasLists) {
-    const stride = properties.reduce((sum, [, prop]) => sum + FIELD_BYTES[prop.type], 0);
-    return { stride, constant: true };
-  }
-
-  if (element.count <= 0) {
-    return { stride: 0, constant: true };
-  }
-
-  const first = computeStrideForItem(properties, dataView, elementOffset, littleEndian);
-  if (element.count === 1) {
-    return { stride: first.stride, constant: true };
-  }
-
-  const secondOffset = elementOffset + first.stride;
-  const second = computeStrideForItem(properties, dataView, secondOffset, littleEndian);
-
-  if (second.stride !== first.stride) {
-    return { stride: first.stride, constant: false };
-  }
-
-  for (const [key, value] of Object.entries(first.listLengths)) {
-    if (second.listLengths[key] !== value) {
-      return { stride: first.stride, constant: false };
-    }
-  }
-
-  return { stride: first.stride, constant: true };
-};
-
-const skipElement = (element, dataView, elementOffset, littleEndian) => {
-  if (element.count <= 0) return elementOffset;
-
-  const properties = Object.entries(element.properties);
-  const hasLists = properties.some(([, prop]) => prop.isList);
-
-  if (!hasLists) {
-    const stride = properties.reduce((sum, [, prop]) => sum + FIELD_BYTES[prop.type], 0);
-    return elementOffset + element.count * stride;
-  }
-
-  const strideInfo = computeElementStrideInfo(
-    element,
-    dataView,
-    elementOffset,
-    littleEndian,
-  );
-  if (strideInfo.constant) {
-    return elementOffset + element.count * strideInfo.stride;
-  }
-
-  let offset = elementOffset;
-  for (let index = 0; index < element.count; index += 1) {
-    offset += computeStrideForItem(properties, dataView, offset, littleEndian).stride;
-  }
-  return offset;
-};
-
-const readSinglePropertyElement = (element, dataView, elementOffset, littleEndian) => {
-  const properties = Object.entries(element.properties);
-  if (properties.length !== 1) return null;
-
-  const [propertyName, property] = properties[0];
-  if (property.isList) return null;
-
-  const stride = FIELD_BYTES[property.type];
-  if (stride == null) {
-    throw new Error(`Unsupported PLY field type: ${property.type}`);
-  }
-
-  const values = new Array(element.count);
-  let offset = elementOffset;
-  for (let i = 0; i < element.count; i += 1) {
-    values[i] = readScalar(dataView, offset, property.type, littleEndian);
-    offset += stride;
-  }
-
-  return { propertyName, values, nextOffset: offset };
-};
-
 export const readPlyCamera = async (fileBytes) => {
-  const buffer = fileBytes instanceof Uint8Array ? fileBytes.buffer : fileBytes;
-  const reader = new MockPlyReader(buffer);
+  // Respect a view's byte range when an export shares a backing buffer.
+  const buffer = ArrayBuffer.isView(fileBytes) ? fileBytes.buffer : fileBytes;
+  const view = fileBytes.byteLength === buffer.byteLength
+    ? buffer
+    : buffer.slice(fileBytes.byteOffset, fileBytes.byteOffset + fileBytes.byteLength);
+  const reader = new CameraPlyReader(view);
   
   const readFlat = (name) => {
       const items = reader.readElementData(name);

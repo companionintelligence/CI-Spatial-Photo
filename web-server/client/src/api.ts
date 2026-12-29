@@ -1,6 +1,6 @@
 // API client for the CI Photo Time Machine processing server.
 
-import { apiUrl, canUseManualCredentials, classifyHost, getApiBase, getApiTarget, getConnectionRevision, localFetchOptions } from "./utils/apiTarget";
+import { apiUrl, canUseManualCredentials, classifyHost, getApiBase, getApiTarget, getConnectionRevision, localFetchOptions, SAME_ORIGIN } from "./utils/apiTarget";
 import { portalAccessToken } from "./utils/portalSession";
 
 /**
@@ -265,7 +265,7 @@ export function sceneViewerAsset(id: string, allowLegacy: boolean): (() => Promi
  * "local"`, and an un-annotated request fails in a way that looks like the server is
  * down. Funnelling every call through here is what stops one route being missed.
  */
-function requestInit(extra: RequestInit = {}): RequestInit {
+function requestInit(extra: RequestInit = {}): RequestInit & { headers: Record<string, string> } {
   return {
     ...localFetchOptions(),
     ...extra,
@@ -341,7 +341,7 @@ export const api = {
     ),
 
   getAsset: async (id: string, share?: PostcardAccess, signal?: AbortSignal) =>
-    fetch(share ? postcardPath(id, share) : apiUrl(`/api/v1/assets/${id}`), postcardRequest(share, signal)).then(j<Asset>),
+    fetchScene(share ? postcardPath(id, share) : apiUrl(`/api/v1/assets/${id}`), share, signal).then(j<Asset>),
 
   savePostcard: (id: string, postcard: Postcard) =>
     fetch(apiUrl(`/api/v1/assets/${id}/postcard`), requestInit({
@@ -451,20 +451,35 @@ function postcardPath(id: string, share: PostcardAccess): string {
   throw new Error("This postcard link has an invalid Hub address.");
 }
 
-function postcardRequest(share?: PostcardAccess, signal?: AbortSignal): RequestInit {
-  return share
-    ? {
-        signal, headers: { "X-Postcard-Key": share.key }, credentials: "omit",
-        redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
-      }
-    : requestInit({ signal });
+async function fetchScene(url: string, share?: PostcardAccess, signal?: AbortSignal): Promise<Response> {
+  if (share) {
+    return fetch(url, {
+      signal, headers: { "X-Postcard-Key": share.key }, credentials: "omit",
+      redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
+    });
+  }
+
+  const init = requestInit({ signal });
+  if (getApiTarget() !== SAME_ORIGIN) return fetch(url, init);
+  const connection = getConnectionRevision();
+  try {
+    return await fetch(url, init);
+  } catch (error) {
+    // A network change can interrupt the first read after reconstruction.
+    // Retry once before headers, while the same Hub and account are still active.
+    if (!(error instanceof TypeError) || signal?.aborted || getApiTarget() !== SAME_ORIGIN ||
+        getConnectionRevision() !== connection || authHeaders().Authorization !== init.headers.Authorization) {
+      throw error;
+    }
+    return fetch(url, init);
+  }
 }
 
 export async function fetchAssetAsFile(asset: Asset, format: string, signal?: AbortSignal, share?: PostcardAccess): Promise<File> {
   const url = share
     ? `${postcardPath(asset.asset_id, share)}/file?format=${encodeURIComponent(format)}`
     : api.assetFileUrl(asset.asset_id, format);
-  const res = await fetch(url, postcardRequest(share, signal));
+  const res = await fetchScene(url, share, signal);
   if (!res.ok) throw new Error(await res.text());
   const blob = await res.blob();
   return new File([blob], `model.${format}`, { type: blob.type });

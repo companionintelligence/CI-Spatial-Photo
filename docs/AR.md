@@ -1,5 +1,9 @@
 # AR and the calibrated magic window
 
+For [XR tests](XR-TESTING.md), use IWER with the browser viewer and OpenXR
+Simulator with the standalone Windows client. Check Magic Window separately
+with a camera feed.
+
 Two different things in this app are called "XR", and they are not the same feature:
 
 | Feature | What it is | Where it runs | Toggle |

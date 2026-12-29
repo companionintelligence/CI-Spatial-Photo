@@ -450,13 +450,29 @@ export async function probeServer(
   const base = target === SAME_ORIGIN ? '' : target;
   const options: RequestInit = {
     ...localFetchOptions(target),
+    method: 'GET',
     ...(signal ? { signal } : {}),
-    ...(discovery ? { credentials: 'omit', redirect: 'error' } : {}),
+    ...(discovery || authorization ? { credentials: 'omit', redirect: 'error' } : {}),
+    ...(authorization ? { headers: { Authorization: `Bearer ${authorization}` } } : {}),
+  };
+
+  const read = async (path: '/healthz' | '/api/v1/engines') => {
+    const url = base + path;
+    try {
+      return await fetch(url, options);
+    } catch (error) {
+      // Android can drop the first connection when returning from the approval
+      // browser. Retry only this read, within the original probe's time limit.
+      if (!discovery || !authorization || nativeShell() !== 'android' ||
+          !base.startsWith('https://') || !(error instanceof TypeError) || signal?.aborted) throw error;
+      await new Promise(resolve => window.setTimeout(resolve, 350));
+      if (signal?.aborted) throw error;
+      return fetch(url, options);
+    }
   };
 
   try {
-    const headers = authorization ? { Authorization: `Bearer ${authorization}` } : undefined;
-    const health = await fetch(`${base}/healthz`, { ...options, method: 'GET', ...(headers ? { headers } : {}) });
+    const health = await read('/healthz');
     if (!health.ok) {
       // The published viewer's Worker answers /healthz with 503 and a JSON body naming
       // the reason (worker/index.js). "Reached it, but /healthz answered 503" would bury
@@ -489,10 +505,7 @@ export async function probeServer(
     // saying how many it has is more useful than a bare green tick.
     let engineCount: number | undefined;
     try {
-      const engines = await fetch(`${base}/api/v1/engines`, {
-        ...options,
-        ...(authorization ? { credentials: 'omit', redirect: 'error', headers: { Authorization: `Bearer ${authorization}` } } : {}),
-      });
+      const engines = await read('/api/v1/engines');
       if (engines.ok) {
         const parsed = (await engines.json()) as { engines?: unknown[] };
         if (Array.isArray(parsed.engines)) engineCount = parsed.engines.length;

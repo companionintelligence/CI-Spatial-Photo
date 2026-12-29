@@ -53,7 +53,75 @@ it('explains disconnected options and offers a local panorama without selecting 
   expect(button('Open 360° photo')).toBeEnabled();
   fireEvent.click(button('Create'));
   expect(screen.getByRole('button', { name: /Make a depth photo/ })).not.toHaveAttribute('aria-pressed');
+  expect(screen.getByRole('button', { name: /Make a depth photo/ })).toHaveTextContent(/saved Scan frame/);
   expect(screen.getByRole('button', { name: /Open a 360° photo/ })).toHaveTextContent('No Hub needed');
+});
+
+it.each(['normal', 'early'])('focuses the Scan media controls after connection with %s frame timing', async (timing) => {
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const read = jest.fn();
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { read } });
+  const { showModal, close } = HTMLDialogElement.prototype;
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+  const scroll = jest.fn();
+  const originalScroll = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = scroll;
+  const fetcher = jest.spyOn(global, 'fetch').mockImplementation(async () => ({
+    ok: true, json: async () => ({ status: 'ok', assets: [], engines: [] }),
+  } as Response));
+  try {
+    render(<App />);
+    fireEvent.click(button('Create'));
+    const depth = screen.getByRole('button', { name: /Make a depth photo/ });
+    expect(depth).toHaveTextContent(/Connect your Hub.*paste a frame from Scan/);
+    depth.focus();
+    fireEvent.click(depth);
+    expect(screen.queryByRole('button', { name: /Paste photo from Scan/ })).toBeNull();
+    const manual = screen.queryByText('Connect another way');
+    if (manual) fireEvent.click(manual);
+    // A browser frame can run before React commits the dialog dismissal.
+    if (timing === 'early') jest.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callback(performance.now());
+      return 1;
+    });
+    fireEvent.click(button('Same host as this page'));
+    const form = await screen.findByRole('group', { name: 'Choose media' });
+    await waitFor(() => expect(form).toHaveFocus());
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+    expect(within(form).getByRole('button', { name: /Paste photo from Scan/ })).toBeEnabled();
+    expect(read).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
+  } finally {
+    HTMLElement.prototype.scrollIntoView = originalScroll;
+    Object.assign(HTMLDialogElement.prototype, { showModal, close });
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});
+
+it('waits for fresh scene metadata before downloading the file on manual retry', async () => {
+  setApiTarget('same-origin');
+  window.history.replaceState({}, '', '/view/a_sample');
+  const reads: string[] = [];
+  jest.spyOn(global, 'fetch').mockImplementation(async (input) => {
+    const path = String(input);
+    if (path === '/api/v1/assets/a_sample') {
+      reads.push('metadata');
+      return { ok: true, json: async () => ({
+        asset_id: 'a_sample', kind: 'splat', source_filenames: ['sample.jpg'], formats: { ply: 'sample.ply' },
+      }) } as Response;
+    }
+    if (path.startsWith('/api/v1/assets/a_sample/file?')) {
+      reads.push('file');
+      return { ok: false, status: 503, text: async () => 'Unavailable' } as Response;
+    }
+    return { ok: true, json: async () => ({ assets: [], engines: [] }) } as Response;
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  await screen.findByText('Unavailable');
+  expect(reads).toEqual(['metadata', 'file', 'metadata', 'file']);
 });
 
 it('explains why a private scene is waiting for a Hub connection', async () => {
@@ -74,7 +142,8 @@ it.each(['/view/a_sample', '/#memory-event=d757497b-1a97-4ea1-bbce-a7850a911335'
       const health = String(input) === '/healthz';
       return { ok: health, status: health ? 200 : 401, json: async () => ({ status: 'ok' }) } as Response;
     });
-    await act(async () => { render(<App />); });
+    render(<App />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
     expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/healthz', '/api/v1/engines']);
     expect(button(link.includes('memory-event') ? 'Reconnect Hub' : 'Connect a Hub')).toBeVisible();
     expect(window.location.pathname + window.location.hash).toBe(link);
