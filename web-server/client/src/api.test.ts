@@ -495,3 +495,63 @@ describe('waitForJob', () => {
     expect(seen).toHaveLength(1);
   });
 });
+
+describe('recovering the Memory picker after a network change', () => {
+  const dropped = new TypeError('Failed to fetch');
+  const selection = { media: [{ ref: 'memory-event:photo' }], status: 'ready' };
+
+  beforeEach(() => {
+    setApiTarget(SAME_ORIGIN);
+    respond = () => { throw dropped; };
+  });
+
+  it('repeats the read-only event lookup with the same body and authorization', async () => {
+    localStorage.setItem('ci_token', 'original');
+    respond = () => {
+      if (calls.length === 1) throw dropped;
+      return ok(selection);
+    };
+    const signal = new AbortController().signal;
+    await expect(api.selectMemoryPhoto('photo', signal)).resolves.toEqual(selection);
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(call.url).toBe('/api/v1/memory/selection');
+      expect(call.init).toMatchObject({ method: 'POST', body: '{"event_id":"photo"}', signal });
+      expect(headersOf(call).Authorization).toBe('Bearer original');
+    }
+  });
+
+  it('retries an interrupted library or Memory page without losing the cursor', async () => {
+    respond = () => {
+      if (calls.length % 2) throw dropped;
+      return calls.length === 2 ? ok({ assets: [] }) : ok(selection);
+    };
+    await api.listAssets();
+    await api.listMemoryMedia('video', undefined, 'next+page');
+    expect(calls.map(call => call.url)).toEqual([
+      '/api/v1/assets', '/api/v1/assets',
+      '/api/v1/memory/media?type=video&after=next%2Bpage',
+      '/api/v1/memory/media?type=video&after=next%2Bpage',
+    ]);
+  });
+
+  it('leaves a second drop to Check connection and sends no job', async () => {
+    await expect(api.selectMemoryPhoto('photo', new AbortController().signal)).rejects.toBe(dropped);
+    expect(calls.map(call => call.url)).toEqual(['/api/v1/memory/selection', '/api/v1/memory/selection']);
+  });
+
+  it.each(['abort', 'reconnect', 'token', 'remote', 'HTTP', 'body'])('never retries on %s', async scenario => {
+    const controller = new AbortController();
+    if (scenario === 'remote') setApiTarget('https://other.example.test');
+    respond = () => {
+      if (scenario === 'abort') controller.abort();
+      if (scenario === 'reconnect') setApiTarget(SAME_ORIGIN);
+      if (scenario === 'token') localStorage.setItem('ci_token', 'different');
+      if (scenario === 'HTTP') return failure(403, 'Forbidden');
+      if (scenario === 'body') return { ...ok({}), json: async () => { throw dropped; } };
+      throw dropped;
+    };
+    await expect(api.selectMemoryPhoto('photo', controller.signal)).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+  });
+});

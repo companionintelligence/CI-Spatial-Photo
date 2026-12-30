@@ -336,7 +336,7 @@ export const api = {
     fetch(apiUrl(`/api/v1/jobs/${id}/${action}`), requestInit({ method: "POST" })).then(j<Job>),
 
   listAssets: (signal?: AbortSignal) =>
-    fetch(apiUrl("/api/v1/assets"), requestInit({ signal })).then((r) =>
+    fetchHubRead(apiUrl("/api/v1/assets"), requestInit({ signal })).then((r) =>
       j<{ assets: Asset[] }>(r)
     ),
 
@@ -375,13 +375,14 @@ export const api = {
   },
 
   selectMemoryPhoto: (eventId: string, signal: AbortSignal) =>
-    fetch(apiUrl("/api/v1/memory/selection"), requestInit({
+    // This POST only looks up the chosen event. Keep its ID in the JSON body.
+    fetchHubRead(apiUrl("/api/v1/memory/selection"), requestInit({
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ event_id: eventId }), signal,
     })).then(j<{ media: MemoryMedia[]; status: "ready"; next_cursor?: undefined }>),
 
   listMemoryMedia: (type: "image" | "video" = "image", signal?: AbortSignal, after?: string) =>
-    fetch(apiUrl(`/api/v1/memory/media?type=${type}${after ? `&after=${encodeURIComponent(after)}` : ""}`), requestInit({ signal })).then((r) =>
+    fetchHubRead(apiUrl(`/api/v1/memory/media?type=${type}${after ? `&after=${encodeURIComponent(after)}` : ""}`), requestInit({ signal })).then((r) =>
       j<{ media: MemoryMedia[]; status?: "ready" | "disconnected" | "unavailable"; next_cursor?: string }>(r)
     ),
 
@@ -459,15 +460,18 @@ async function fetchScene(url: string, share?: PostcardAccess, signal?: AbortSig
     });
   }
 
-  const init = requestInit({ signal });
+  return fetchHubRead(url, requestInit({ signal }));
+}
+
+// For repeatable reads only. Never use for job submission, uploads or sharing.
+async function fetchHubRead(url: string, init: ReturnType<typeof requestInit>): Promise<Response> {
   if (getApiTarget() !== SAME_ORIGIN) return fetch(url, init);
   const connection = getConnectionRevision();
   try {
     return await fetch(url, init);
   } catch (error) {
-    // A network change can interrupt the first read after reconstruction.
     // Retry once before headers, while the same Hub and account are still active.
-    if (!(error instanceof TypeError) || signal?.aborted || getApiTarget() !== SAME_ORIGIN ||
+    if (!(error instanceof TypeError) || init.signal?.aborted || getApiTarget() !== SAME_ORIGIN ||
         getConnectionRevision() !== connection || authHeaders().Authorization !== init.headers.Authorization) {
       throw error;
     }
