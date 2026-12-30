@@ -200,3 +200,24 @@ it.each([true, false])('does not send delivery keys to legacy or direct endpoint
   expect(poll).toHaveBeenCalledTimes(1);
   expect(JSON.parse(String(poll.mock.calls[0][1]?.body))).not.toHaveProperty('delivery_key');
 });
+
+it.each([false, true])('resumes the Portal interval after recovery (slow_down %s)', async throttled => {
+  const retrying = jest.fn();
+  if (throttled) poll.mockResolvedValueOnce(response(400, { error: 'slow_down' }));
+  poll.mockRejectedValueOnce(new TypeError('offline'))
+    .mockResolvedValueOnce(response(400, { error: 'authorization_pending' }))
+    .mockResolvedValueOnce(response(200, grant));
+  const result = waitForPortalApproval(approval(), new AbortController().signal, retrying);
+  const base = throttled ? 10000 : 5000;
+  if (throttled) await advance(5000);
+  await advance(base);
+  expect(retrying).toHaveBeenLastCalledWith(true);
+  await advance(2 * base);
+  expect(retrying).toHaveBeenLastCalledWith(false);
+  const count = poll.mock.calls.length;
+  await advance(base - 1);
+  expect(poll).toHaveBeenCalledTimes(count);
+  await advance(1);
+  expect(poll).toHaveBeenCalledTimes(count + 1);
+  await expect(result).resolves.toMatchObject({ accessToken: 'test-grant' });
+});

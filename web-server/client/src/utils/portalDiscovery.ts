@@ -208,7 +208,10 @@ export async function waitForPortalApproval(
   const delivery = signIn.endpoint.viaServer && signIn.endpoint.delivery
     ? Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('')
     : undefined;
-  let interval = signIn.intervalMs;
+  // Portal slow_down applies for the whole sign-in. Transport backoff only
+  // applies until the issuer answers again.
+  let portalInterval = signIn.intervalMs;
+  let interval = portalInterval;
   let retryAfter = 0;
   while (Date.now() < signIn.expiresAt) {
     await delay(Math.min(Math.max(interval, retryAfter), signIn.expiresAt - Date.now()), signal);
@@ -247,11 +250,14 @@ export async function waitForPortalApproval(
       return { accessToken: body.access_token, expiresAt: Date.now() + body.expires_in * 1000 };
     }
     if (body?.error === 'authorization_pending') {
+      interval = portalInterval;
       onRetry?.(false);
       continue;
     }
     if (body?.error === 'slow_down') {
-      interval += 5000;
+      portalInterval += 5000;
+      interval = portalInterval;
+      onRetry?.(false);
       continue;
     }
     if (body?.error === 'expired_token') break;
