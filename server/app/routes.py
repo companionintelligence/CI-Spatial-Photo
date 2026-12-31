@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .auth import Principal, require_principal
 from .config import Settings, get_settings
-from .models import Asset, EngineResult, Job, JobInput, Postcard, SourceType
+from .models import Asset, EngineResult, FillMode, Job, JobInput, Postcard, SourceType
 
 router = APIRouter(prefix="/api/v1")
 
@@ -195,6 +195,7 @@ async def create_job(
     memory_refs: Optional[str] = Form(default=None),
     source_type: Optional[str] = Form(default=None),
     private_draft: bool = Form(default=False),
+    background_fill: FillMode = Form(default="off"),
     principal: Principal = Depends(require_principal),
     settings: Settings = Depends(get_settings),
 ):
@@ -258,6 +259,7 @@ async def create_job(
         requested_format=format or None,
         requested_model=model or None,
         private_draft=private_draft,
+        background_fill=background_fill,
     )
     return _jobs(request).create_job(job_input)
 

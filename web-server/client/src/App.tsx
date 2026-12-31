@@ -574,6 +574,7 @@ function App() {
           <div className="postcard-scene-info" hidden={Boolean(headset)}>
             <div className="postcard-scene-type">
               <span className="postcard-kicker">{sceneType}</span>
+              {asset?.background_fill?.status === 'generated' && <span>AI background</span>}
               {activeFile && (isMesh || allowTracking) && <span>{hint}</span>}
             </div>
             <div className="postcard-scene-name">
@@ -581,6 +582,10 @@ function App() {
               {activeFile && <button className="postcard-icon" aria-label="Scene details" title="Scene details"
                 onClick={() => setDialog('details')}><Info size={19} aria-hidden="true" /></button>}
             </div>
+            {asset?.background_fill?.status === 'unavailable' && !grant &&
+              <span role="status">Background fill unavailable. Showing the original depth scene.</span>}
+            {asset?.background_fill?.status === 'no_gaps' && !grant &&
+              <span role="status">No depth gaps detected. Kept the original background.</span>}
             {story && <p>{story}</p>}
             {asset?.source_origin === 'memory' && !grant && !asset.memory_id && !headset &&
               <span role="status">Saved on your Hub. Memory could not confirm a copy.</span>}
@@ -630,6 +635,10 @@ function App() {
       {dialog === 'details' && <PostcardDialog title="Scene details" onClose={() => setDialog(null)}>
         <div className="postcard-form">
           <h3 className="postcard-share-title">{title}</h3>
+          {asset?.background_fill?.status === 'generated' && <p className="postcard-muted">
+            LaMa generated hidden areas{asset.background_fill.border_pixels ? ' and extended the frame' : ''}.
+            {' '}These details are estimates and cannot be used for measurements.
+          </p>}
           {story && <p>{story}</p>}
           <p className="postcard-muted">{isPanorama
             ? 'Drag or use the arrow keys to look around. Press Home to reset the view.'

@@ -51,7 +51,7 @@ beforeEach(() => {
     const method = ((init || {}) as RequestInit).method || 'GET';
 
     if (href.endsWith('/engines')) return Promise.resolve(okBody({ engines: [{
-      name: 'depth-image', available: true, inputs: ['image'], intents: ['scene'],
+      name: 'depth-image', supports_background_fill: true, available: true, inputs: ['image'], intents: ['scene'],
       models: [
         { id: 'distill-any-depth-small', label: 'Distill Any Depth', license: 'MIT', commercial: true },
         { id: 'unavailable', label: 'Missing model', available: false },
@@ -164,6 +164,21 @@ describe('browsing Companion memory', () => {
 });
 
 describe('creating from a memory item', () => {
+  it('keeps fill opt-in and sends the chosen mode only for this scene', async () => {
+    await mount({ media: [media()] });
+    fireEvent.click(screen.getByRole('button', { name: 'Porch, summer 1998' }));
+    const picker = await screen.findByRole('combobox', { name: 'Scene background' });
+    expect(picker).toHaveValue('off');
+    fireEvent.change(picker, { target: { value: 'extend' } });
+    expect(screen.getByText(/Generated details appear in exports/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Create private scene' }));
+    await waitFor(() => expect(polls).toBe(1));
+    const [, request] = (global.fetch as jest.Mock).mock.calls.find(([, init]) => init?.method === 'POST')!;
+    expect(Object.fromEntries(request.body)).toMatchObject({
+      engine: 'depth-image', background_fill: 'extend', private_draft: 'true',
+    });
+  });
+
   it('keeps selections across pages and sends the chosen model only for a single photo', async () => {
     await mount({ media: [media()], next: 'a+b/c=', older: [media(), media({ ref: 'other', title: 'Cafe' })] });
     fireEvent.click(screen.getByRole('button', { name: 'Porch, summer 1998' }));

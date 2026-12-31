@@ -348,6 +348,8 @@ class MemoryClient:
             f"Created a 3D {asset.kind} with the {asset.engine} engine from "
             f"{asset.source_type} ({source}). View it at {asset.share_url}."
         )
+        generated = asset.background_fill and asset.background_fill.status == "generated"
+        notice = " Includes an AI-generated background." if generated else ""
         token = self.settings.memory_bearer() if self.settings.ci_memory_graphql_url else ""
         if token:
             if asset.source_type == "video" and asset.source_memory_refs:
@@ -363,7 +365,7 @@ class MemoryClient:
                         "title": asset.postcard.title if asset.postcard else (
                             f"Spatial photo · {asset.source_title}" if asset.source_title else "Spatial scene"
                         ),
-                        "description": summary,
+                        "description": summary + notice,
                         "startTime": asset.created_at.isoformat(),
                         "eventType": "spatial.postcard",
                         "sourceType": "app",
@@ -373,6 +375,7 @@ class MemoryClient:
                         "metadata": {
                             "asset_id": asset.asset_id, "kind": asset.kind, "engine": asset.engine,
                             "engine_model": asset.engine_model,
+                            **({"background_fill": asset.background_fill.model_dump()} if generated else {}),
                             "share_url": asset.share_url, "formats": list(asset.formats),
                             "source_memory_refs": asset.source_memory_refs,
                         },
@@ -385,12 +388,13 @@ class MemoryClient:
             "kind": "entity.create",
             "entityType": "Concept",
             "name": f"3D asset {asset.asset_id}",
-            "description": summary,
+            "description": summary + notice,
             "properties": {
                 "assetId": asset.asset_id,
                 "kind": asset.kind,
                 "engine": asset.engine,
                 "engineModel": asset.engine_model,
+                **({"backgroundFill": asset.background_fill.model_dump()} if generated else {}),
                 "shareUrl": asset.share_url,
                 "formats": list(asset.formats.keys()),
                 "sourceMemoryRefs": asset.source_memory_refs,

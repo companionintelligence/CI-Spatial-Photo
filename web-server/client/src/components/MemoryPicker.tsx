@@ -1,3 +1,5 @@
+import BackgroundPicker from './BackgroundPicker';
+import type { FillMode } from '../api';
 import React, { useEffect, useRef, useState } from 'react';
 import { Image, Video } from 'lucide-react';
 import { api, waitForJob, MemoryMedia, Job, EngineCapabilities } from '../api';
@@ -32,6 +34,7 @@ export default function MemoryPicker({ eventId, onBrowse, onCreated, onJobQueued
     item.id === (modelId || engine.default_model) && item.available);
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState('');
+  const [fill, setFill] = useState<FillMode>('off');
   const [busy, setBusy] = useState(false);
   const review = useRef<HTMLElement>(null);
 
@@ -74,6 +77,7 @@ export default function MemoryPicker({ eventId, onBrowse, onCreated, onJobQueued
 
   useEffect(() => {
     setEngine(undefined);
+    setFill('off');
     setModelId('');
     if (!singleSource || state !== 'ready') return;
     const controller = new AbortController();
@@ -97,6 +101,7 @@ export default function MemoryPicker({ eventId, onBrowse, onCreated, onJobQueued
     setError(''); setBusy(true);
     try {
       const created = await api.createJob({
+        ...(singleSource && engine?.supports_background_fill && fill !== 'off' ? { backgroundFill: fill } : {}),
         memoryRefs: selected.map((item) => item.ref), intent: 'scene', privateDraft: true,
         ...(singleSource && engine ? { engine: engine.name, model: model && modelId ? model.id : undefined } : {}),
         sourceType: type === 'video' ? 'video' : selected.length > 1 ? 'images' : 'image',
@@ -181,6 +186,8 @@ export default function MemoryPicker({ eventId, onBrowse, onCreated, onJobQueued
             </>}
           </div>
         )}
+        {singleSource && engine?.supports_background_fill &&
+          <BackgroundPicker value={fill} onChange={setFill} disabled={busy} />}
         <button className="postcard-primary" disabled={busy} onClick={submit}>{busy ? 'Submitting…' : 'Create private scene'}</button>
       </section>}
       {job && <p role="status">{jobStatusLine(job)}</p>}

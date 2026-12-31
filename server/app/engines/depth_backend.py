@@ -24,8 +24,9 @@ from PIL import Image
 
 from ..config import Settings
 from ..depth_mesh import write_depth_glb
-from ..models import EngineResult
+from ..models import EngineResult, FillMode
 from ..plywriter import disparity_to_depth, normalize_metric_depth, write_depth_photo
+from .background import make_background
 from .base import EngineError
 from .depth_models import (
     DEPTH_PRO_2_FOCAL_REPO,
@@ -263,13 +264,16 @@ def to_working_depth(prediction: DepthPrediction, settings: Settings) -> np.ndar
 def build_depth_asset(
     source: Path, prediction: DepthPrediction, model_id: str, workdir: Path,
     settings: Settings, thumbnail: Optional[Path],
+    *, background_fill: FillMode = "off",
 ) -> EngineResult:
     master = workdir / "master.ply"
     try:
         depth = to_working_depth(prediction, settings)
+        layer, fill = make_background(source, depth, background_fill, settings, workdir)
         count, camera = write_depth_photo(
             source, depth, master, fov_deg=settings.depth_fov_deg, focal_px=prediction.focal_px,
             max_points=settings.depth_max_points, edge_drop_percent=settings.depth_edge_drop_percent,
+            background=layer,
         )
         if not count:
             raise ValueError("no points were produced")
@@ -277,10 +281,12 @@ def build_depth_asset(
         raise EngineError(f"Depth map from '{model_id}' was unusable: {e}") from e
 
     result = EngineResult(kind="splat", master_path=master, master_format="ply", thumbnail_path=thumbnail,
-                          depth_camera=camera)
+                          depth_camera=camera, background_fill=fill,
+                          fill_mask=workdir / "background-mask.png" if layer is not None else None)
     mesh = workdir / "ar.glb"
     try:
-        if write_depth_glb(source, depth, mesh, fov_deg=settings.depth_fov_deg, focal_px=prediction.focal_px):
+        if write_depth_glb(source, depth, mesh, fov_deg=settings.depth_fov_deg,
+                           focal_px=prediction.focal_px, background=layer):
             result.extra_files["glb"] = mesh
     except (OSError, ValueError) as e:
         log.warning("Could not export the companion AR mesh: %s", e)

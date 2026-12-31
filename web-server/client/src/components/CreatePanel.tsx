@@ -1,3 +1,5 @@
+import BackgroundPicker from './BackgroundPicker';
+import type { FillMode } from '../api';
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import { api, waitForJob, AutoRoutes, EngineCapabilities, EngineModelInfo, Intent, Job } from "../api";
@@ -62,6 +64,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
   const [intent, setIntent] = useState<Intent>(initialIntent);
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [fill, setFill] = useState<FillMode>('off');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -94,6 +97,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
 
   const onDrop = (accepted: File[]) => {
     setFiles(accepted);
+    setFill('off');
     restage();
   };
   // Only read the clipboard on an explicit click. A Scan frame goes through
@@ -213,6 +217,9 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
             : null
       : null;
 
+  const fillEngine = chosen ?? auto.engine;
+  const canFill = files.length === 1 && intent !== 'object' && fillEngine?.available
+    && fillEngine.supports_background_fill && source && fillEngine.inputs.includes(source.type);
   const submit = async () => {
     if (!files.length) return;
     const connection = getConnectionRevision();
@@ -223,6 +230,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
       const created = await api.createJob({
         files,
         engine: engine || preferred?.name || undefined,
+        ...(canFill && fill !== 'off' ? { backgroundFill: fill, engine: fillEngine.name } : {}),
         intent,
         privateDraft: Boolean(onJobQueued),
         // Only ever sent alongside an explicit engine — a checkpoint id is
@@ -297,6 +305,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
             : "Creates a depth scene to look around and review before sharing."}
         </p>
       )}
+      {canFill && <BackgroundPicker value={fill} onChange={setFill} disabled={busy} />}
       <Advanced className={onJobQueued ? "postcard-advanced" : undefined}>
       {onJobQueued && <summary>Advanced settings</summary>}
       <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -307,6 +316,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
             value={engine}
             aria-describedby="engine-detail"
             onChange={(e) => {
+              setFill('off');
               setEngine(e.target.value);
               setModel("");
               restage();
@@ -327,6 +337,7 @@ const CreatePanel: React.FC<CreatePanelProps> = ({ onCreated, onJobQueued, initi
             value={intent}
             aria-describedby="engine-detail"
             onChange={(e) => {
+              setFill('off');
               setIntent(e.target.value as Intent);
               restage();
             }}
