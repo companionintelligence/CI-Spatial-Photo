@@ -303,8 +303,9 @@ Open **Magic Window → Parallax and screen size** to adjust a splat.
 
 The fallback camera model assumes 60° along the longer video dimension. A portrait
 stream uses a narrower horizontal angle even on a landscape display. An explicitly
-provided horizontal FOV describes the delivered frame. A measured distance rescales
-depth only. Lateral offsets use the ratio of pixel movement to eye span, still based on
+provided horizontal FOV describes the delivered frame. A measured distance and the observed eye span give an effective
+horizontal FOV before the tracker limits viewing distance to 15 cm–4 m. This
+keeps a wide webcam responsive when viewing a TV from across a room. Lateral offsets use the ratio of pixel movement to eye span, still based on
 an approximate 90 mm outer eye span. Lens distortion, camera tilt, cropping and the
 viewer’s anatomy limit accuracy. This is a visual effect.
 

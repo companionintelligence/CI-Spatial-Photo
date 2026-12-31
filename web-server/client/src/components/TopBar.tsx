@@ -336,6 +336,7 @@ const TopBar: React.FC<TopBarProps> = ({
   });
 
   const [distanceDraft, setDistanceDraft] = useState('');
+  const measuredCm = snapshot.measuredDistanceM && Number((snapshot.measuredDistanceM * 100).toFixed(1));
   const distanceCm = Number(distanceDraft);
   const validDistance = distanceCm >= 15 && distanceCm <= 400;
 
@@ -675,7 +676,7 @@ const TopBar: React.FC<TopBarProps> = ({
                         <label htmlFor={`${panelId}-distance`}>Eye to screen</label>
                         <span className="flex flex-wrap items-center gap-2 mt-1">
                           <input id={`${panelId}-distance`} type="number" inputMode="decimal"
-                            min={15} max={400} step="any" placeholder="60" value={distanceDraft}
+                            min={15} max={400} step="any" placeholder={measuredCm ? String(measuredCm) : "—"} value={distanceDraft}
                             aria-label="Eye to screen distance in centimetres"
                             aria-describedby={`${panelId}-distance-help`}
                             aria-invalid={(!!distanceDraft && !validDistance) || undefined}
@@ -692,7 +693,7 @@ const TopBar: React.FC<TopBarProps> = ({
                         <p id={`${panelId}-distance-help`} className="viewer-camera-note" aria-live="polite">
                           {distanceDraft && !validDistance ? 'Enter 15 to 400 cm.'
                             : snapshot.measuredDistanceM
-                              ? `Set at ${Number((snapshot.measuredDistanceM * 100).toFixed(1))} cm for this camera session.`
+                              ? `Set at ${measuredCm} cm for this camera session.`
                               : 'Estimated. For a closer match, measure straight to the screen and hold still as you set it.'}
                         </p>
                         {snapshot.measuredDistanceM && (
