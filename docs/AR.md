@@ -4,50 +4,42 @@ For [XR tests](XR-TESTING.md), use IWER with the browser viewer and OpenXR
 Simulator with the standalone Windows client. Check Magic Window separately
 with a camera feed.
 
-Two different things in this app are called "XR", and they are not the same feature:
+Choose the viewing mode based on the scene and the device.
 
-| Feature | What it is | Where it runs | Toggle |
-| --- | --- | --- | --- |
-| **Magic window** | The screen behaves like a pane of glass; the *projection* becomes asymmetric as you move your head. Off-axis perspective driven by the webcam. | Anywhere with `getUserMedia` — including **iOS** | The eye button in the top bar |
-| **Immersive AR** | The memory stands on your floor and you walk around it. WebXR `immersive-ar`. | Android Chrome, Quest browser. **Never iOS.** | "View in your room", bottom-right of the viewer |
+| Control | What follows your movement | Requirements |
+| --- | --- | --- |
+| **Magic Window** | Lean to change perspective in a depth photo or look around a 360° photo. The camera preview shows the eye position used for tracking. | A ready splat or panorama, a supported browser or app, camera permission and a working front camera. Use HTTPS or localhost in a browser. |
+| **View in your room** | Place a splat on a real surface. Walk around it using the device's pose. | WebXR `immersive-ar` and surface detection. |
+| **Place in your room** | Place a compatible model using the mesh viewer. | A mesh and a supported AR route such as Quick Look, Scene Viewer or WebXR. |
+| **Enter headset view** | Look around a panorama or lean into a reconstructed depth photo in stereo. | WebXR `immersive-vr` on a compatible device. |
 
-They share almost nothing but a word. This document covers both, plus the display calibration
-that makes the first one physically true.
+The viewer waits for you to turn on Magic Window. It requests video only and
+processes the camera frames locally. The default web build can download the face
+model on first use. Use the [bundled model](UI-GUIDE.md#privacy-and-configuration)
+for offline checks. If the camera is unavailable, drag to explore.
 
 ---
 
 ## 1. Immersive AR
 
-### Why WebXR and not `<model-viewer>`
+### Room placement
 
-`MeshViewer.tsx` already gets native mobile AR for free — `<model-viewer ar>` hands a GLB to
-Scene Viewer on Android and a USDZ to Quick Look on iOS. That path is **not available to the
-splat viewer**, and the reason is upstream of the client: every engine in this app declares
-`output_kind: "splat"`. There is no mesh, so there is nothing for Scene Viewer or Quick Look to
-open, and a USDZ conversion path would have to invent geometry that no engine produces. So the
-splat viewer draws AR itself, through WebXR, with the same Three.js + Spark renderer it already
-has.
+The splat viewer uses Three.js and Spark to draw the scene in WebXR. The viewer
+ends the front-camera session when you enter room or headset view. It leaves
+Magic Window off when you exit. If the runtime grants AR but cannot start surface
+detection, the viewer closes the session, restores the photo and offers a retry.
+A working session still needs to find a surface before a tap will place the photo.
 
-### iOS
+If a compatible mesh is available, Photo can open it in the mesh viewer for
+platform-specific AR. On desktop, **Send AR to phone** prepares a link for that
+path. A photo with only a PLY file cannot use native mesh placement.
 
-Safari implements neither `immersive-ar` nor `immersive-vr`, and every third-party browser on
-iOS is Safari's engine wearing a different icon, so there is no in-browser AR on an iPhone or
-iPad at all. That is a large share of the people who will open a shared memory link, and
-"AR unavailable" with no explanation reads as a bug in the app.
+### iPhone and iPad
 
-The viewer therefore renders, in place of the button, a disclosure that says what is actually
-true and points at the thing that *does* work on an iPhone:
-
-> AR is not available on iPhone or iPad → Safari on iPhone and iPad does not implement WebXR …
-> Turn on XR for the head-tracked window instead: it uses the front camera and works here.
-
-The note appears **only** for `reason === 'ios-no-webxr'`. A desktop Chrome reports
-`mode-unsupported` and gets nothing — that user is not waiting for an AR button and does not
-need to be told their laptop is not a phone.
-
-> One nuance worth knowing: the UA sniff only ever *explains a measured negative*. If
-> `navigator.xr` exists the real query wins regardless of the user agent, so visionOS Safari and
-> the WebXR Viewer app are reported as supported rather than talked out of it.
+Photo checks browser capabilities before offering room placement. When an iPhone
+or iPad browser has no WebXR API and the scene has no mesh alternative,
+**How to view this photo in 3D** explains Magic Window and drag controls.
+Camera access still depends on the browser, the origin and the user's permission.
 
 ### The rule that keeps the product video green
 
@@ -208,7 +200,7 @@ tailscale serve --bg 3000            # then open https://<host>.<tailnet>.ts.net
 
 Then, on an Android device with ARCore:
 
-1. Load a memory, confirm **View in your room** appears (it must not appear on a desktop).
+1. Load a splat and confirm **View in your room** appears only if immersive AR is supported.
 2. Enter AR — the room shows through, the grid and the dark background are gone.
 3. Point at the floor: the reticle should track a real surface, not the middle distance.
 4. Tap: the memory stands on the floor at about a metre tall, facing you, upright.
@@ -217,8 +209,8 @@ Then, on an Android device with ARCore:
 6. Pinch and twist. A there-and-back gesture must return to exactly the starting size.
 7. Exit AR, then confirm the orbit view is **exactly** as you left it: same framing, same
    zoom, orbit/zoom/pan working, grid back, background back.
-8. Repeat 2–7 with the eye button on beforehand, to check that AR and the magic window hand the
-   camera back and forth cleanly.
+8. Repeat 2–7 with **Magic Window** tracking a face. Confirm that the front camera stops
+   and stays off after exit. Start it again and check **Recentre**.
 
 Chrome's `chrome://inspect` remote devtools work on the AR session, and the WebXR emulator
 extension is enough to exercise the entry/exit path on a desktop without a phone.
@@ -285,12 +277,12 @@ by `A` in the same breath, or the subject clips out of the back of the frustum.
 
 ### The control
 
-In the XR panel, under the parallax slider:
+Open **Magic Window → Parallax and screen size** to adjust a splat.
 
 | Element | Behaviour |
 | --- | --- |
 | **Screen size** field | The panel diagonal in inches. Committed as you type. Persisted in `localStorage` under `ptm:display-diagonal-inches` |
-| **calibrated 1:1 / relative** badge | Which projection is actually live. Green when the parallax matches real head movement one to one |
+| **calibrated 1:1 / relative** badge | Shows relative mode, the calibrated multiplier, or calibrated 1:1 when sensitivity is 1.00× |
 | Validation | Outside 4–150 inches the entry is refused with an inline message *and the stored value is cleared*, so the badge can never claim a calibration the projection is not using. An empty field is not an error, just an uncalibrated window |
 
 The value is shared through a module-level store in `screenGeometry.ts` rather than through
@@ -309,7 +301,7 @@ Named because each one degrades gracefully and none is worth a worse design:
 - **Two monitors.** `window.screen` reports the screen the window is currently on, so dragging
   the browser from a laptop panel to an external display silently re-derives millimetres per
   pixel from the wrong diagonal. Fixing it needs the Window Management API and per-display
-  settings. The panel copy says "assumes this browser window is on the display you measured".
+  settings. Set the diagonal for the current display.
 - **A browser that reports no screen size** (jsdom, and some locked-down environments) leaves
   the window relative no matter what is stored, and the badge says so.
 - **The webcam's assumed field of view** still sets the absolute scale of the distance estimate

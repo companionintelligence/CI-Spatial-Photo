@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Eye, Settings, X, Crosshair, Server, ChevronLeft, PanelTopClose, PanelTopOpen, Maximize, Minimize, Ellipsis, Globe } from 'lucide-react';
+import { Video, VideoOff, Settings, X, Crosshair, Server, ChevronLeft, ChevronDown, PanelTopClose, PanelTopOpen,
+  Maximize, Minimize, Ellipsis, Globe, RefreshCw, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { ServerPanel } from './ServerPicker';
 import { SiteMenuLinks } from './SiteLinks';
 import {
@@ -65,7 +66,7 @@ interface TopBarProps {
 const STATUS_UI: Record<HeadTrackingStatus, { label: string; dot: string }> = {
   off: { label: 'Off', dot: 'bg-gray-500' },
   starting: { label: 'Starting camera…', dot: 'bg-primary-400 animate-pulse' },
-  searching: { label: 'Looking for your face', dot: 'bg-amber-400' },
+  searching: { label: 'Looking for your face', dot: 'bg-[var(--sun)]' },
   tracking: { label: 'Tracking', dot: 'bg-emerald-400' },
   denied: { label: 'Camera blocked', dot: 'bg-red-400' },
   unavailable: { label: 'Camera unavailable', dot: 'bg-red-400' },
@@ -111,9 +112,10 @@ const TopBar: React.FC<TopBarProps> = ({
     : (collapsed ? 'Expand viewer toolbar' : 'Collapse viewer toolbar');
   const [panel, setPanel] = useState<Panel | null>('tracking');
   const [fullscreen, setFullscreen] = useState(() => Boolean(document.fullscreenElement));
-  const [offerFullscreen, setOfferFullscreen] = useState(true);
   const [fullscreenError, setFullscreenError] = useState(false);
   const [adjustmentsOpen, setAdjustmentsOpen] = useState(false);
+  const [centered, setCentered] = useState(false);
+  const centerRequested = useRef<number | null>(null);
   const fullscreenAvailable = document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function';
   const panelId = useId();
   const trackingButton = useRef<HTMLButtonElement>(null);
@@ -150,6 +152,20 @@ const TopBar: React.FC<TopBarProps> = ({
   const activePanel = collapsed || (panel === 'tracking' && !isXREnabled) ||
     (panel === 'server' && serverTarget === null) ? null : panel;
   const showPreview = activePanel === 'tracking' && (status === 'searching' || status === 'tracking');
+  const compactLabel = status === 'searching' ? 'Find face' : status === 'starting' ? 'Starting' :
+    cameraError ? 'Camera off' : statusUi.label;
+
+  useEffect(() => {
+    if (status !== 'tracking' || !showPreview) {
+      centerRequested.current = null;
+      setCentered(false);
+    }
+  }, [status, showPreview]);
+  useEffect(() => {
+    if (!centered) return;
+    const timer = window.setTimeout(() => setCentered(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [centered]);
 
   useEffect(() => {
     const onChange = () => {
@@ -187,7 +203,6 @@ const TopBar: React.FC<TopBarProps> = ({
         await document.exitFullscreen();
       } else {
         await document.documentElement.requestFullscreen();
-        setOfferFullscreen(false);
         setShowControls(false);
         setPanel(null);
         setCollapsed(true);
@@ -206,7 +221,6 @@ const TopBar: React.FC<TopBarProps> = ({
   const toggleTracking = () => {
     if (!isXREnabled) {
       setIsXREnabled(true);
-      setOfferFullscreen(true);
       setFullscreenError(false);
       setShowControls(false);
       setPanel('tracking');
@@ -237,26 +251,33 @@ const TopBar: React.FC<TopBarProps> = ({
   useEffect(() => {
     if (!showPreview) return;
     const canvas = previewCanvasRef.current;
-    const ctx = canvas?.getContext('2d');
+    // Accelerated WebView previews can retain tiles from the old orientation.
+    // Keep this small canvas opaque and software-backed, separate from WebGL.
+    const ctx = canvas?.getContext('2d', { alpha: false, willReadFrequently: true });
     if (!canvas || !ctx) return;
 
     let animationId = 0;
+    let lastFrame = -1;
+    let lastPose = -1;
     const draw = () => {
       animationId = requestAnimationFrame(draw);
       const video = videoRef.current;
 
-      if (!video || video.readyState < video.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) {
-        ctx.fillStyle = '#0c1018';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        return;
-      }
+      const ready = video && video.readyState >= video.HAVE_CURRENT_DATA && video.videoWidth && video.videoHeight;
+      const frame = ready ? video.currentTime : -1;
+      const timestamp = pose?.tracking ? pose.updatedAt : -1;
+      if (frame === lastFrame && timestamp === lastPose) return;
+      lastFrame = frame;
+      lastPose = timestamp;
+      ctx.fillStyle = '#14120f';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (!video || !ready) return;
 
       const scale = Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
       const width = video.videoWidth * scale;
       const height = video.videoHeight * scale;
       const left = (canvas.width - width) / 2;
       const top = (canvas.height - height) / 2;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.save();
       ctx.translate(canvas.width, 0);
       ctx.scale(-1, 1);
@@ -270,6 +291,11 @@ const TopBar: React.FC<TopBarProps> = ({
       // from the already-derived x/y and could look correct while the pose was
       // not. `1 - imageX` undoes the mirror above.
       if (pose && pose.tracking) {
+        // Confirm only once the controller has sampled the new centre.
+        if (centerRequested.current !== null && pose.updatedAt > centerRequested.current) {
+          centerRequested.current = null;
+          setCentered(true);
+        }
         const x = left + (1 - pose.imageX) * width;
         const y = top + pose.imageY * height;
         ctx.strokeStyle = '#34d399';
@@ -353,7 +379,7 @@ const TopBar: React.FC<TopBarProps> = ({
       : {
           text: `calibrated, ${snapshot.sensitivity.toFixed(2)}x`,
           tone: 'text-amber-300',
-          title: `Measured against your display, then exaggerated ${snapshot.sensitivity.toFixed(2)}x by the Parallax slider. Set it to 1.00x for true to life.`,
+          title: `Measured against your display, with parallax scaled to ${snapshot.sensitivity.toFixed(2)}x. Set it to 1.00x for true to life.`,
         };
 
   const commitDiagonal = (raw: string) => {
@@ -375,10 +401,11 @@ const TopBar: React.FC<TopBarProps> = ({
     setDisplayDiagonalInches(Number.parseFloat(raw));
   };
 
+  const fullscreenLabel = fullscreen ? 'Exit fullscreen' : 'Go fullscreen';
   const fullscreenAction = (
     <button type="button" onClick={toggleFullscreen} className={PANEL_ACTION}>
       {fullscreen ? <Minimize size={14} aria-hidden="true" /> : <Maximize size={14} aria-hidden="true" />}
-      {fullscreen ? 'Exit fullscreen' : 'Go fullscreen'}
+      {fullscreenLabel}
     </button>
   );
 
@@ -409,11 +436,17 @@ const TopBar: React.FC<TopBarProps> = ({
           className={DOCK_BUTTON}
         >
           {collapsed ? <PanelTopOpen size={19} aria-hidden="true" /> : <PanelTopClose size={19} aria-hidden="true" />}
-          {collapsedStatus && <>
-            <span className={`absolute right-1 top-1 h-2 w-2 rounded-full ${statusUi.dot}`} aria-hidden="true" />
-            <span className="sr-only" role="status" id={`${panelId}-compact-status`}>{collapsedStatus}</span>
-          </>}
+          {collapsedStatus && <span className="sr-only" role="status" id={`${panelId}-compact-status`}>{collapsedStatus}</span>}
         </button>
+        {collapsedStatus && (
+          <button type="button" className="viewer-camera-stop" aria-label="Turn off Magic Window"
+            title="Turn off Magic Window" aria-describedby={`${panelId}-compact-status`}
+            onClick={() => { setIsXREnabled(false); collapseButton.current?.focus(); }}>
+            <span className={`viewer-status-dot ${statusUi.dot}`} aria-hidden="true" />
+            {compactLabel}
+            <VideoOff size={17} aria-hidden="true" />
+          </button>
+        )}
         {!collapsed && (
           <div className="ml-1 flex shrink-0 items-center border-l border-gray-700 pl-1">
             {showHeadTracking && (
@@ -424,15 +457,19 @@ const TopBar: React.FC<TopBarProps> = ({
                 aria-label="Magic Window head tracking"
                 aria-pressed={isXREnabled}
                 aria-expanded={activePanel === 'tracking'}
-                aria-describedby={activePanel === 'tracking' ? `${panelId}-camera-state` : undefined}
+                aria-describedby={isXREnabled ? `${panelId}-camera-state` : `${panelId}-camera-intro`}
                 aria-controls={activePanel === 'tracking' ? panelId : undefined}
                 className={`viewer-tracking ${DOCK_BUTTON} ${isXREnabled && !cameraError ? 'text-primary-300' : ''}`}
                 title={isXREnabled ? 'Head tracking settings' : 'Use the front camera for head tracking'}
               >
-                <Eye size={19} aria-hidden="true" />
+                <Video size={18} aria-hidden="true" />
                 <span className="viewer-tracking-label">Magic Window</span>
-                {isXREnabled && (
-                  <span className={`absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full ${statusUi.dot}`} aria-hidden="true" />
+                {!isXREnabled && <span className="sr-only" id={`${panelId}-camera-intro`}>
+                  Use your front camera to move the view as you lean. Video stays on this device.
+                </span>}
+                {isXREnabled && <span className={`viewer-status-dot ${statusUi.dot}`} aria-hidden="true" />}
+                {isXREnabled && activePanel !== 'tracking' && (
+                  <span className="sr-only" role="status" id={`${panelId}-camera-state`}>{statusUi.label}</span>
                 )}
               </button>
             )}
@@ -465,7 +502,7 @@ const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {activePanel && (
-        <div id={panelId} className="viewer-popover pointer-events-auto absolute left-0 top-full mt-2 overflow-y-auto rounded-xl border border-gray-700 bg-ground p-3 text-xs shadow-xl">
+        <div id={panelId} data-panel={activePanel} className="viewer-popover pointer-events-auto absolute left-0 top-full mt-2 overflow-y-auto rounded-xl border border-gray-700 bg-ground p-3 text-xs shadow-xl">
           {activePanel === 'server' && serverTarget !== null && (
             <section aria-labelledby={`${panelId}-server`}>
               <div className="mb-3 flex items-center gap-2">
@@ -507,70 +544,64 @@ const TopBar: React.FC<TopBarProps> = ({
             </section>
           )}
           {activePanel === 'tracking' && (
-            <section aria-label="Magic Window settings" className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold">Magic Window</h2>
-                <button type="button" onClick={() => { setIsXREnabled(false); closePanel(); }} className={PANEL_ACTION}>
-                  Turn off
+            <section aria-label="Magic Window settings" className="viewer-camera-panel">
+              <div className="viewer-camera-header">
+                {showPreview && (
+                  <canvas ref={previewCanvasRef} data-testid="camera-preview" width={160} height={120} aria-hidden="true" />
+                )}
+                <div>
+                  <h2 id={`${panelId}-camera-state`} role="status">
+                    <span className={`viewer-status-dot ${statusUi.dot}`} aria-hidden="true" />
+                    {statusUi.label}
+                  </h2>
+                  {!cameraError && <p>{snapshot.message || (status === 'tracking'
+                    ? onClosePanorama ? 'Lean or drag to look around.' : 'Lean gently to shift the view.'
+                    : 'Face the camera in even light.')}</p>}
+                </div>
+                <button type="button" aria-label="Close camera settings" onClick={closePanel}
+                  className="viewer-camera-close" title="Close settings">
+                  <X size={18} aria-hidden="true" />
                 </button>
               </div>
-              <div className="flex items-center gap-3 rounded-lg border border-gray-700 px-2.5 py-2">
-                {showPreview && (
-                  <canvas ref={previewCanvasRef} data-testid="camera-preview" width={160} height={120} className="h-auto w-24 shrink-0 rounded-md bg-gray-800" aria-hidden="true" />
-                )}
-                <div className="min-w-0 space-y-1">
-                  <p id={`${panelId}-camera-state`} className="flex items-center gap-2 font-semibold text-gray-100" role="status">
-                    <span className={`h-2 w-2 shrink-0 rounded-full ${statusUi.dot}`} aria-hidden="true" />
-                    {statusUi.label}
-                  </p>
-                  {snapshot.message ? (
-                    <p className={cameraError ? 'text-red-300' : 'text-gray-300'} role={cameraError ? 'alert' : undefined}>
-                      {snapshot.message}
-                    </p>
-                  ) : (
-                    <p className="text-gray-400">
-                      {status === 'tracking' ? 'Lean gently to look around.' : 'Face the front camera in even light.'}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {fullscreenAvailable && !fullscreen && offerFullscreen && !cameraError && (
-                <div className="space-y-2 rounded-md border border-gray-700 p-2">
-                  <p className="text-gray-300">Use the full display for the clearest window effect.</p>
-                  <div className="flex flex-wrap gap-2">
-                    {fullscreenAction}
-                    <button type="button" onClick={() => setOfferFullscreen(false)} className={PANEL_ACTION}>
-                      Keep windowed
-                    </button>
-                  </div>
-                </div>
-              )}
-              {fullscreen && fullscreenAvailable && <div>{fullscreenAction}</div>}
-              {!fullscreenAvailable && !cameraError && (
-                <p className="text-gray-300">This browser uses the available display area.</p>
-              )}
-              <div className="flex flex-wrap gap-2">
+              {cameraError && <p role="alert">{snapshot.message}</p>}
+              <div className="viewer-camera-actions">
                 {cameraError && tracker?.retry && window.isSecureContext !== false && (
-                  <button type="button" onClick={tracker.retry} className={PANEL_ACTION}>Retry camera</button>
+                  <button type="button" className="postcard-primary" onClick={() => {
+                    trackingButton.current?.focus();
+                    tracker.retry?.();
+                  }}>
+                    <RefreshCw size={16} aria-hidden="true" />Retry camera
+                  </button>
                 )}
-              <button
-                type="button"
-                onClick={() => tracker?.recenter()}
-                disabled={!tracker || status !== 'tracking'}
-                className={`${PANEL_ACTION} disabled:cursor-not-allowed disabled:opacity-50`}
-                title="Treat your current head position as the centre of the window"
-              >
-                <Crosshair size={14} aria-hidden="true" />
-                Recentre
-              </button>
-
+                {!cameraError && (
+                  <button type="button" className="postcard-primary" aria-label="Recentre"
+                    disabled={!tracker || status !== 'tracking'}
+                    onClick={() => {
+                      if (!tracker) return;
+                      setCentered(false);
+                      centerRequested.current = tracker.pose.updatedAt;
+                      tracker.recenter();
+                    }}
+                    title="Set the centre at your current head position">
+                    <Crosshair size={17} aria-hidden="true" />
+                    <span aria-live="polite">{centered ? 'Centred' : 'Recentre'}</span>
+                  </button>
+                )}
+                <button type="button" className="postcard-secondary" onClick={() => { setIsXREnabled(false); closePanel(); }}>
+                  <VideoOff size={16} aria-hidden="true" />Turn off
+                </button>
+                {fullscreenAvailable && !cameraError &&
+                  <button type="button" onClick={toggleFullscreen} className="postcard-icon"
+                    aria-label={fullscreenLabel} title={fullscreenLabel}>
+                    {fullscreen ? <Minimize size={17} aria-hidden="true" /> : <Maximize size={17} aria-hidden="true" />}
+                  </button>}
               </div>
-
-              {!cameraError && (
-                <details open={adjustmentsOpen} onToggle={(event) => setAdjustmentsOpen(event.currentTarget.open)} className="space-y-2 border-t border-gray-700 pt-2">
-                  <summary className="cursor-pointer font-semibold text-gray-200">
-                    {onClosePanorama ? 'Adjust look sensitivity' : 'Adjust parallax and screen size'}
+              {cameraError ? <p className="viewer-camera-note">You can still drag the photo to explore.</p> : (
+                <details open={adjustmentsOpen} onToggle={(event) => setAdjustmentsOpen(event.currentTarget.open)}>
+                  <summary>
+                    <SlidersHorizontal size={16} aria-hidden="true" />
+                    {onClosePanorama ? 'Look sensitivity' : 'Parallax and screen size'}
+                    <ChevronDown size={16} aria-hidden="true" />
                   </summary>
                   <label className="block">
                     <span className="flex items-baseline justify-between text-gray-400">
@@ -592,7 +623,7 @@ const TopBar: React.FC<TopBarProps> = ({
                       value={snapshot.sensitivity}
                       onChange={(e) => tracker?.setSensitivity(parseFloat(e.target.value))}
                       disabled={!tracker}
-                      className="mt-1 w-full accent-primary-500"
+                      className="w-full" aria-valuetext={sensitivityLabel}
                       aria-label={onClosePanorama ? 'Head tracking look sensitivity' : 'Head tracking parallax sensitivity'}
                     />
                   </label>
@@ -609,7 +640,7 @@ const TopBar: React.FC<TopBarProps> = ({
                     96/25.4 px, i.e. a fiction), so the one number nobody has to
                     look up is the one we ask for: the diagonal printed on the box.
                   */}
-                  {!onClosePanorama && <div className="border-t border-gray-800 pt-2">
+                  {!onClosePanorama && <div className="viewer-diagonal">
                     <label className="block">
                       <span className="flex items-baseline justify-between text-gray-400">
                         <span>Screen size</span>
@@ -626,12 +657,13 @@ const TopBar: React.FC<TopBarProps> = ({
                           inputMode="decimal"
                           min={MIN_DIAGONAL_INCHES}
                           max={MAX_DIAGONAL_INCHES}
-                          step={0.5}
+                          step="any"
                           value={diagonalDraft}
                           onChange={(e) => commitDiagonal(e.target.value)}
                           placeholder="27"
                           aria-label="Display diagonal in inches"
                           aria-invalid={draftInvalid || undefined}
+                          aria-describedby={`${panelId}-diagonal-help`}
                           className={`w-20 rounded border bg-gray-800 px-2 py-1 tabular-nums text-gray-100 ${
                             draftInvalid ? 'border-red-500' : 'border-gray-700'
                           }`}
@@ -641,25 +673,24 @@ const TopBar: React.FC<TopBarProps> = ({
                     </label>
 
                     {draftInvalid ? (
-                      <p role="alert" className="mt-1.5 text-[11px] leading-snug text-red-300">
+                      <p role="alert" id={`${panelId}-diagonal-help`} className="viewer-camera-note">
                         Enter a diagonal between {MIN_DIAGONAL_INCHES} and {MAX_DIAGONAL_INCHES} inches.
                         Until then the window uses relative parallax.
                       </p>
                     ) : (
-                      <p className="mt-1.5 text-[11px] leading-snug text-gray-400">
+                      <p id={`${panelId}-diagonal-help`} className="viewer-camera-note">
                         {calibrated
-                          ? 'Measured for this display. Recentre while looking at the middle of the canvas.'
-                          : 'Optional. Without it the parallax is proportional rather than life-sized.'}
+                          ? 'Look at the middle of the photo and choose Recentre.'
+                          : 'Optional. Enter your display size for calibrated depth.'}
                       </p>
                     )}
                   </div>}
                 </details>
               )}
-              <p className="text-[11px] leading-snug text-gray-400">
-                {snapshot.selfHosted
-                  ? 'Tracking runs on this device. Model served from this host.'
-                  : 'Tracking runs on this device; no video is uploaded. The model is fetched from a CDN on first use.'}
-              </p>
+              {!cameraError && <p className="viewer-camera-note">
+                <ShieldCheck size={15} aria-hidden="true" />
+                <span>Video stays on this device.{!snapshot.selfHosted && ' The tracker downloads on first use.'}</span>
+              </p>}
             </section>
           )}
           {fullscreenError && (

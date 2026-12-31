@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { DepthCamera, SceneView } from '../api';
 import { captureSceneCover, SceneControls } from '../postcards';
 import * as THREE from 'three';
-import { Boxes, Hand, Scan, X } from 'lucide-react';
+import { Boxes, ChevronDown, Hand, Scan, X } from 'lucide-react';
 // @ts-ignore
 import { SparkRenderer } from '@sparkjsdev/spark';
 // @ts-ignore
@@ -36,6 +36,7 @@ import {
   detectXrCapabilities,
   endXrSession,
   isXrSessionError,
+  XrSessionError,
   requestXrSession,
   resolveReferenceSpace,
 } from '../utils/webxrSession';
@@ -313,7 +314,8 @@ interface SplatViewerProps {
   frontFacing?: boolean;
   depthCamera?: DepthCamera | null;
   onHeadsetAvailable?: (available: boolean) => void;
-  onRoomStart?: () => void;
+  onReady?: (ready: boolean) => void;
+  onRoomChange?: (active: boolean) => void;
   /** The parent offers Quick Look through a mesh on devices without WebXR. */
   hasArAlternative?: boolean;
   headTracking?: HeadTracking | null;
@@ -329,7 +331,8 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
   frontFacing = false,
   depthCamera,
   onHeadsetAvailable,
-  onRoomStart,
+  onReady,
+  onRoomChange,
   hasArAlternative = false,
   headTracking,
   opening,
@@ -366,7 +369,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
     rAF tick later, overwrote the result anyway (see the animate loop).
   */
   const trackerRef = useRef<HeadTracking | null>(null);
-  const magicWindowRef = useRef(false);
+  const releaseTracking = useRef<(() => void) | null>(null);
   const anchorRef = useRef<WindowAnchor | null>(null);
   const trackingBlendRef = useRef(0);
   /** Set by the init effect so the XR-exit path can rebuild the ordinary projection. */
@@ -428,7 +431,21 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
   const [assetReady, setAssetReady] = useState(false);
   const [caps, setCaps] = useState<XrCapabilities | null>(null);
   const [arPhase, setArPhaseState] = useState<ArPhase>('off');
+  const roomButton = useRef<HTMLButtonElement>(null);
   const [arError, setArError] = useState<string | null>(null);
+
+  const inRoom = arPhase !== 'off' && arPhase !== 'viewing';
+  useEffect(() => {
+    if (!inRoom) return;
+    onRoomChange?.(true);
+    return () => onRoomChange?.(false);
+  }, [inRoom, onRoomChange]);
+
+  useEffect(() => {
+    if (!assetReady) return;
+    onReady?.(true);
+    return () => onReady?.(false);
+  }, [assetReady, onReady]);
 
   /** Keep the ref and the state in lockstep; nothing may set one alone. */
   const setArPhase = useCallback((phase: ArPhase) => {
@@ -580,7 +597,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       lastFrameMs = now;
 
       const tracker = trackerRef.current;
-      if (!arPresentingRef.current) grid.visible = !initialFrontFacing.current && !magicWindowRef.current;
+      if (!arPresentingRef.current) grid.visible = !initialFrontFacing.current && !tracker;
       if (arPresentingRef.current) {
         if (frame && headsetMenu.current) headsetMenu.current.update(frame);
         else updateReticle(frame);
@@ -607,6 +624,9 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
           screenRectRef.current,
           calibrationDistanceRef.current,
         );
+        // The face may remain out of frame indefinitely. Return the original
+        // camera to orbit once the visual transition is complete.
+        if (!tracker.pose.tracking && trackingBlendRef.current === 0) releaseTracking.current?.();
       } else {
         controls.update();
       }
@@ -823,7 +843,6 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
   */
   useEffect(() => {
     const supplied = headTracking ?? headPosition ?? null;
-    magicWindowRef.current = supplied !== null;
 
     const camera = cameraRef.current;
     const controls = controlsRef.current;
@@ -863,6 +882,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       anchorRef.current = null;
       trackingBlendRef.current = 0;
       controls.enabled = false;
+      rendererRef.current?.domElement.setAttribute('aria-label', 'Interactive 3D memory. Lean to change the view.');
     };
 
     const giveBack = () => {
@@ -876,6 +896,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       }
       trackingBlendRef.current = 0;
       controls.enabled = true;
+      rendererRef.current?.domElement.setAttribute('aria-label', 'Interactive 3D memory. Drag to orbit, scroll or pinch to zoom.');
       applyProjectionRef.current?.();
       controls.update();
     };
@@ -915,8 +936,13 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       }
     };
 
+    releaseTracking.current = giveBack;
     sync();
-    return supplied.subscribe(sync);
+    const unsubscribe = supplied.subscribe(sync);
+    return () => {
+      releaseTracking.current = null;
+      unsubscribe();
+    };
   }, [headTracking, headPosition]);
 
   // Load File
@@ -1424,7 +1450,6 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
 
     setArError(null);
     setArPhase(vr ? 'viewing' : 'entering');
-    if (!vr) onRoomStart?.();
 
     /*
       First statement after the guards, and deliberately not preceded by an
@@ -1520,19 +1545,21 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
         return handle;
       }
 
-      /*
-        Hit testing against a ray straight out of the viewer, which is what
-        makes the reticle sit under the middle of the screen. `hit-test` is a
-        REQUIRED feature so `isFeatureEnabled` can prove it on a UA that does
-        not report `enabledFeatures` — but the method itself is still optional
-        in the type, and calling it unchecked on a runtime without the module
-        throws inside a promise nobody is holding.
-      */
-      if (handle.isFeatureEnabled('hit-test') && typeof handle.session.requestHitTestSource === 'function') {
-        const viewerSpace = await handle.session.requestReferenceSpace('viewer');
-        const source = await handle.session.requestHitTestSource({ space: viewerSpace });
-        hitTestSourceRef.current = source ?? null;
+      // A session can be granted without a usable surface source. Never leave
+      // the user looking for a placement reticle that cannot appear.
+      let source: XRHitTestSource | undefined;
+      try {
+        if (handle.isFeatureEnabled('hit-test') && handle.session.requestHitTestSource) {
+          const viewerSpace = await handle.session.requestReferenceSpace('viewer');
+          source = await handle.session.requestHitTestSource({ space: viewerSpace });
+        }
+        if (!source) throw new Error('Missing XR hit-test source');
+      } catch (cause) {
+        if (!handle.active) return handle;
+        throw new XrSessionError('unsupported', mode,
+          'AR surface detection is unavailable. Try again or use Magic Window to explore the photo.', cause);
       }
+      hitTestSourceRef.current = source;
 
       /*
         Re-check liveness before committing to the presenting UI.
@@ -1572,7 +1599,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       restoreFromAr();
       throw e;
     }
-  }, [onRoomStart, placeAtReticle, restoreFromAr, setArPhase]);
+  }, [placeAtReticle, restoreFromAr, setArPhase]);
 
   useEffect(() => {
     const controls = sceneControlsRef?.current;
@@ -1587,7 +1614,8 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
 
   const enterAr = () => {
     void enterXr('immersive-ar').catch((error) => {
-      setArError(isXrSessionError(error) || error instanceof Error ? error.message : 'Could not start AR.');
+      setArError(isXrSessionError(error) && error.code !== 'failed'
+        ? error.message : 'Could not start AR. Try again or drag the photo to explore it.');
     });
   };
 
@@ -1701,17 +1729,8 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
 
   const arAvailable = Boolean(caps?.ar.supported);
   const showArEntry = assetReady && arPhase === 'off' && arAvailable;
-  /*
-    The honest note, and ONLY for iOS.
-
-    A desktop Chrome user is not waiting for an AR button and does not need to
-    be told their laptop has no headset, so `mode-unsupported` says nothing.
-    `ios-no-webxr` is different: that user is holding a phone, AR is exactly
-    what they expect a phone to do, and the answer is not "later" — no browser
-    on iOS will ever have WebXR, because they all run Safari's engine. Saying
-    nothing there reads as the app being broken, and the message points at the
-    head-tracked window, which does work on iOS.
-  */
+  // When the browser lacks WebXR, offer the camera alternative only if
+  // the parent has no mesh to open with the device's AR viewer.
   const iosNote =
     !hasArAlternative && assetReady && arPhase === 'off' && caps && caps.ar.reason === 'ios-no-webxr'
       ? caps.ar.message
@@ -1744,7 +1763,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       >
         {arPhase !== 'off' && arPhase !== 'viewing' && (
           <div ref={arControlsRef} className="flex items-start justify-between gap-3 p-4 text-white">
-            <p className="max-w-[60%] rounded-lg bg-ground/60 px-3 py-2 text-sm leading-snug">
+            <p role="status" className="max-w-[60%] rounded-lg bg-ground/60 px-3 py-2 text-sm leading-snug">
               {arPhase === 'entering' && 'Starting AR…'}
               {arPhase === 'scanning' && (
                 <span className="flex items-center gap-2">
@@ -1795,9 +1814,10 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       {showArEntry && (
         <button
           type="button"
+          ref={roomButton}
           onClick={enterAr}
           title="View in AR"
-          className="postcard-ar-place absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] flex items-center gap-2 rounded bg-primary-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-500"
+          className="postcard-ar-place postcard-secondary absolute"
         >
           <Boxes size={18} aria-hidden="true" />
           View in your room
@@ -1805,21 +1825,25 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       )}
 
       {iosNote && (
-        <details className="postcard-ar-note absolute bottom-[max(1rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] max-w-xs rounded-lg bg-ground/70 px-3 py-2 text-xs text-gray-300">
-          <summary className="cursor-pointer list-none text-gray-200">
-            AR is not available on iPhone or iPad
+        <details className="postcard-ar-note absolute">
+          <summary>
+            How to view this photo in 3D
+            <ChevronDown size={16} aria-hidden="true" />
           </summary>
-          <p className="mt-2 leading-snug">{iosNote}</p>
+          <p>{iosNote}</p>
         </details>
       )}
 
       {arError && (
-        <p
-          role="alert"
-          className="postcard-ar-error absolute bottom-[max(4rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] max-w-xs rounded-lg bg-red-950/90 px-3 py-2 text-xs leading-snug text-red-200"
-        >
-          {arError}
-        </p>
+        <div className="postcard-ar-error absolute">
+          <p role="alert">{arError}</p>
+          <button type="button" aria-label="Dismiss AR message" onClick={() => {
+            setArError(null);
+            roomButton.current?.focus();
+          }}>
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
       )}
 
       {/*

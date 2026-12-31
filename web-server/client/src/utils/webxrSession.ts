@@ -38,14 +38,8 @@
  *
  * ── What the honest report is for ───────────────────────────────────────────
  *
- * On iOS there is no WebXR at all: Safari implements neither `immersive-ar` nor
- * `immersive-vr`, and every third-party iOS browser is Safari's engine wearing a
- * different icon. That is a large fraction of the people who will open this app,
- * and "AR unavailable" with no further explanation reads as a bug in the app. It
- * is not — and there is a real answer for them, because the head-tracked magic
- * window runs on getUserMedia + MediaPipe, which iOS does support. So the report
- * carries a reason and a sentence, and the iOS sentence points at the feature
- * that does work rather than at a dead end.
+ * When an iPhone or iPad browser has no WebXR API, explain the alternatives.
+ * Device type alone does not establish WebXR or camera availability.
  */
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -119,7 +113,7 @@ export type XrSupportReason =
   | 'supported'
   /** No `navigator.xr` in a browser that could plausibly have had one. */
   | 'no-webxr-api'
-  /** No `navigator.xr`, and this is an iPhone/iPad, where there never will be. */
+  /** An iPhone or iPad browser without `navigator.xr`. */
   | 'ios-no-webxr'
   /** No `navigator.xr` because the page is not a secure context. Fixable. */
   | 'insecure-context'
@@ -156,13 +150,10 @@ const modeLabel = (mode: XRSessionMode): string =>
  * all, and two hand-written copies of a message drift.
  */
 export const IOS_NO_WEBXR_MESSAGE =
-  'Safari on iPhone and iPad does not implement WebXR, so there is no in-browser AR mode on this device — ' +
-  'no browser on iOS has one, because they all run Safari’s engine. ' +
-  'Turn on XR for the head-tracked window instead: it uses the front camera and works here.';
+  'This browser cannot place the photo in your room. For a head-tracked window on iPhone or iPad, choose Magic Window and allow the front camera. You can also drag the photo.';
 
 export const NO_WEBXR_MESSAGE =
-  'This browser does not support WebXR. Chrome on Android and the Quest browser do. ' +
-  'The head-tracked window (the XR toggle) works here regardless.';
+  'This browser does not offer WebXR. Drag the photo or try Magic Window with a front camera.';
 
 export const INSECURE_CONTEXT_MESSAGE =
   'WebXR is only exposed over HTTPS or on localhost. This page is not a secure context.';

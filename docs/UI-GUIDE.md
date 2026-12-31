@@ -89,15 +89,15 @@ flowchart TB
 
 ![Create tab, empty state](images/01-create-empty.png)
 
-The top bar is always visible; the controls card can be hidden for an immersive view.
+A depth photo can include a textured mesh. On a compatible phone, use
+**Place in your room** to switch to the mesh, then confirm placement. On
+desktop, **Send AR to phone** prepares a link to the mesh. A placement link
+opens directly in the mesh viewer. The Gaussian view can also offer
+**View in your room** when the browser confirms immersive WebXR support.
 
-For new depth-generated assets, use **Open AR mesh** to switch from the splat to the textured
-surface. On iPhone and iPad, the shared link opens the mesh directly. **View in AR** appears on
-compatible browsers and opens WebXR or iOS Quick Look. Use **Open splat** to return to the Gaussian
-view, or **Download GLB** to save the mesh. WebXR requires a secure origin.
-
-On iPhone and iPad, use **AR facing** before **View in AR** to turn a photo mesh left or right.
-**Default** restores its starting direction.
+On iPhone and iPad, use **AR facing** before placement to turn the mesh
+left or right. **Default** restores its starting direction. For a photo
+opened in the viewer, **Open depth view** returns to the splat.
 
 ### Viewer toolbar
 
@@ -106,9 +106,12 @@ then select **Show scene controls** or press Escape to restore the toolbar and c
 The information button beside the title opens **Scene details** with the full story,
 instructions and any photo credit. The owner can download a GLB there when viewing a GLB mesh.
 
-- **Magic Window** starts front-camera head tracking for a splat. Choose **Go fullscreen**
-  or **Keep windowed** when the browser offers fullscreen. Use **Recentre** while looking at
-  the middle of the canvas, and **Adjust parallax and screen size** to tune the effect.
+- **Magic Window** starts front-camera tracking on a loaded splat or panorama.
+  Look at the centre of the photo and choose **Recentre**. The label changes to
+  **Centred** after a new camera sample. Select **Parallax and screen size** on a
+  splat or **Look sensitivity** on a panorama. Fullscreen is optional where available.
+- **Close camera settings** keeps tracking active. **Turn off** releases the camera.
+  With scene controls hidden, the camera status button also turns tracking off.
 - The back button returns to the section where you opened the scene.
 - **More** has **Open 360° photo**, fullscreen, processing-server settings and the Companion links.
 
@@ -129,7 +132,7 @@ viewing or hide the page. Returning to the page restarts active tracking if you 
 After a denial or camera failure, use **Retry camera** to try again.
 On a browser with immersive WebXR support, choose **Enter headset view** on a loaded 360° or depth photo.
 Look around from the photo's capture point. Select the photo to bring the controls back into view.
-**Recenter** aligns the opening view with the direction you face. Select **Exit headset view** or use
+**Recenter** aligns the opening view with the direction you face. Select **Exit view** or use
 the headset's system exit. See the [headset and store rollout](STORE-ROLLOUT.md).
 
 ### Connect to your processing server
@@ -296,7 +299,7 @@ sequenceDiagram
 | **Format selection** | The viewer downloads the smallest format Spark can parse: **spz → sog → ply** | `viewerSplatFormat()` in `api.ts`; `.spz` is ~10× smaller than `.ply` |
 | **Camera framing** | SHARP uses embedded camera metadata. Depth photos use the recorded source viewpoint. Other assets use automatic bounding-box framing. | `makeProjectionFromIntrinsics`, `depthPhotoFov`, `getBoundingBox` |
 | **Coordinate handling** | ml-sharp/3DGS assets are OpenCV-convention; the viewer applies a CV→GL axis flip | `makeAxisFlipCvToGl()` |
-| **Head tracking** | While XR is on, orbit/zoom/pan are suspended and the camera is driven by an off-axis frustum instead (see [§6](#6-xr-mode-the-head-tracked-magic-window)). Turning XR off restores the exact pose it left | Only one writer touches the camera per frame; `controls.update()` is not called in XR mode |
+| **Head tracking** | [Magic Window](#6-magic-window-head-tracking) moves the camera with your head. Drag control returns when face tracking fades or you turn the camera off. | The tracker and orbit controls take turns driving the camera. |
 | **View in your room** (bottom-right) | Enters immersive AR: the memory stands on your real floor. **Only rendered on a device that confirmed `immersive-ar` support** — Android Chrome, Quest browser — and only once a memory is loaded. On iPhone/iPad a disclosure explains why there is no button instead. See [`AR.md`](AR.md) | `utils/webxrSession.ts` + `utils/arPlacement.ts`; the session runs on this same renderer via `renderer.xr` and `setAnimationLoop` |
 
 ### Mesh viewer (`components/MeshViewer.tsx` — `<model-viewer>`)
@@ -317,19 +320,16 @@ flowchart TD
 
 ---
 
-## 6. XR mode (the head-tracked "magic window")
+## 6. Magic Window head tracking
 
-![XR mode enabled](images/07-xr-enabled.png)
+Open a depth photo or 360° scene and select **Magic Window**. Allow camera access
+when prompted. The button stays off until you choose it. On a supported device,
+your front camera follows your face. The preview and status show when to lean.
 
-> The screenshot above predates the XR panel described here and shows the older inline preview.
-> Re-capture it the next time the shot list is refreshed.
-
-Click the **eye** button to enable XR. The button turns green, the browser asks for the camera,
-and a panel drops below the top bar.
-
-**XR is off by default and stays off until this button is pressed.** Nothing is downloaded and
-`getUserMedia` is never called before then — which is also what keeps the headless product-video
-capture (`video/storyboard.json`, no camera present) working.
+If you leave the frame, the depth photo settles back to the ordinary view.
+You can drag while the viewer looks for your face. Tracking resumes automatically
+when it finds you. If the camera disconnects, check the connection or app permission
+and choose **Retry camera**. Closing the settings panel keeps the camera active.
 
 ### What "magic window" means here
 
@@ -347,7 +347,7 @@ left   = dot(vr, va) · near / d     right = dot(vr, vb) · near / d
 bottom = dot(vu, va) · near / d     top   = dot(vu, vc) · near / d
 ```
 
-The camera's *orientation* never changes while XR is on — a window does not turn to follow you.
+The splat camera keeps its orientation while Magic Window follows your head.
 `magicWindow.test.ts` asserts the corner-pinning property directly, and asserts that the
 "move the camera and `lookAt` the subject" construction fails it.
 
@@ -355,7 +355,7 @@ The glass is placed 55% of the way from the orbit camera to its target
 (`WINDOW_DEPTH_FRACTION` in `SplatViewer.tsx`), so the whole subject sits *behind* it like a
 diorama in a box. That matters for the default `preview` engine, which produces a flat plane of
 Gaussians: with the glass on the subject plane there would be no parallax at all. At the
-calibration pose the projection is bit-identical to the ordinary orbit view, so switching XR on
+calibration pose the projection is bit-identical to the ordinary orbit view, so switching Magic Window on
 never re-frames the memory.
 
 #### Relative vs. calibrated
@@ -363,8 +363,8 @@ never re-frames the memory.
 Out of the box the window is *relative*: the parallax assumes the physical screen subtends
 exactly the virtual camera's field of view, which is self-consistent but not true of any
 particular display — a 13" laptop and a 27" monitor move the scene by the same amount for the
-same head movement. Entering the panel diagonal (**Screen size**, below) makes it *calibrated
-1:1*: the camera dollies back by `A = tan(θ_virtual)/tan(θ_physical)` and the lens narrows by
+same head movement. For **calibrated 1:1**, enter the screen diagonal and set parallax to
+1.00×. The camera dollies back by `A = tan(θ_virtual)/tan(θ_physical)` and the lens narrows by
 `1/A`, which leaves the framing at the target plane identical while making head movement
 life-sized. The full derivation, the known error cases, and why the two projection matrices are
 deliberately **not** equal are in [`AR.md`](AR.md#2-display-calibration).
@@ -374,10 +374,10 @@ deliberately **not** equal are in [`AR.md`](AR.md#2-display-calibration).
 | Element | Behavior |
 | --- | --- |
 | **Webcam preview** | Live mirrored feed. A green reticle marks the eye midpoint the geometry actually uses. It appears as soon as the camera sends frames |
-| **Status** | `Starting camera…` (sky) → `Looking for your face` (amber) → `Tracking` (green); `Camera blocked` / `Camera unavailable` (red) with the reason spelled out |
+| **Status** | The panel shows **Starting camera…**, **Looking for your face** and **Tracking**. Camera errors explain what to try next. |
 | **Recentre** | Treats your current head position and distance as dead centre. Enabled only while tracking. Use it after you move your chair, or if the view feels off-axis at rest |
-| **Parallax** | Sensitivity, 0.25×–3×, default 1.5×. **1.00× is physically true to life**; above it the parallax is deliberately exaggerated, which most people prefer at a laptop where head movement is small |
-| **Screen size** | The display's diagonal in inches — the number printed on the box. Optional, persisted (`ptm:display-diagonal-inches`), and applied as you type. The badge beside it says which projection is actually live: **calibrated 1:1** or **relative**. Anything outside 4–150 inches is refused inline *and* clears the stored value, so the badge can never claim a calibration the viewer is not using. There is no browser API for physical display size, which is why the app has to ask |
+| **Parallax** | Set sensitivity from 0.25× to 3×. The default is 1.5×. Choose 1.00× with a measured screen size for a 1:1 estimate. |
+| **Screen size** | Enter the diagonal in inches for the current display. The badge shows relative mode, calibrated 1:1 or the current calibrated multiplier. An empty or invalid value clears the measurement stored in `ptm:display-diagonal-inches`. |
 | **Turn off** | Releases the camera and returns to the orbit view. **Retry camera** starts a new session after an interruption |
 
 Orbit controls and head tracking never run at the same time. `OrbitControls.update()` rewrites
@@ -386,7 +386,7 @@ tracker is attached the viewer does not call it at all.
 
 ### Immersive AR
 
-**View in AR** on a compatible mesh opens a placement session in WebXR or iOS Quick Look.
+**Place in your room** opens a compatible model for placement in WebXR, Scene Viewer or Quick Look.
 **View in your room** on a splat uses WebXR where the browser confirms immersive AR support.
 These sessions use the device's camera projection and display. Once you place a memory,
 the device tracks its position as you move.
@@ -406,6 +406,12 @@ flowchart LR
     E --> F["pose {x, y, z} relative to\nthe recentre calibration"]
     F --> G[SplatViewer render loop:\noff-axis frustum, fixed orientation]
 ```
+
+If the GPU detector returns no usable face across at least 12 new frames over
+2.5 seconds at startup, the viewer retries once on the CPU with the same stream.
+Losing a previously tracked face does not cause a detector switch. A muted or
+stalled camera gives control back to the viewer. After six seconds without new
+frames, the viewer releases the stream and offers **Retry camera**.
 
 Two things about that chain are worth stating because the obvious shortcuts are wrong:
 
@@ -454,11 +460,9 @@ Use HTTPS on a phone or headset. Localhost works for desktop development.
 
 ## 7. Immersive mode (controls hidden)
 
-![Immersive viewer, controls hidden](images/08-viewer-immersive.png)
-
-The **X** button collapses the entire controls card; only the top bar remains. The button
-becomes a **gear** — click to bring the controls back. Ideal for XR portal demos and
-screenshots.
+Choose **Hide scene controls** to clear the caption and actions. The small toolbar
+keeps a camera status and stop button while Magic Window is enabled. Choose
+**Show scene controls** or press Escape to restore the scene tools.
 
 ---
 

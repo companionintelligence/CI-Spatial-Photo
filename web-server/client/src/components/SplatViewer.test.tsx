@@ -1,7 +1,8 @@
 import React from 'react';
+import type { HeadTracking } from '../hooks/useHeadTracking';
 import type { SceneControls } from '../postcards';
 import '@testing-library/jest-dom';
-import { act, queryHelpers, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, queryHelpers, render, screen, waitFor } from '@testing-library/react';
 
 /**
  * What this file can and cannot check.
@@ -35,6 +36,8 @@ import { act, queryHelpers, render, screen, waitFor } from '@testing-library/rea
   stubs. Only the one class that needs a GPU is faked.
 */
 const mockResizeDuringXR = jest.fn();
+let mockOrbit: { enabled: boolean };
+let mockFrame: () => void;
 jest.mock('three', () => {
   const actual = jest.requireActual('three');
 
@@ -88,6 +91,7 @@ jest.mock('three', () => {
     }
     setAnimationLoop(cb: unknown) {
       this.animationLoop = cb;
+      if (typeof cb === 'function') mockFrame = cb as () => void;
     }
     render() {}
     dispose() {}
@@ -107,6 +111,7 @@ jest.mock('three/examples/jsm/controls/OrbitControls.js', () => {
   const { Vector3 } = jest.requireActual('three');
   return {
     OrbitControls: class {
+      constructor() { mockOrbit = this; }
       enabled = true;
       enableDamping = false;
       dampingFactor = 0;
@@ -224,6 +229,40 @@ const renderLoaded = async () => {
 
 const arButton = () => screen.queryByTitle('View in AR');
 
+it('returns drag control after a lost face fades, then accepts a new pose', async () => {
+  let sync = () => {};
+  const tracker: HeadTracking = {
+    pose: { x: 0, y: 0, z: 1, distanceMeters: 0.6, tracking: true, imageX: 0.5, imageY: 0.5, updatedAt: 0 },
+    sensitivity: 1, setSensitivity: jest.fn(), recenter: jest.fn(),
+    subscribe: (fn) => { sync = fn; return () => {}; },
+    getSnapshot: () => ({
+      status: tracker.pose.tracking ? 'tracking' : 'searching', sensitivity: 1, message: null, selfHosted: true,
+    }),
+  };
+  const now = jest.spyOn(performance, 'now');
+  try {
+    render(<SplatViewer file={fakeSplat} headTracking={tracker} />);
+    await screen.findByText(/Loaded 1234 splats/);
+    let time = performance.now();
+    const frame = () => { now.mockReturnValue(time += 100); mockFrame(); };
+    frame();
+    frame();
+    expect(mockOrbit.enabled).toBe(false);
+    tracker.pose.tracking = false;
+    sync();
+    expect(mockOrbit.enabled).toBe(false);
+    frame();
+    frame();
+    frame();
+    expect(mockOrbit.enabled).toBe(true);
+    tracker.pose.tracking = true;
+    sync();
+    expect(mockOrbit.enabled).toBe(false);
+  } finally {
+    now.mockRestore();
+  }
+});
+
 describe('SplatViewer AR entry', () => {
   it('opens a generated depth photo on a VR-only device without requesting a room hit test', async () => {
     setXrSupport(['immersive-vr']);
@@ -254,6 +293,29 @@ describe('SplatViewer AR entry', () => {
     context.mockRestore();
   });
 
+  it.each(['missing', 'rejected', 'empty'])('restores the viewer when surface detection is %s', async (failure) => {
+    setXrSupport(['immersive-ar']);
+    const session = Object.assign(new EventTarget(), {
+      requestReferenceSpace: jest.fn(async () => ({})),
+      requestHitTestSource: failure === 'missing' ? undefined : async () => {
+        if (failure === 'rejected') throw new Error('Internal runtime detail');
+        return null;
+      },
+      end: jest.fn(async () => { session.dispatchEvent(new Event('end')); }),
+    });
+    (navigator.xr!.requestSession as jest.Mock).mockResolvedValue(session);
+    const onRoomChange = jest.fn();
+    render(<SplatViewer file={fakeSplat} onRoomChange={onRoomChange} />);
+    fireEvent.click(await screen.findByTitle('View in AR'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/surface detection/i);
+    expect(onRoomChange.mock.calls).toEqual([[true], [false]]);
+    expect(session.end).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTitle('Exit AR')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss AR message' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(arButton()).toHaveFocus();
+  });
+
   it('renders no AR control at all in a browser without WebXR', async () => {
     await renderLoaded();
 
@@ -282,7 +344,7 @@ describe('SplatViewer AR entry', () => {
     expect(arButton()).toBeNull();
     // No explanation either: a laptop user is not waiting for an AR button and
     // does not need to be told their laptop is not a phone.
-    expect(screen.queryByText(/not available on iPhone or iPad/i)).toBeNull();
+    expect(screen.queryByText(/How to view this photo in 3D/i)).toBeNull();
   });
 
   it('explains itself on iOS instead of showing a button that cannot work', async () => {
@@ -291,7 +353,7 @@ describe('SplatViewer AR entry', () => {
     await renderLoaded();
 
     expect(arButton()).toBeNull();
-    expect(screen.getByText(/not available on iPhone or iPad/i)).toBeInTheDocument();
+    expect(screen.getByText(/How to view this photo in 3D/i)).toBeInTheDocument();
     // The message has to point at the thing that DOES work on iOS, or it is
     // just a dead end with better wording.
     expect(screen.getByText(/head-tracked window/i)).toBeInTheDocument();

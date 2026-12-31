@@ -301,6 +301,12 @@ describe('error surfacing', () => {
     await expect(api.createJob({ files: [] })).rejects.toThrow("Engine 'sharp' is unavailable.");
   });
 
+  it('keeps HTML error pages out of the engine picker and scene viewer', async () => {
+    respond = () => failure(502, 'Bad Gateway', '  <!DOCTYPE html><html>proxy details</html>');
+    await expect(api.listEngines()).rejects.toThrow('Check your Hub connection');
+    await expect(fetchAssetAsFile(asset(), 'ply')).rejects.toThrow('Check your Hub connection');
+  });
+
   it('falls back to the status text when the body is empty', async () => {
     // A 502 from a reverse proxy has no body. Throwing `new Error("")` gives
     // Gallery "Could not load your memories." with nothing after it.

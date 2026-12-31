@@ -273,16 +273,23 @@ function requestInit(extra: RequestInit = {}): RequestInit & { headers: Record<s
   };
 }
 
+// A Hub proxy can send a sign-in or error page even for a file download.
+async function checkResponse(res: Response): Promise<void> {
+  const htmlError = "Check your Hub connection and try again.";
+  if (res.headers?.get?.("content-type")?.toLowerCase().startsWith("text/html")) throw new Error(htmlError);
+  if (res.ok) return;
+  const body = await res.text();
+  if (/^\s*<(?:!doctype\s+html|html|head|body)\b/i.test(body)) throw new Error(htmlError);
+  let message = body || res.statusText;
+  try {
+    const parsed = JSON.parse(body);
+    if (typeof parsed.detail === "string") message = parsed.detail;
+  } catch { /* Plain-text responses already have readable copy. */ }
+  throw new Error(message);
+}
+
 async function j<T>(res: Response): Promise<T> {
-  if (!res.ok) {
-    const body = await res.text();
-    let message = body || res.statusText;
-    try {
-      const parsed = JSON.parse(body);
-      if (typeof parsed.detail === "string") message = parsed.detail;
-    } catch { /* Plain-text responses already have readable copy. */ }
-    throw new Error(message);
-  }
+  await checkResponse(res);
   return res.json() as Promise<T>;
 }
 
@@ -484,7 +491,7 @@ export async function fetchAssetAsFile(asset: Asset, format: string, signal?: Ab
     ? `${postcardPath(asset.asset_id, share)}/file?format=${encodeURIComponent(format)}`
     : api.assetFileUrl(asset.asset_id, format);
   const res = await fetchScene(url, share, signal);
-  if (!res.ok) throw new Error(await res.text());
+  await checkResponse(res);
   const blob = await res.blob();
   return new File([blob], `model.${format}`, { type: blob.type });
 }
@@ -492,6 +499,6 @@ export async function fetchAssetAsFile(asset: Asset, format: string, signal?: Ab
 /** An image element cannot attach a bearer; fetch its bytes and hand it a blob URL. */
 export async function fetchAssetThumbnail(id: string, signal?: AbortSignal): Promise<Blob> {
   const res = await fetch(api.thumbnailUrl(id), requestInit({ signal }));
-  if (!res.ok) throw new Error(await res.text());
+  await checkResponse(res);
   return res.blob();
 }

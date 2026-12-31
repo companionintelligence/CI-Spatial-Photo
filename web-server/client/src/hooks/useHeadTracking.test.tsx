@@ -36,7 +36,11 @@ afterEach(() => {
 
 it('releases the camera and exposes a retry when the video cannot play', async () => {
   const track = createStream();
-  jest.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValue(new DOMException('blocked'));
+  let source!: HTMLMediaElement;
+  jest.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    source = this;
+    return Promise.reject(new DOMException('blocked'));
+  });
   const { result } = renderHook(() => useHeadTracking(true));
 
   await waitFor(() => {
@@ -47,7 +51,8 @@ it('releases the camera and exposes a retry when the video cannot play', async (
   });
   expect(track.stop).toHaveBeenCalledTimes(1);
   expect(result.current.videoRef.current).toBeNull();
-  expect(document.querySelector('.viewer-camera-source')).toBeNull();
+  expect(source.isConnected).toBe(false);
+  expect(source.srcObject).toBeNull();
   expect(result.current.headTracking.retry).toBeInstanceOf(Function);
 });
 
@@ -105,4 +110,77 @@ it('clears the preview and disposes the tracker when the camera disconnects', as
   expect(track.stop).toHaveBeenCalledTimes(1);
   expect(mockClose).toHaveBeenCalledTimes(1);
   expect(result.current.videoRef.current).toBeNull();
+});
+
+it('releases on pagehide and restores one camera on pageshow without visibility events', async () => {
+  const track = createStream();
+  jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  const { result } = renderHook(() => useHeadTracking(true));
+  await waitFor(() => expect(result.current.videoRef.current).not.toBeNull());
+  act(() => { window.dispatchEvent(new Event('pagehide')); });
+  expect(track.stop).toHaveBeenCalledTimes(1);
+  expect(result.current.videoRef.current).toBeNull();
+  act(() => { window.dispatchEvent(new Event('pageshow')); });
+  await waitFor(() => expect(result.current.videoRef.current).not.toBeNull());
+  expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(2);
+});
+
+it('stops synchronously before a WebView can freeze, even on a rapid return', async () => {
+  const track = createStream();
+  jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  const { result } = renderHook(() => useHeadTracking(true));
+  await waitFor(() => expect(result.current.videoRef.current).not.toBeNull());
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    // A WebView can suspend JS before React runs another effect.
+    expect(track.stop).toHaveBeenCalledTimes(1);
+    expect(result.current.videoRef.current).toBeNull();
+    window.dispatchEvent(new Event('pageshow'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await waitFor(() => expect(result.current.videoRef.current).not.toBeNull());
+  expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(2);
+});
+
+it('rejects a stream with no live video before loading the face model', async () => {
+  const track = createStream();
+  Object.assign(track, { readyState: 'ended' });
+  jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  const { result } = renderHook(() => useHeadTracking(true));
+  await waitFor(() => expect(result.current.headTracking.getSnapshot().status).toBe('unavailable'));
+  expect(track.stop).toHaveBeenCalled();
+  expect(FaceLandmarker.createFromOptions).not.toHaveBeenCalled();
+  expect(result.current.videoRef.current).toBeNull();
+});
+
+it('tries CPU once on a live stream when GPU detection silently returns empty results', async () => {
+  const track = createStream();
+  jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  const close = jest.fn();
+  const detector = { detectForVideo: jest.fn(() => ({ faceLandmarks: [] })), close };
+  (FaceLandmarker.createFromOptions as jest.Mock).mockResolvedValue(detector);
+  let frame: FrameRequestCallback;
+  jest.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { frame = callback; return 1; });
+  const { result, unmount } = renderHook(() => useHeadTracking(true));
+  await waitFor(() => expect(result.current.headTracking.getSnapshot().message).toBe('Waiting for camera video…'));
+  const video = result.current.videoRef.current!;
+  Object.defineProperties(video, { readyState: { value: 4 }, videoWidth: { value: 480 }, videoHeight: { value: 640 } });
+  const clock = jest.spyOn(performance, 'now');
+  const tick = async (n: number) => {
+    clock.mockReturnValue(n * 200);
+    video.currentTime = n / 5;
+    await act(async () => { frame(n * 200); });
+  };
+  for (let i = 1; i <= 8; i++) await tick(i);
+  expect(FaceLandmarker.createFromOptions).toHaveBeenCalledTimes(1);
+  for (let i = 9; i <= 55; i++) await tick(i);
+  expect((FaceLandmarker.createFromOptions as jest.Mock).mock.calls.map(([, options]) =>
+    options.baseOptions.delegate)).toEqual(['GPU', 'CPU']);
+  expect(result.current.videoRef.current).toBe(video);
+  expect(result.current.headTracking.getSnapshot().status).toBe('searching');
+  expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(track.stop).not.toHaveBeenCalled();
+  unmount();
+  expect(close).toHaveBeenCalledTimes(2);
 });

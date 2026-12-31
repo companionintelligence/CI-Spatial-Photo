@@ -121,7 +121,7 @@ Hub) or an HTTPS address, and warns that a typed `localhost` is the phone itself
 | Permission | Why |
 | --- | --- |
 | `INTERNET` | the processing server |
-| `CAMERA` | the XR button's webcam head tracking (front camera, video only), asked for when it is switched on. The camera is not a required feature, so devices without one can install the app |
+| `CAMERA` | Magic Window head tracking (front camera, video only), asked for when it is switched on. The camera is not a required feature, so devices without one can install the app |
 
 Android adds `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, the app's own signature permission from
 AndroidX. Links out of the app (ci.computer, the docs) open in the browser: Capacitor hands any

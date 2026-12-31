@@ -8,7 +8,7 @@ app opens Warm Restaurant and makes one attempt to enter immersive view from the
 button remains available if the automatic request is declined. Look around from the
 capture point. Select the photo away from either button to bring the controls in front of you
 without rotating the photo. **Recenter** brings the saved opening heading to the direction you
-are facing and keeps the horizon level. Aim at **Exit headset view** and select it, or use the
+are facing and keeps the horizon level. Aim at **Exit view** and select it, or use the
 headset's system exit. The browser viewer still
 supports drag and keyboard controls. Library browsing, scene creation, and link management happen
 in the browser. [Meta's WebXR PWA guide](https://developers.meta.com/vr/documentation/web/pwa-webxr-gs/)

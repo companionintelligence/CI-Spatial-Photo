@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 // Keep MediaPipe off the startup path. Only enable it after a camera request.
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import { OneEuroFilter } from '../utils/oneEuroFilter';
@@ -323,6 +323,10 @@ const describeFailure = (err: unknown): { status: 'denied' | 'unavailable'; mess
 const NO_FRAME_TIMEOUT_MS = 6000;
 const MODEL_START_TIMEOUT_MS = 30000;
 const INFERENCE_ERROR_LIMIT = 3;
+// Some WebViews return empty GPU results indefinitely without throwing.
+// Count fresh frames only, and never change delegate on ordinary face loss.
+const INITIAL_SEARCH_MS = 2500;
+const INITIAL_SEARCH_FRAMES = 12;
 
 const createLandmarker = async (assets: HeadTrackingAssets, delegate = assets.delegate) => {
   // MediaPipe resolves its worker scripts at runtime. Serve its ES module beside
@@ -357,25 +361,9 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
   const controller = controllerRef.current;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [visible, setVisible] = useState(() => !document.hidden);
   if (!controller.retry) controller.retry = () => setAttempt((previous) => previous + 1);
 
-  useEffect(() => {
-    if (!enabled) return;
-    const syncVisibility = () => {
-      const { status } = controller.getSnapshot();
-      // A failed request needs an explicit retry, even after a tab switch.
-      if (status !== 'denied' && status !== 'unavailable') setVisible(!document.hidden);
-    };
-    syncVisibility();
-    document.addEventListener('visibilitychange', syncVisibility);
-    return () => document.removeEventListener('visibilitychange', syncVisibility);
-  }, [enabled, controller]);
-
-  // Let cleanup release the actual camera while the page is in the background.
-  useEffect(() => {
-    if (!enabled || !visible || document.hidden) return;
-
+  const startSession = useCallback(() => {
     const assets = assetsRef.current as HeadTrackingAssets;
     let delegate = assets.delegate;
     let stopped = false;
@@ -389,6 +377,9 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
     let lastVideoTime = -1;
     let lastTimestamp = 0;
     let consecutiveErrors = 0;
+    let firstFrame: number | undefined;
+    let initialFrames = 0;
+    let foundFace = false;
 
     const disposeLandmarker = () => {
       const previous = landmarker;
@@ -458,15 +449,26 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
       }
     };
 
+    const switchToCpu = () => {
+      cancelAnimationFrame(raf);
+      disposeLandmarker();
+      controller.reset();
+      delegate = 'CPU';
+      void loadModel();
+    };
+
     function loop() {
       if (stopped || !video || !landmarker) return;
       raf = requestAnimationFrame(loop);
       if (document.hidden) return;
 
       const now = performance.now();
-      const hasFrame = video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 &&
+      const hasFrame = !track?.muted && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 &&
         video.currentTime !== lastVideoTime;
       if (!hasFrame) {
+        // A muted or stalled camera can leave a good last pose on screen.
+        // Use the same grace period as a face leaving a live video.
+        if (controller.pose.tracking) controller.missed(now);
         if (now - lastFrameAt >= NO_FRAME_TIMEOUT_MS) {
           fail('unavailable', 'The camera stopped sending video. Close any other app using it and try again.');
         }
@@ -483,15 +485,8 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
         consecutiveErrors = 0;
       } catch {
         if (++consecutiveErrors < INFERENCE_ERROR_LIMIT) return;
-        cancelAnimationFrame(raf);
-        if (delegate === 'GPU') {
-          disposeLandmarker();
-          controller.reset();
-          delegate = 'CPU';
-          void loadModel();
-        } else {
-          fail('unavailable', 'Face tracking stopped while processing video. Try the camera again.');
-        }
+        if (delegate === 'GPU') switchToCpu();
+        else fail('unavailable', 'Face tracking stopped while processing video. Try the camera again.');
         return;
       }
 
@@ -500,8 +495,18 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
         aspect: video.videoWidth / video.videoHeight,
         cameraHFovDeg,
       });
-      if (pose) controller.publish(pose, now);
-      else controller.missed(now);
+      if (pose) {
+        foundFace = true;
+        controller.publish(pose, now);
+      } else {
+        controller.missed(now);
+        if (delegate === 'GPU' && !foundFace) {
+          firstFrame ??= now;
+          if (++initialFrames >= INITIAL_SEARCH_FRAMES && now - firstFrame >= INITIAL_SEARCH_MS) {
+            switchToCpu();
+          }
+        }
+      }
     }
 
     const start = async () => {
@@ -528,7 +533,11 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
         }
         stream = incoming;
         track = stream.getVideoTracks()[0];
-        track?.addEventListener('ended', onCameraEnded);
+        if (!track || track.readyState === 'ended') {
+          onCameraEnded();
+          return;
+        }
+        track.addEventListener('ended', onCameraEnded);
 
         // WebKit can suspend video elements that are detached or display:none.
         video = document.createElement('video');
@@ -554,7 +563,39 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
       stop();
       controller.reset();
     };
-  }, [enabled, visible, attempt, controller, cameraHFovDeg]);
+  }, [controller, cameraHFovDeg]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let away = false;
+    let release: (() => void) | undefined;
+    const syncVisibility = () => {
+      // A failed request needs explicit retry, even after a tab switch.
+      const { status } = controller.getSnapshot();
+      if (status === 'denied' || status === 'unavailable') return;
+      if (away || document.hidden) {
+        // A mobile WebView can freeze before React runs an effect cleanup.
+        // Stop in the event itself, including any pending camera acquisition.
+        release?.();
+        release = undefined;
+      } else {
+        release ??= startSession();
+      }
+    };
+    // The back/forward cache can suspend a page before document.hidden changes.
+    const leave = () => { away = true; syncVisibility(); };
+    const resume = () => { away = false; syncVisibility(); };
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    window.addEventListener('pagehide', leave);
+    window.addEventListener('pageshow', resume);
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      window.removeEventListener('pagehide', leave);
+      window.removeEventListener('pageshow', resume);
+      release?.();
+    };
+  }, [enabled, attempt, controller, startSession]);
 
   return {
     /** The live handle. Stable for the lifetime of the component. */
