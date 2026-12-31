@@ -286,6 +286,14 @@ describe('display calibration', () => {
     expect(field).toHaveValue(null);
   });
 
+  it('keeps the active distance visible when the entry field clears', () => {
+    const tracker = { ...noopTracker({ measuredDistanceM: 0.34 }), calibrateDistance: jest.fn() };
+    renderBar({ isXREnabled: true, headPosition: tracker });
+    fireEvent.change(diagonalField(), { target: { value: '6.1' } });
+    expect(screen.getByLabelText(/eye to screen/i)).toHaveAttribute('placeholder', '34');
+    expect(screen.getByText(/Set at 34 cm/)).toBeInTheDocument();
+  });
+
   it('says calibrated-but-exaggerated when the slider is off 1.00x', () => {
     renderBar({ isXREnabled: true, headPosition: noopTracker({ sensitivity: 2.25 }) });
     fireEvent.change(diagonalField(), { target: { value: '27' } });

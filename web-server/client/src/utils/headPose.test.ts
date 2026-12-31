@@ -5,6 +5,7 @@ import {
   OUTER_EYE_CORNER_A,
   OUTER_EYE_CORNER_B,
   estimateHeadPose,
+  measuredHFovDeg,
 } from './headPose';
 
 /**
@@ -326,4 +327,21 @@ describe('camera field of view follows the video frame', () => {
       expect(estimateHeadPose(face, { aspect, cameraHFovDeg })).toBeNull();
     }
   });
+});
+
+it('recovers movement when a wide TV webcam would saturate the automatic estimate', () => {
+  const aspect = 16 / 9;
+  const options = { aspect, hFovDeg: 95 };
+  const neutral = synthesizeFace({ ...options, distance: 2.4, xMeters: 0.055 });
+  const auto = estimateHeadPose(neutral, { aspect })!;
+  expect(auto.distanceMeters).toBe(4);
+  const cameraHFovDeg = measuredHFovDeg(auto.span, 2.4);
+  expect(cameraHFovDeg).toBeCloseTo(95, 7);
+  const frame = synthesizeFace({ ...options, distance: 2.2, xMeters: 0.075, yMeters: -0.01 });
+  const moved = estimateHeadPose(frame, { aspect, cameraHFovDeg })!;
+  expect(moved.distanceMeters).toBeCloseTo(2.2, 7);
+  expect(moved.xMeters).toBeCloseTo(0.075, 7);
+  expect(moved.yMeters).toBeCloseTo(-0.01, 7);
+  const far = synthesizeFace({ ...options, distance: 6 });
+  expect(estimateHeadPose(far, { aspect, cameraHFovDeg })!.distanceMeters).toBe(4);
 });

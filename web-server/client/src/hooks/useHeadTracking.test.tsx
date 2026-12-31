@@ -193,14 +193,14 @@ it('releases an explicitly rear-facing fallback before starting detection', asyn
   expect(track.stop).toHaveBeenCalledTimes(1);
 });
 
-it('corrects a wide lens at unit gain, then forgets the measurement on rotation', async () => {
+const cameraWithFace = async (initialSpan: number) => {
   createStream();
   jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
-  const face = (midpoint: number) => ({
-    33: { x: midpoint - 0.05, y: 0.41, z: 0 },
-    263: { x: midpoint + 0.05, y: 0.41, z: 0 },
+  const face = (midpoint: number, span = 0.1) => ({
+    33: { x: midpoint - span / 2, y: 0.41, z: 0 },
+    263: { x: midpoint + span / 2, y: 0.41, z: 0 },
   });
-  let points = face(0.43);
+  let points = face(0.43, initialSpan);
   (FaceLandmarker.createFromOptions as jest.Mock).mockResolvedValue({
     detectForVideo: () => ({ faceLandmarks: [points] }), close: mockClose,
   });
@@ -218,6 +218,11 @@ it('corrects a wide lens at unit gain, then forgets the measurement on rotation'
     video.currentTime += 1;
     act(() => { frame(video.currentTime * 1000); });
   };
+  return { tracker, tick, setFace: (midpoint: number, span?: number) => { points = face(midpoint, span); } };
+};
+
+it('corrects a wide lens at unit gain, then forgets the measurement on rotation', async () => {
+  const { tracker, tick, setFace } = await cameraWithFace(0.1);
   tick(640, 480);
   expect(tracker.pose.distanceMeters).toBeCloseTo(0.7794, 3);
   act(() => tracker.calibrateDistance?.(0.45));
@@ -225,10 +230,34 @@ it('corrects a wide lens at unit gain, then forgets the measurement on rotation'
   expect(tracker.pose.distanceMeters).toBeCloseTo(0.45);
   expect(tracker.pose).toMatchObject({ x: 0, y: 0, z: 1 });
   expect(tracker.getSnapshot()).toMatchObject({ sensitivity: 1, measuredDistanceM: 0.45 });
-  points = face(0.62);
+  setFace(0.62);
   tick(480, 640);
   expect(tracker.pose).toMatchObject({ x: 0, y: 0, z: 1 });
   expect(tracker.pose.distanceMeters).toBeCloseTo(1.0392, 3);
   expect(tracker.getSnapshot().measuredDistanceM).toBeNull();
   expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
+});
+
+it('recovers depth motion beyond the automatic camera estimate cap', async () => {
+  const { tracker, tick, setFace } = await cameraWithFace(0.0162);
+  tick(640, 480);
+  expect(tracker.pose.distanceMeters).toBe(4);
+  act(() => tracker.calibrateDistance?.(2.4));
+  tick(640, 480);
+  expect(tracker.pose.distanceMeters).toBeCloseTo(2.4);
+  // Both spans saturate the automatic 4 m cap. A calibrated camera sees
+  // the lean from 2.4 to 2.16 m, even on the first sample after face loss.
+  const clock = jest.spyOn(performance, 'now');
+  clock.mockReturnValue(tracker.pose.updatedAt + 400);
+  setFace(0.5, 0);
+  tick(640, 480);
+  expect(tracker.pose.tracking).toBe(false);
+  setFace(0.5, 0.018);
+  tick(640, 480);
+  expect(tracker.pose.distanceMeters).toBeCloseTo(2.16);
+  expect(tracker.pose.z).toBeCloseTo(0.90);
+  act(() => tracker.calibrateDistance?.(null));
+  tick(640, 480);
+  expect(tracker.pose.distanceMeters).toBe(4);
+  expect(tracker.pose.z).toBe(1);
 });

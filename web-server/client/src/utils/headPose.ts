@@ -68,6 +68,12 @@ export const DEFAULT_BIOCULAR_WIDTH_M = 0.09;
  */
 export const DEFAULT_CAMERA_HFOV_DEG = 60;
 
+/** Solve the delivered horizontal field of view from the observed span before
+ * clamping depth. The 4 m distance guard would otherwise flatten a wide
+ * camera's response even after the user supplies a known neutral distance. */
+export const measuredHFovDeg = (span: number, metres: number): number =>
+  (360 / Math.PI) * Math.atan(DEFAULT_BIOCULAR_WIDTH_M / (2 * span * metres));
+
 export interface HeadPoseEstimateOptions {
   /** Video frame width / height. Needed because MediaPipe normalizes x by width and y by height. */
   aspect: number;

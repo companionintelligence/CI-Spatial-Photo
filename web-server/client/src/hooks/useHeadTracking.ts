@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 // Keep MediaPipe off the startup path. Only enable it after a camera request.
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import { OneEuroFilter } from '../utils/oneEuroFilter';
-import { estimateHeadPose } from '../utils/headPose';
+import { estimateHeadPose, measuredHFovDeg } from '../utils/headPose';
 import { MEDIAPIPE_TASKS_VISION_VERSION, resolveHeadTrackingAssets, HeadTrackingAssets } from '../utils/headTrackingConfig';
 
 /**
@@ -172,8 +172,9 @@ class HeadTrackingController implements HeadTracking {
   /** Null until the first good detection after enabling or after `recenter()`. */
   private calibration: { x: number; y: number; distance: number } | null = null;
   private lastSeenAt = 0;
-  private depthScale = 1;
-  private lastDepth = 0;
+  private readonly filterSpan = new OneEuroFilter(DEPTH_FILTER);
+  private lastSpan = 0;
+  measuredHFov?: number;
 
   constructor(sensitivity: number, selfHosted: boolean) {
     this.snapshot = {
@@ -236,17 +237,18 @@ class HeadTrackingController implements HeadTracking {
   }
 
   calibrateDistance = (metres: number | null): void => {
-    if (!this.pose.tracking || !this.lastDepth) return;
+    if (!this.pose.tracking || !this.lastSpan) return;
     if (metres !== null && !(metres >= 0.15 && metres <= 4)) return;
-    // Correct the focal-length estimate on Z only. X/Y are measured from
-    // pixel displacement divided by eye span, independent of focal length.
-    this.depthScale = metres === null ? 1 : metres / this.lastDepth;
+    this.measuredHFov = metres === null ? undefined : measuredHFovDeg(this.lastSpan, metres);
+    // Any of the old filtered coordinates may have hit the previous depth cap.
+    this.resetPositionFilters();
     this.recenter();
     this.patch({ measuredDistanceM: metres, sensitivity: 1 });
   };
 
   /** Called on every detection that produced a usable pose. */
   publish(raw: {
+    span: number;
     xMeters: number;
     yMeters: number;
     distanceMeters: number;
@@ -256,8 +258,8 @@ class HeadTrackingController implements HeadTracking {
     const t = nowMs / 1000;
     const x = this.filterX.filter(raw.xMeters, t);
     const y = this.filterY.filter(raw.yMeters, t);
-    this.lastDepth = this.filterD.filter(raw.distanceMeters, t);
-    const d = this.lastDepth * this.depthScale;
+    this.lastSpan = this.filterSpan.filter(raw.span, t);
+    const d = this.filterD.filter(raw.distanceMeters, t);
 
     if (!this.calibration) {
       this.calibration = { x, y, distance: Math.max(d, 0.1) };
@@ -289,9 +291,8 @@ class HeadTrackingController implements HeadTracking {
       // Drop the smoothing history with the face. Keeping it means the first
       // frame after re-acquisition is blended against a pose from before you
       // left the frame, and the window sweeps across the room to catch up.
-      this.filterX.reset();
-      this.filterY.reset();
-      this.filterD.reset();
+      this.resetPositionFilters();
+      this.filterSpan.reset();
       this.filterImageX.reset();
       this.filterImageY.reset();
     }
@@ -300,17 +301,22 @@ class HeadTrackingController implements HeadTracking {
     }
   }
 
-  resetFrame(): void {
-    Object.assign(this.pose, NEUTRAL_POSE);
+  private resetPositionFilters(): void {
     this.filterX.reset();
     this.filterY.reset();
     this.filterD.reset();
+  }
+
+  resetFrame(): void {
+    Object.assign(this.pose, NEUTRAL_POSE);
+    this.resetPositionFilters();
+    this.filterSpan.reset();
     this.filterImageX.reset();
     this.filterImageY.reset();
     this.calibration = null;
     this.lastSeenAt = 0;
-    this.depthScale = 1;
-    this.lastDepth = 0;
+    this.measuredHFov = undefined;
+    this.lastSpan = 0;
     this.patch({ measuredDistanceM: null });
   }
 
@@ -525,7 +531,7 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
       if (controller.getSnapshot().status === 'starting') controller.setStatus('searching');
       const pose = estimateHeadPose(landmarks, {
         aspect,
-        cameraHFovDeg,
+        cameraHFovDeg: controller.measuredHFov ?? cameraHFovDeg,
       });
       if (pose) {
         foundFace = true;
