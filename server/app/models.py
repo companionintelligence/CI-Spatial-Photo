@@ -19,6 +19,17 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+FillMode = Literal["off", "inpaint", "extend"]
+
+
+class BackgroundFill(BaseModel):
+    mode: FillMode
+    status: Literal["generated", "unavailable", "no_gaps"]
+    model: str = "big-lama"
+    hidden_pixels: int = 0
+    border_pixels: int = 0
+
+
 class JobInput(BaseModel):
     """Everything an engine needs to produce an asset.
 
@@ -40,6 +51,7 @@ class JobInput(BaseModel):
     # — including the MCP tools, which have no model argument — keeps working untouched.
     requested_model: Optional[str] = None
     private_draft: bool = False
+    background_fill: FillMode = "off"
 
 
 class EngineModelInfo(BaseModel):
@@ -67,6 +79,7 @@ class EngineModelInfo(BaseModel):
 
 
 class EngineCapabilities(BaseModel):
+    supports_background_fill: bool = False
     name: str
     description: str
     inputs: list[SourceType]
@@ -97,9 +110,11 @@ class EngineResult(BaseModel):
     """What an engine returns to the job manager for persistence."""
 
     kind: AssetKind
+    fill_mask: Optional[Path] = None
     master_path: Path
     master_format: str
     depth_camera: Optional[DepthCamera] = None
+    background_fill: Optional[BackgroundFill] = None
     extra_files: dict[str, Path] = Field(default_factory=dict)
     thumbnail_path: Optional[Path] = None
     temporal: bool = False
@@ -127,6 +142,7 @@ class Asset(BaseModel):
     # checkpoints produce visibly different geometry from the same photo.
     engine_model: Optional[str] = None
     depth_camera: Optional[DepthCamera] = None
+    background_fill: Optional[BackgroundFill] = None
     source_type: SourceType
     source_origin: SourceOrigin = "upload"
     source_filenames: list[str] = Field(default_factory=list)

@@ -100,6 +100,8 @@ export function SharePostcard({ asset, title, cover, demoUrl, arHandoff, onClose
       <div className="postcard-form">
         {cover && <img className="postcard-share-cover" src={cover} alt="" />}
         <p className="postcard-share-title">{title}</p>
+        {asset?.background_fill?.status === 'generated' &&
+          <p className="postcard-muted">This scene includes an AI-generated background.</p>}
         {asset && (
           <>
             <p className="postcard-muted">{arHandoff && 'Open the link on a compatible phone, then tap Place in your room. '}Anyone with the link can view this postcard until it expires or you revoke it.</p>

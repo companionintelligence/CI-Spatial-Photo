@@ -16,7 +16,10 @@ Everything here is pure numpy/PIL: the depth *maths* is deliberately separated f
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from .engines.background import FarLayer
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -273,6 +276,7 @@ def depth_to_gaussian_cloud(
     focal_px: Optional[float] = None,
     max_points: int = 400_000,
     edge_drop_percent: float = 2.0,
+    background: FarLayer | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Back-project an RGB-D pair into ``(xyz, rgb01, scales, opacity)``.
 
@@ -292,7 +296,10 @@ def depth_to_gaussian_cloud(
         raise ValueError(f"rgb {rgb.shape[:2]} and depth {depth.shape[:2]} must have equal size")
 
     camera = _depth_camera(depth.shape[1], depth.shape[0], max_points, fov_deg, focal_px)
-    rgb, depth = _downsample(rgb, depth, max_points)
+    budget = max_points
+    if background is not None and max_points > 0:
+        budget -= int(background.coverage.sum())
+    rgb, depth = _downsample(rgb, depth, budget)
     h, w = depth.shape[:2]
 
     fx = camera.distance * h / 2.0
@@ -314,7 +321,7 @@ def depth_to_gaussian_cloud(
     s = camera.distance
 
     vs, us = np.mgrid[0:h, 0:w]
-    x = s * (us - cx) * z_norm / fx
+    x = 2 * camera.aspect * (us - cx) * z_norm / w
     y = -s * (vs - cy) * z_norm / fy
     z = s * (1.0 - z_norm)  # median plane at 0, nearer content toward the viewer (+z)
 
@@ -332,6 +339,18 @@ def depth_to_gaussian_cloud(
     if gaps.any():
         scales[:, 0] *= _edge_footprint(gaps, axis=1)[valid]
         scales[:, 1] *= _edge_footprint(gaps, axis=0)[valid]
+    if background is not None:
+        rows, cols = np.nonzero(background.coverage)
+        u, v = background.rays(cols, rows)
+        d = background.depth[rows, cols] / median_depth
+        points = np.column_stack((2 * camera.aspect * u * d, 2 * v * d, s * (1 - d)))
+        bh, bw = background.depth.shape
+        rx = 1.65 * camera.aspect * d / (bw - 2 * background.pad_x)
+        ry = 1.65 * d / (bh - 2 * background.pad_y)
+        footprints = np.column_stack((rx, ry, np.minimum(rx, ry) * 0.25))
+        xyz = np.concatenate((xyz, points.astype(np.float32)))
+        rgb01 = np.concatenate((rgb01, background.rgb[rows, cols].astype(np.float32) / 255))
+        scales = np.concatenate((scales, footprints.astype(np.float32)))
     opacity = np.ones(xyz.shape[0], dtype=np.float32)
     return xyz, rgb01, scales, opacity
 
@@ -350,6 +369,7 @@ def write_depth_photo(
     focal_px: Optional[float] = None,
     max_points: int = 400_000,
     edge_drop_percent: float = 2.0,
+    background: FarLayer | None = None,
 ) -> tuple[int, DepthCamera]:
     """Back-project the source, returning the point count and the viewpoint that matches it.
 
@@ -374,6 +394,7 @@ def write_depth_photo(
         focal_px=focal_px,
         max_points=max_points,
         edge_drop_percent=edge_drop_percent,
+        background=background,
     )
     write_gaussian_ply(out_path, xyz, rgb01, scales, opacity)
     return int(xyz.shape[0]), _depth_camera(rgb.shape[1], rgb.shape[0], max_points, fov_deg, focal_px)

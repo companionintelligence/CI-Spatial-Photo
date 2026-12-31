@@ -206,6 +206,15 @@ describe('createJob multipart assembly', () => {
     expect(calls[0].init.body).toBeInstanceOf(FormData);
   });
 
+  it('does not enable background inference without an explicit choice', async () => {
+    respond = () => ok({ job_id: 'j1', status: 'queued' });
+    await api.createJob({ files: [], backgroundFill: 'off' });
+    expect(fields(calls[0])).not.toHaveProperty('background_fill');
+    await api.createJob({ files: [], backgroundFill: 'inpaint' });
+    expect(fields(calls[1]).background_fill).toEqual(['inpaint']);
+    expect(normalizeEngine({ name: 'older', supports_background_fill: 'false' })?.supports_background_fill).toBe(false);
+  });
+
   it('sends every staged file under the field name the server reads', async () => {
     respond = () => ok({ job_id: 'j1', status: 'queued' });
     await api.createJob({

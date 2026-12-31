@@ -6,13 +6,18 @@ import io
 import json
 import struct
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .engines.background import FarLayer
 
 import numpy as np
 from PIL import Image, ImageOps
 
 
 def write_depth_glb(
-    source: Path, depth: np.ndarray, output: Path, *, fov_deg: float, focal_px: float | None
+    source: Path, depth: np.ndarray, output: Path, *, fov_deg: float, focal_px: float | None,
+    background: FarLayer | None = None,
 ) -> bool:
     with Image.open(source) as original:
         texture = ImageOps.exif_transpose(original).convert("RGB")
@@ -54,10 +59,36 @@ def write_depth_glb(
         (h / 2 - v - 0.5) * z / focal,
         -z,
     ))
+    uv = np.column_stack(((u + 0.5) / w, (v + 0.5) / h))
+    indices = indices.reshape(-1, 3)
+    if background is not None:
+        # Independent topology prevents the original relief from stretching
+        # towards the hallucinated background across depth discontinuities.
+        bh, bw = background.depth.shape
+        grid = np.arange(bw * bh).reshape(bh, bw)
+        a, b = grid[:-1, :-1], grid[:-1, 1:]
+        c, d = grid[1:, :-1], grid[1:, 1:]
+        back_faces = np.stack((a, c, b, b, c, d), axis=-1).reshape(-1, 3)
+        back_faces = back_faces[background.coverage.ravel()[back_faces].all(axis=1)]
+        pixels, faces = np.unique(back_faces, return_inverse=True)
+        bx, by = background.rays(pixels % bw, pixels // bw)
+        bz = background.depth.ravel()[pixels]
+        back = np.column_stack((bx * w * bz / focal, by * h * bz / focal, -bz))
+        indices = np.concatenate((indices, faces.reshape(-1, 3) + len(positions)))
+        positions = np.concatenate((positions, back))
+        # Pad the seam to prevent a mipmap or JPEG block sampling the other layer.
+        canvas = Image.new("RGB", (max(width, bw), height + 16 + bh))
+        canvas.paste(texture)
+        canvas.paste(texture.crop((0, height - 1, width, height)).resize((width, 8)), (0, height))
+        rear = Image.fromarray(background.rgb)
+        canvas.paste(rear.crop((0, 0, bw, 1)).resize((bw, 8)), (0, height + 8))
+        canvas.paste(rear, (0, height + 16))
+        uv2 = np.column_stack((pixels % bw + 0.5, pixels // bw + 0.5 + height + 16))
+        uv = np.concatenate((uv * (width, height), uv2)) / canvas.size
+        texture = canvas
     low, high = positions.min(axis=0), positions.max(axis=0)
     positions -= [(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2]
     positions *= 0.8 / (high - low).max()
-    uv = np.column_stack(((u + 0.5) / w, (v + 0.5) / h))
 
     jpeg = io.BytesIO()
     texture.save(jpeg, format="JPEG", quality=90)
@@ -75,9 +106,10 @@ def _write_glb(
         np.add.at(normals, corner, face_normals)
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     positions = positions.astype("<f4")
+    wide = len(positions) > 65535
     payloads = (
         positions.tobytes(), normals.astype("<f4").tobytes(), uv.astype("<f4").tobytes(),
-        triangles.astype("<u2").tobytes(), jpeg,
+        triangles.astype("<u4" if wide else "<u2").tobytes(), jpeg,
     )
     binary = bytearray()
     views = []
@@ -111,7 +143,7 @@ def _write_glb(
              "min": positions.min(axis=0).tolist(), "max": positions.max(axis=0).tolist()},
             {"bufferView": 1, "componentType": 5126, "count": len(normals), "type": "VEC3"},
             {"bufferView": 2, "componentType": 5126, "count": len(uv), "type": "VEC2"},
-            {"bufferView": 3, "componentType": 5123, "count": triangles.size, "type": "SCALAR"},
+            {"bufferView": 3, "componentType": 5125 if wide else 5123, "count": triangles.size, "type": "SCALAR"},
         ],
     }
     manifest = json.dumps(doc, separators=(",", ":")).encode()

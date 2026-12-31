@@ -42,6 +42,7 @@ from ..config import Settings
 from ..models import EngineCapabilities, EngineModelInfo, EngineResult, JobInput
 from . import depth_models as catalog
 from .base import Engine, EngineError
+from .background import fill_available
 from .depth_backend import build_depth_asset
 
 VIDEO_DEPTH_CMD = os.environ.get("VIDEO_DEPTH_CMD", "video-depth-anything")
@@ -258,6 +259,7 @@ class DepthVideoEngine(Engine):
             unavailable_reason=reason,
             models=models,
             default_model=default,
+            supports_background_fill=available and fill_available(settings),
         )
 
     def can_handle(self, job_input: JobInput, settings: Settings) -> bool:
@@ -373,6 +375,7 @@ class DepthVideoEngine(Engine):
         return build_depth_asset(
             frames[anchor], DepthPrediction(depth_raw, spec.kind, focal_px),
             spec.id, workdir, settings, self.make_thumbnail(frames[anchor], workdir),
+            background_fill=job_input.background_fill,
         )
 
 

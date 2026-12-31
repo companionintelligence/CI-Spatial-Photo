@@ -31,3 +31,7 @@ guidance) until their runtimes/weights are installed in the image.
 | `app/memory.py` | Companion memory MCP client (read media / write assets) |
 | `app/auth.py` | Companion OIDC bearer verification |
 | `app/plywriter.py` | 3DGS `.ply` writer used by the preview engine |
+
+## Optional background generation
+
+[Background fill](../docs/BACKGROUND_FILL.md) covers the LaMa cache, offline setup, multipart job fields and output metadata for depth photos and still scenes from clips.

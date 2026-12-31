@@ -4,7 +4,7 @@ This is the CPU-viable step up from the Preview engine. Preview lays the photo o
 correct colours, zero geometry, and the illusion collapses the instant the viewer's head moves.
 This engine predicts a per-pixel depth map, back-projects it through a pinhole camera and writes
 the result as 3D Gaussians, so the foreground genuinely occludes the background as you lean.
-It is still a single viewpoint — there is nothing behind the subject — but it is real parallax,
+An optional background layer can fill areas revealed behind the subject,
 and on the small Depth Anything V2 checkpoint it runs on a laptop CPU in a few seconds.
 
 See ``depth_models.py`` for selectable checkpoints. Heavy runtimes load on the first job.
@@ -19,6 +19,7 @@ from ..config import Settings
 from ..models import EngineCapabilities, EngineModelInfo, EngineResult, JobInput
 from . import depth_models as catalog
 from .base import Engine, EngineError
+from .background import fill_available
 from .depth_backend import build_depth_asset
 
 # Kept as a tuple so the ordering in the API payload is the ordering a UI should offer:
@@ -98,6 +99,7 @@ class DepthImageEngine(Engine):
             unavailable_reason=reason,
             models=models,
             default_model=default,
+            supports_background_fill=available and fill_available(settings),
         )
 
     def can_handle(self, job_input: JobInput, settings: Settings) -> bool:
@@ -130,5 +132,6 @@ class DepthImageEngine(Engine):
         prediction = predict_depth(image, spec, settings)
 
         return build_depth_asset(
-            src, prediction, spec.id, workdir, settings, self.make_thumbnail(src, workdir)
+            src, prediction, spec.id, workdir, settings, self.make_thumbnail(src, workdir),
+            background_fill=job_input.background_fill,
         )

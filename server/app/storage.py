@@ -96,6 +96,9 @@ class Store:
             shutil.copy2(result.thumbnail_path, adir / "thumb.webp")
             asset.thumbnail = "thumb.webp"
 
+        if result.fill_mask:
+            # Owner archive only. Never register a source mask as a shareable scene format.
+            shutil.copy2(result.fill_mask, adir / "background-mask.png")
         asset.formats = formats
         asset.temporal = result.temporal
         self.save_asset_metadata(asset)

@@ -30,7 +30,16 @@ export interface DepthCamera {
   distance: number;
 }
 
+export type FillMode = "off" | "inpaint" | "extend";
+
 export interface Asset {
+  background_fill?: {
+    mode: FillMode;
+    status: "generated" | "unavailable" | "no_gaps";
+    model: string;
+    hidden_pixels: number;
+    border_pixels: number;
+  } | null;
   asset_id: string;
   owner: string;
   kind: AssetKind;
@@ -97,6 +106,7 @@ export interface EngineModelInfo {
  * non-optional because the normalizer guarantees it, NOT because the wire does.
  */
 export interface EngineCapabilities {
+  supports_background_fill?: boolean;
   name: string;
   description: string;
   inputs: SourceType[];
@@ -197,6 +207,7 @@ export function normalizeEngine(raw: unknown): EngineCapabilities | null {
         ? e.unavailable_reason
         : null,
     models,
+    supports_background_fill: e.supports_background_fill === true,
     default_model: typeof e.default_model === "string" ? e.default_model : null,
   };
 }
@@ -319,6 +330,7 @@ export const api = {
     model?: string;
     sourceType?: SourceType;
     privateDraft?: boolean;
+    backgroundFill?: FillMode;
   }) => {
     const fd = new FormData();
     (opts.files || []).forEach((f) => fd.append("files", f));
@@ -326,6 +338,7 @@ export const api = {
     if (opts.engine) fd.append("engine", opts.engine);
     if (opts.intent) fd.append("intent", opts.intent);
     if (opts.model) fd.append("model", opts.model);
+    if (opts.backgroundFill && opts.backgroundFill !== "off") fd.append("background_fill", opts.backgroundFill);
     if (opts.sourceType) fd.append("source_type", opts.sourceType);
     if (opts.privateDraft) fd.append("private_draft", "true");
     return fetch(apiUrl("/api/v1/jobs"), requestInit({ method: "POST", body: fd })).then(

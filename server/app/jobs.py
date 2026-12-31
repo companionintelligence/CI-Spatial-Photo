@@ -119,6 +119,8 @@ class JobManager:
             if self._cancelled(job):
                 return
             engine = self.registry.route(job_input, self.settings)
+            if job_input.background_fill != "off" and engine.name not in ("depth-image", "depth-video"):
+                raise EngineError("Background fill requires a depth photo or a still scene from a video.")
             # Engines that wrap several checkpoints report which one this job will use, so the
             # progress line and the stored asset both name it. None for single-model engines.
             engine_model = engine.resolve_model(job_input, self.settings)
@@ -144,6 +146,7 @@ class JobManager:
                 engine=engine.name,
                 engine_model=engine_model,
                 depth_camera=result.depth_camera,
+                background_fill=result.background_fill,
                 source_type=job_input.source_type,
                 source_origin=job_input.origin,
                 source_filenames=job_input.original_filenames,
