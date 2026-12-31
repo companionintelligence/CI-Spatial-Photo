@@ -282,10 +282,37 @@ Open **Magic Window → Parallax and screen size** to adjust a splat.
 | Element | Behaviour |
 | --- | --- |
 | **Screen size** field | The panel diagonal in inches. Committed as you type. Persisted in `localStorage` under `ptm:display-diagonal-inches` |
-| **calibrated 1:1 / relative** badge | Shows relative mode, the calibrated multiplier, or calibrated 1:1 when sensitivity is 1.00× |
+| **Parallax badge** | Shows relative mode or the calibrated screen with the current gain. At 1.00× no extra gain is applied. |
+| **Eye to screen** | Optional. Measure perpendicular to the display, enter 15–400 cm while facing the centre of the photo, then select **Set at 1×**. This sets the current position as neutral and adjusts the estimated distance for this session. |
 | Validation | Outside 4–150 inches the entry is refused with an inline message *and the stored value is cleared*, so the badge can never claim a calibration the projection is not using. An empty field is not an error, just an uncalibrated window |
 
-The value is shared through a module-level store in `screenGeometry.ts` rather than through
+### Checking a camera and display
+
+1. Enter the diagonal of the active panel. Use the current unfolded size on a foldable.
+   Keep the window on one monitor at normal browser zoom. Re-enter the size after moving
+   between displays. CSS pixels describe the visible viewport, including a split view.
+2. Keep the lens parallel to the display. Centre your eyes on the photo and press
+   **Recentre**. This removes a fixed offset from a camera above or beside the screen.
+   An angled, mirrored or digitally auto-framing camera can still distort motion.
+3. Measure a comfortable viewing distance to the screen for **Set at 1×**. Lean gently
+   in each direction. The borders should stay fixed as the viewpoint shifts. If you
+   move your chair, use **Recentre**. **Use estimate at 1×** clears the correction.
+4. Recheck after rotation, changing cameras or returning from the background. A frame
+   aspect change or fresh camera session clears the distance correction. Only the
+   display diagonal persists.
+
+The fallback camera model assumes 60° along the longer video dimension. A portrait
+stream uses a narrower horizontal angle even on a landscape display. An explicitly
+provided horizontal FOV describes the delivered frame. A measured distance rescales
+depth only. Lateral offsets use the ratio of pixel movement to eye span, still based on
+an approximate 90 mm outer eye span. Lens distortion, camera tilt, cropping and the
+viewer’s anatomy limit accuracy. This is a visual effect.
+
+A reported rear-facing stream is released. Use the front camera or a user-facing
+webcam. A 360° photo uses look sensitivity. Immersive AR and VR use the XR runtime’s
+eye poses and projection matrices, so display and webcam calibration do not apply.
+
+The diagonal is shared through a module-level store in `screenGeometry.ts` rather than through
 props: the control that sets it is in `TopBar`, the code that reads it is in `SplatViewer`'s
 render loop, and their only common ancestor is `App.tsx` — which owns neither piece of state and
 should not grow a viewer setting. It is deliberately not a React context either; the viewer

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { MetricRect } from './screenGeometry';
 import type { HeadPose } from '../hooks/useHeadTracking';
 
 /**
@@ -513,4 +514,44 @@ export const computeWindowGeometry = ({
     // screen. Only the absence of a usable rect is "relative".
     mode: screenRect ? 'calibrated' : 'relative',
   };
+};
+
+interface WindowViewInput extends Omit<EyeMappingInput, 'windowDistance'> {
+  baseProjection: THREE.Matrix4;
+  subjectDistance: number;
+  depthFraction: number;
+  screenRect: MetricRect | null;
+  calibrationDistanceM: number;
+  near: number;
+  far: number;
+}
+
+/** Always start from the orbit lens. Using last frame's dolly or an XR eye
+ * matrix would compound the calibration each time the viewport changes. */
+export const computeWindowView = ({
+  baseProjection, subjectDistance, depthFraction, screenRect, calibrationDistanceM,
+  pose, sensitivity, blend, near, far,
+}: WindowViewInput) => {
+  const [scaleX, , , , , scaleY, , , offsetX, offsetY] = baseProjection.elements;
+  // The projection includes optical zoom and the photo's fitted intrinsics.
+  // A camera's nominal fov alone can describe a different field of view.
+  const geometry = computeWindowGeometry({
+    subjectDistance, depthFraction, screenRect, calibrationDistanceM,
+    fovDeg: THREE.MathUtils.radToDeg(2 * Math.atan(1 / scaleY)),
+    aspect: scaleY / scaleX,
+  });
+  const eye = mapHeadPoseToEye({ pose, sensitivity, blend, windowDistance: geometry.windowDistance });
+  const { halfWidth, halfHeight, angularScale } = geometry;
+  if (screenRect) {
+    // A photo with unequal fx and fy needs separate world-to-screen scales.
+    eye.x *= (halfWidth / halfHeight) * (screenRect.halfHeightM / screenRect.halfWidthM);
+  }
+  const frustum = computeOffAxisFrustum({
+    halfWidth, halfHeight, eye, near,
+    centerX: offsetX * halfWidth,
+    centerY: offsetY * halfHeight,
+    // Widen the far plane for the dolly without mutating the orbit lens.
+    far: far * Math.max(angularScale, 1),
+  });
+  return { geometry, eye, frustum };
 };

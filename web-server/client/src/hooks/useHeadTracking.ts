@@ -76,6 +76,8 @@ export interface HeadTrackingSnapshot {
   /** Human-readable detail for error states. Null when there is nothing to say. */
   message: string | null;
   sensitivity: number;
+  /** Last measured neutral distance for this camera session only. */
+  measuredDistanceM?: number | null;
   /** Whether the model and WASM came from this origin rather than a public CDN. */
   selfHosted: boolean;
 }
@@ -92,6 +94,8 @@ export interface HeadTracking {
   retry?: () => void;
   /** Treat wherever the head is now as dead centre, at the reference distance. */
   recenter: () => void;
+  /** Apply a measured distance at the current pose, or return to automatic estimation. */
+  calibrateDistance?: (metres: number | null) => void;
   setSensitivity: (value: number) => void;
 }
 
@@ -168,6 +172,8 @@ class HeadTrackingController implements HeadTracking {
   /** Null until the first good detection after enabling or after `recenter()`. */
   private calibration: { x: number; y: number; distance: number } | null = null;
   private lastSeenAt = 0;
+  private depthScale = 1;
+  private lastDepth = 0;
 
   constructor(sensitivity: number, selfHosted: boolean) {
     this.snapshot = {
@@ -229,6 +235,16 @@ class HeadTrackingController implements HeadTracking {
     this.calibration = null;
   }
 
+  calibrateDistance = (metres: number | null): void => {
+    if (!this.pose.tracking || !this.lastDepth) return;
+    if (metres !== null && !(metres >= 0.15 && metres <= 4)) return;
+    // Correct the focal-length estimate on Z only. X/Y are measured from
+    // pixel displacement divided by eye span, independent of focal length.
+    this.depthScale = metres === null ? 1 : metres / this.lastDepth;
+    this.recenter();
+    this.patch({ measuredDistanceM: metres, sensitivity: 1 });
+  };
+
   /** Called on every detection that produced a usable pose. */
   publish(raw: {
     xMeters: number;
@@ -240,7 +256,8 @@ class HeadTrackingController implements HeadTracking {
     const t = nowMs / 1000;
     const x = this.filterX.filter(raw.xMeters, t);
     const y = this.filterY.filter(raw.yMeters, t);
-    const d = this.filterD.filter(raw.distanceMeters, t);
+    this.lastDepth = this.filterD.filter(raw.distanceMeters, t);
+    const d = this.lastDepth * this.depthScale;
 
     if (!this.calibration) {
       this.calibration = { x, y, distance: Math.max(d, 0.1) };
@@ -283,8 +300,7 @@ class HeadTrackingController implements HeadTracking {
     }
   }
 
-  /** Back to the state before XR was ever enabled. */
-  reset(): void {
+  resetFrame(): void {
     Object.assign(this.pose, NEUTRAL_POSE);
     this.filterX.reset();
     this.filterY.reset();
@@ -293,6 +309,13 @@ class HeadTrackingController implements HeadTracking {
     this.filterImageY.reset();
     this.calibration = null;
     this.lastSeenAt = 0;
+    this.depthScale = 1;
+    this.lastDepth = 0;
+    this.patch({ measuredDistanceM: null });
+  }
+
+  reset(): void {
+    this.resetFrame();
     this.setStatus('off', null);
   }
 }
@@ -375,6 +398,7 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
     let modelTimer = 0;
     let lastFrameAt = 0;
     let lastVideoTime = -1;
+    let lastAspect = 0;
     let lastTimestamp = 0;
     let consecutiveErrors = 0;
     let firstFrame: number | undefined;
@@ -479,6 +503,14 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
       // The camera and the animation loop run at different rates. Detect once per frame.
       lastTimestamp = Math.max(now, lastTimestamp + 1);
 
+      // Rotation or a camera crop changes the coordinate system. Do not
+      // smooth across it or keep a distance measured against the old lens.
+      const aspect = video.videoWidth / video.videoHeight;
+      if (lastAspect && lastAspect !== aspect) {
+        controller.resetFrame();
+        controller.setStatus('searching');
+      }
+      lastAspect = aspect;
       let landmarks;
       try {
         landmarks = landmarker.detectForVideo(video, lastTimestamp).faceLandmarks?.[0];
@@ -492,7 +524,7 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
 
       if (controller.getSnapshot().status === 'starting') controller.setStatus('searching');
       const pose = estimateHeadPose(landmarks, {
-        aspect: video.videoWidth / video.videoHeight,
+        aspect,
         cameraHFovDeg,
       });
       if (pose) {
@@ -535,6 +567,10 @@ export const useHeadTracking = (enabled: boolean, options: HeadTrackingOptions =
         track = stream.getVideoTracks()[0];
         if (!track || track.readyState === 'ended') {
           onCameraEnded();
+          return;
+        }
+        if (track.getSettings?.().facingMode === 'environment') {
+          fail('unavailable', 'Magic Window needs a camera facing you. Select a front camera and try again.');
           return;
         }
         track.addEventListener('ended', onCameraEnded);

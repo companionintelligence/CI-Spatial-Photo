@@ -30,11 +30,9 @@
  *     W / D = 2 * s * tan(H / 2)   =>   D = W / (2 * s * tan(H / 2))
  *
  * and the same relation run backwards converts the eye midpoint's normalized
- * image coordinates into metres off the optical axis. The absolute scale is
- * only as good as the assumed `H` and `W`, but neither error matters: the
- * recentre action divides everything through by the distance measured at
- * calibration, so a 20% error in the assumed webcam FOV becomes a 20% error in
- * the parallax gain, which is exactly what the sensitivity slider is for.
+ * image coordinates into metres off the optical axis. Focal length cancels
+ * from lateral displacement, but it affects the estimated viewing distance.
+ * The controller can correct that estimate using a measured neutral distance.
  */
 
 /** One MediaPipe `NormalizedLandmark`. x and y are image fractions; z is described above. */
@@ -63,7 +61,7 @@ export const OUTER_EYE_CORNER_B = 263;
 export const DEFAULT_BIOCULAR_WIDTH_M = 0.09;
 
 /**
- * Assumed horizontal field of view of the webcam, in degrees. Laptop and
+ * Assumed field of view along the longer frame dimension. Laptop and
  * external webcams cluster around 55-78; 60 is a safe middle. There is no way
  * to query the true value from `getUserMedia` — the media track settings expose
  * resolution and frame rate, never optics.
@@ -73,6 +71,7 @@ export const DEFAULT_CAMERA_HFOV_DEG = 60;
 export interface HeadPoseEstimateOptions {
   /** Video frame width / height. Needed because MediaPipe normalizes x by width and y by height. */
   aspect: number;
+  /** Known horizontal FOV of the delivered frame, including any crop or rotation. */
   cameraHFovDeg?: number;
   biocularWidthM?: number;
 }
@@ -109,7 +108,7 @@ const isFiniteLandmark = (l: Landmark | undefined): l is Landmark =>
  */
 export const estimateHeadPose = (
   landmarks: Landmark[] | undefined,
-  { aspect, cameraHFovDeg = DEFAULT_CAMERA_HFOV_DEG, biocularWidthM = DEFAULT_BIOCULAR_WIDTH_M }:
+  { aspect, cameraHFovDeg, biocularWidthM = DEFAULT_BIOCULAR_WIDTH_M }:
     HeadPoseEstimateOptions,
 ): RawHeadPose | null => {
   if (!landmarks || !(aspect > 0)) return null;
@@ -133,7 +132,13 @@ export const estimateHeadPose = (
   const span = Math.sqrt(dx * dx + dy * dy + dz * dz);
   if (!(span > MIN_SPAN)) return null;
 
-  const halfTan = Math.tan((cameraHFovDeg * Math.PI) / 360);
+  // A portrait frame from the same lens has a narrower horizontal FOV.
+  // Use the video dimensions, independent of the orientation of the screen.
+  if (cameraHFovDeg !== undefined && !(cameraHFovDeg > 0 && cameraHFovDeg < 180)) return null;
+  if (!Number.isFinite(biocularWidthM) || biocularWidthM <= 0 || !Number.isFinite(span)) return null;
+  const halfTan = cameraHFovDeg === undefined
+    ? Math.tan((DEFAULT_CAMERA_HFOV_DEG * Math.PI) / 360) * Math.min(1, aspect)
+    : Math.tan((cameraHFovDeg * Math.PI) / 360);
   const distanceRaw = biocularWidthM / (2 * span * halfTan);
   const distanceMeters = Math.min(Math.max(distanceRaw, MIN_DISTANCE_M), MAX_DISTANCE_M);
 

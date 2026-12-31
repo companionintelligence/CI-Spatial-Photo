@@ -303,3 +303,27 @@ describe('estimateHeadPose degrades instead of breaking', () => {
     expect(Number.isFinite(degenerate.distanceMeters)).toBe(true);
   });
 });
+
+describe('camera field of view follows the video frame', () => {
+  it.each([
+    ['phone portrait', 9 / 16, 0.32], ['phone landscape', 16 / 9, 0.32],
+    ['tablet portrait', 3 / 4, 0.45], ['tablet landscape', 4 / 3, 0.45],
+    ['square crop', 1, 0.55], ['laptop', 16 / 10, 0.65], ['external webcam', 16 / 9, 0.95],
+  ] as const)('recovers the same motion on a %s', (_, aspect, distance) => {
+    const hFovDeg = 360 / Math.PI * Math.atan(Math.tan(Math.PI / 6) * Math.min(1, aspect));
+    const face = synthesizeFace({ aspect, hFovDeg, distance, xMeters: -0.03, yMeters: 0.02, roll: 0.28 });
+    const pose = estimateHeadPose(face, { aspect })!;
+    expect(pose.distanceMeters).toBeCloseTo(distance, 5);
+    expect(pose.xMeters).toBeCloseTo(-0.03, 5);
+    expect(pose.yMeters).toBeCloseTo(0.02, 5);
+  });
+
+  it('honours explicit horizontal optics for a portrait crop and rejects invalid optics', () => {
+    const aspect = 3 / 4;
+    const face = synthesizeFace({ distance: 0.52, aspect, hFovDeg: 78 });
+    expect(estimateHeadPose(face, { aspect, cameraHFovDeg: 78 })!.distanceMeters).toBeCloseTo(0.52, 5);
+    for (const cameraHFovDeg of [0, -1, NaN, 180, Infinity]) {
+      expect(estimateHeadPose(face, { aspect, cameraHFovDeg })).toBeNull();
+    }
+  });
+});

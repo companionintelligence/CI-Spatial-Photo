@@ -360,14 +360,12 @@ never re-frames the memory.
 
 #### Relative vs. calibrated
 
-Out of the box the window is *relative*: the parallax assumes the physical screen subtends
-exactly the virtual camera's field of view, which is self-consistent but not true of any
-particular display — a 13" laptop and a 27" monitor move the scene by the same amount for the
-same head movement. For **calibrated 1:1**, enter the screen diagonal and set parallax to
-1.00×. The camera dollies back by `A = tan(θ_virtual)/tan(θ_physical)` and the lens narrows by
-`1/A`, which leaves the framing at the target plane identical while making head movement
-life-sized. The full derivation, the known error cases, and why the two projection matrices are
-deliberately **not** equal are in [`AR.md`](AR.md#2-display-calibration).
+The default view estimates how much of your field of view the display occupies.
+For a closer match, enter the current display diagonal and face the centre of the
+photo. Measure from your eyes straight to the screen, enter the distance in
+centimetres and select **Set at 1×** while holding still. Repeat after changing
+devices or rotating the camera. See [camera and display checks](AR.md#checking-a-camera-and-display)
+for the assumptions behind the estimate.
 
 ### Magic Window controls
 
@@ -377,7 +375,8 @@ deliberately **not** equal are in [`AR.md`](AR.md#2-display-calibration).
 | **Status** | The panel shows **Starting camera…**, **Looking for your face** and **Tracking**. Camera errors explain what to try next. |
 | **Recentre** | Treats your current head position and distance as dead centre. Enabled only while tracking. Use it after you move your chair, or if the view feels off-axis at rest |
 | **Parallax** | Set sensitivity from 0.25× to 3×. The default is 1.5×. Choose 1.00× with a measured screen size for a 1:1 estimate. |
-| **Screen size** | Enter the diagonal in inches for the current display. The badge shows relative mode, calibrated 1:1 or the current calibrated multiplier. An empty or invalid value clears the measurement stored in `ptm:display-diagonal-inches`. |
+| **Screen size** | Enter the diagonal in inches for the current display. The badge shows relative mode or the current calibrated multiplier. An empty or invalid value clears the measurement stored in `ptm:display-diagonal-inches`. |
+| **Eye to screen** | Set a measured distance for this camera session or choose **Use estimate at 1×**. Both actions recentre and reset the parallax gain. |
 | **Turn off** | Releases the camera and returns to the orbit view. **Retry camera** starts a new session after an interruption |
 
 Orbit controls and head tracking never run at the same time. `OrbitControls.update()` rewrites

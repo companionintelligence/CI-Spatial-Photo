@@ -335,6 +335,10 @@ const TopBar: React.FC<TopBarProps> = ({
     return stored === null ? '' : String(stored);
   });
 
+  const [distanceDraft, setDistanceDraft] = useState('');
+  const distanceCm = Number(distanceDraft);
+  const validDistance = distanceCm >= 15 && distanceCm <= 400;
+
   const draftIsBlank = diagonalDraft.trim() === '';
   const draftInvalid = !draftIsBlank && !isValidDiagonalInches(Number.parseFloat(diagonalDraft));
 
@@ -355,32 +359,14 @@ const TopBar: React.FC<TopBarProps> = ({
     return size !== null && computeScreenMetrics({ diagonalInches: storedDiagonal, screen: size }) !== null;
   }, [storedDiagonal]);
 
-  /*
-    Calibration is necessary for 1:1 but not sufficient, and saying otherwise
-    was this badge committing the exact sin it was written to prevent.
-
-    `mapHeadPoseToEye` multiplies the lateral terms by `sensitivity * blend`,
-    and the Parallax slider ships at 1.5x by default (DEFAULT_SENSITIVITY) —
-    chosen because exaggerated parallax reads better on a first encounter. So a
-    user who measures their monitor, types 27, and never touches the slider was
-    shown "calibrated 1:1" over a view moving half again as far as their head.
-
-    Three states, because there are three: no measurement; measured and
-    faithful; measured but deliberately exaggerated. The third is a legitimate
-    place to be — it just is not 1:1, and the badge is the only thing on screen
-    that claims otherwise. Tolerance is 0.005 because the slider's own readout
-    is 2dp, so anything that displays as "1.00x" must not contradict the badge.
-  */
-  const trueToLife = Math.abs(snapshot.sensitivity - 1) < 0.005;
+  // A measured display and unit gain alone cannot guarantee optical accuracy.
   const calibrationBadge = !calibrated
     ? { text: 'relative', tone: 'text-gray-400', title: 'Uses estimated screen size' }
-    : trueToLife
-      ? { text: 'calibrated 1:1', tone: 'text-emerald-300', title: 'Uses your screen measurement and the camera distance estimate' }
-      : {
-          text: `calibrated, ${snapshot.sensitivity.toFixed(2)}x`,
-          tone: 'text-amber-300',
-          title: `Measured against your display, with parallax scaled to ${snapshot.sensitivity.toFixed(2)}x. Set it to 1.00x for true to life.`,
-        };
+    : {
+        text: `calibrated, ${sensitivityLabel}`,
+        tone: snapshot.sensitivity === 1 ? 'text-emerald-300' : 'text-amber-300',
+        title: 'Uses your screen measurement. Set parallax to 1.00x for no extra gain.',
+      };
 
   const commitDiagonal = (raw: string) => {
     setDiagonalDraft(raw);
@@ -611,7 +597,7 @@ const TopBar: React.FC<TopBarProps> = ({
                         projection. Anything above it is a deliberate exaggeration.
                       */}
                       <span>{onClosePanorama ? 'Look sensitivity' : 'Parallax'}</span>
-                      <span className="tabular-nums text-gray-300" title={onClosePanorama ? undefined : '1.00x is true to life'}>
+                      <span className="tabular-nums text-gray-300" title={onClosePanorama ? undefined : '1.00x adds no extra gain'}>
                         {sensitivityLabel}
                       </span>
                     </span>
@@ -680,9 +666,40 @@ const TopBar: React.FC<TopBarProps> = ({
                     ) : (
                       <p id={`${panelId}-diagonal-help`} className="viewer-camera-note">
                         {calibrated
-                          ? 'Look at the middle of the photo and choose Recentre.'
+                          ? 'Face the centre of the photo and choose Recentre.'
                           : 'Optional. Enter your display size for calibrated depth.'}
                       </p>
+                    )}
+                    {calibrated && tracker?.calibrateDistance && (
+                      <div className="viewer-distance">
+                        <label htmlFor={`${panelId}-distance`}>Eye to screen</label>
+                        <span className="flex flex-wrap items-center gap-2 mt-1">
+                          <input id={`${panelId}-distance`} type="number" inputMode="decimal"
+                            min={15} max={400} step="any" placeholder="60" value={distanceDraft}
+                            aria-label="Eye to screen distance in centimetres"
+                            aria-describedby={`${panelId}-distance-help`}
+                            aria-invalid={(!!distanceDraft && !validDistance) || undefined}
+                            className="w-20 rounded border px-2 py-1 tabular-nums"
+                            onChange={event => setDistanceDraft(event.target.value)} />
+                          <span>cm</span>
+                          <button type="button" className="postcard-secondary"
+                            disabled={status !== 'tracking' || !validDistance}
+                            onClick={() => {
+                              tracker.calibrateDistance?.(distanceCm / 100);
+                              setDistanceDraft('');
+                            }}>Set at 1×</button>
+                        </span>
+                        <p id={`${panelId}-distance-help`} className="viewer-camera-note" aria-live="polite">
+                          {distanceDraft && !validDistance ? 'Enter 15 to 400 cm.'
+                            : snapshot.measuredDistanceM
+                              ? `Set at ${Number((snapshot.measuredDistanceM * 100).toFixed(1))} cm for this camera session.`
+                              : 'Estimated. For a closer match, measure straight to the screen and hold still as you set it.'}
+                        </p>
+                        {snapshot.measuredDistanceM && (
+                          <button type="button" className="postcard-secondary" disabled={status !== 'tracking'}
+                            onClick={() => tracker.calibrateDistance?.(null)}>Use estimate at 1×</button>
+                        )}
+                      </div>
                     )}
                   </div>}
                 </details>

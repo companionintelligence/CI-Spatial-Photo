@@ -4,4 +4,6 @@
     <string name="title_activity_main">Photo Time Machine</string>
     <string name="package_name">com.companionintelligence.photo</string>
     <string name="custom_url_scheme">com.companionintelligence.photo</string>
+    <string name="renderer_unavailable">The viewer stopped twice. Close other apps to free memory, then try again.</string>
+    <string name="retry_viewer">Reopen Photo</string>
 </resources>

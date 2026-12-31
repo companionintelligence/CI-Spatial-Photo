@@ -265,19 +265,25 @@ describe('display calibration', () => {
     expect(screen.getByText('calibrated, 1.50x')).toBeInTheDocument();
   });
 
-  /*
-    The badge has three states because the projection has three, and conflating
-    the last two was a real defect: a measured display still gets its parallax
-    multiplied by `sensitivity` in `mapHeadPoseToEye`, and the slider ships at
-    1.5x. The badge used to read "calibrated 1:1" over a view moving half again
-    as far as the user's head — the one claim on screen that has to be true.
-  */
-  it('only claims 1:1 when the parallax slider is actually at 1.00x', () => {
+  it('shows unit gain without claiming exact optics', () => {
     renderBar({ isXREnabled: true, headPosition: noopTracker({ sensitivity: 1 }) });
     fireEvent.change(diagonalField(), { target: { value: '27' } });
+    expect(screen.getByText('calibrated, 1.00x')).toBeInTheDocument();
+    expect(screen.queryByText('calibrated 1:1')).toBeNull();
+  });
 
-    expect(screen.getByText('calibrated 1:1')).toBeInTheDocument();
-    expect(screen.queryByText(/calibrated, /)).toBeNull();
+  it('sets a valid measured distance only for a calibrated display', () => {
+    const tracker = { ...noopTracker(), calibrateDistance: jest.fn() };
+    renderBar({ isXREnabled: true, headPosition: tracker });
+    expect(screen.queryByLabelText(/eye to screen/i)).toBeNull();
+    fireEvent.change(diagonalField(), { target: { value: '6.3' } });
+    const field = screen.getByLabelText(/eye to screen/i);
+    fireEvent.change(field, { target: { value: '10' } });
+    expect(screen.getByText('Set at 1×')).toBeDisabled();
+    fireEvent.change(field, { target: { value: '32.5' } });
+    fireEvent.click(screen.getByText('Set at 1×'));
+    expect(tracker.calibrateDistance).toHaveBeenCalledWith(0.325);
+    expect(field).toHaveValue(null);
   });
 
   it('says calibrated-but-exaggerated when the slider is off 1.00x', () => {

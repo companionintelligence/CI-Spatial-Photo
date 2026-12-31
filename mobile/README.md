@@ -49,6 +49,16 @@ provisioning for `com.companionintelligence.photo`.
 
 ## Android
 
+On Android 8 and later, Photo recreates its activity once if the WebView renderer
+exits. Another exit within 30 seconds shows a native **Reopen Photo** action.
+Reopen the scene and enable Magic Window again. In-progress actions may need to
+be repeated. This recovery requires an updated Android app.
+
+On an isolated API 29+ emulator with a separate WebView renderer, run
+`./gradlew :app:connectedDebugAndroidTest` in `mobile/android` after syncing the
+viewer. The test deliberately terminates two successive renderers and checks
+automatic recovery and the manual retry.
+
 Android uses the same local build and Gradle release workflow below. **View in AR** opens Google
 Scene Viewer for HTTPS meshes it can fetch directly. The app itself can view memories from a
 plain HTTP server on the local network and meshes that require a server token.

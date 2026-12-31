@@ -184,3 +184,51 @@ it('tries CPU once on a live stream when GPU detection silently returns empty re
   unmount();
   expect(close).toHaveBeenCalledTimes(2);
 });
+
+it('releases an explicitly rear-facing fallback before starting detection', async () => {
+  const track = Object.assign(createStream(), { getSettings: () => ({ facingMode: 'environment' }) });
+  const { result } = renderHook(() => useHeadTracking(true));
+  await waitFor(() => expect(result.current.headTracking.getSnapshot().status).toBe('unavailable'));
+  expect(result.current.videoRef.current).toBeNull();
+  expect(track.stop).toHaveBeenCalledTimes(1);
+});
+
+it('corrects a wide lens at unit gain, then forgets the measurement on rotation', async () => {
+  createStream();
+  jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  const face = (midpoint: number) => ({
+    33: { x: midpoint - 0.05, y: 0.41, z: 0 },
+    263: { x: midpoint + 0.05, y: 0.41, z: 0 },
+  });
+  let points = face(0.43);
+  (FaceLandmarker.createFromOptions as jest.Mock).mockResolvedValue({
+    detectForVideo: () => ({ faceLandmarks: [points] }), close: mockClose,
+  });
+  let frame: FrameRequestCallback;
+  jest.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => { frame = callback; return 1; });
+  const { result } = renderHook(() => useHeadTracking(true));
+  const tracker = result.current.headTracking;
+  await waitFor(() => expect(tracker.getSnapshot().message).toBe('Waiting for camera video…'));
+  const video = result.current.videoRef.current!;
+  const tick = (width: number, height: number) => {
+    Object.defineProperties(video, {
+      readyState: { configurable: true, value: 4 },
+      videoWidth: { configurable: true, value: width }, videoHeight: { configurable: true, value: height },
+    });
+    video.currentTime += 1;
+    act(() => { frame(video.currentTime * 1000); });
+  };
+  tick(640, 480);
+  expect(tracker.pose.distanceMeters).toBeCloseTo(0.7794, 3);
+  act(() => tracker.calibrateDistance?.(0.45));
+  tick(640, 480);
+  expect(tracker.pose.distanceMeters).toBeCloseTo(0.45);
+  expect(tracker.pose).toMatchObject({ x: 0, y: 0, z: 1 });
+  expect(tracker.getSnapshot()).toMatchObject({ sensitivity: 1, measuredDistanceM: 0.45 });
+  points = face(0.62);
+  tick(480, 640);
+  expect(tracker.pose).toMatchObject({ x: 0, y: 0, z: 1 });
+  expect(tracker.pose.distanceMeters).toBeCloseTo(1.0392, 3);
+  expect(tracker.getSnapshot().measuredDistanceM).toBeNull();
+  expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
+});
