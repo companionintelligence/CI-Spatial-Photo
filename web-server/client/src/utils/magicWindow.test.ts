@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makeProjectionFromIntrinsics } from './cameraUtils';
 import {
   computeOffAxisFrustum,
   computeOffAxisFrustumFromCorners,
@@ -8,6 +9,7 @@ import {
   computeAngularScale,
   calibrationDistanceMeters,
   computeWindowGeometry,
+  computeWindowView,
   WindowGeometry,
   DEFAULT_VIEWING_DISTANCE_M,
   MIN_ANGULAR_SCALE,
@@ -1003,5 +1005,58 @@ describe('computeWindowGeometry survives a viewport that has no size yet', () =>
     );
     expect(g.halfWidth).toBeCloseTo(g.halfHeight * VIEW_ASPECT, 12);
     expect(g.windowDistance).toBeCloseTo(DEPTH_FRACTION * SUBJECT_DISTANCE, 12);
+  });
+});
+
+describe('off-axis projection on a measured viewport', () => {
+  it.each([
+    ['small phone', 5.4, 360, 780, 360, 606, 0.32],
+    ['landscape phone', 6.7, 932, 430, 816, 380, 0.34],
+    ['foldable', 7.6, 884, 1104, 804, 872, 0.41],
+    ['tablet portrait', 11, 834, 1194, 810, 960, 0.45],
+    ['tablet landscape', 13, 1366, 1024, 1270, 840, 0.52],
+    ['HiDPI laptop', 14, 1512, 982, 1180, 680, 0.60],
+    ['desktop with side panel', 27, 2560, 1440, 1560, 1100, 0.72],
+    ['ultrawide', 34, 3440, 1440, 3200, 1330, 0.85],
+    ['TV', 65, 3840, 2160, 3840, 2160, 2.4],
+  ] as const)('keeps framing and both axes correct on %s', (
+    _, diagonalInches, cssWidth, cssHeight, width, height, distance,
+  ) => {
+    const screenRect = measureCanvasRectMetres({
+      diagonalInches, screen: { cssWidth, cssHeight }, cssWidth: width, cssHeight: height,
+    })!;
+    const zoomed = new THREE.PerspectiveCamera(48, width / height, 0.01, 100);
+    zoomed.zoom = 1.2;
+    zoomed.updateProjectionMatrix();
+    const fitted = makeProjectionFromIntrinsics({
+      fx: height * 1.15, fy: height * 1.05, cx: width * 0.43, cy: height * 0.61,
+      width, height, near: 0.01, far: 100,
+    });
+    for (const baseProjection of [zoomed.projectionMatrix, fitted]) {
+      const input = {
+        baseProjection, screenRect, calibrationDistanceM: distance, subjectDistance: 3,
+        depthFraction: 0.55, sensitivity: 1, blend: 1, near: 0.01, far: 100,
+      };
+      const neutral = computeWindowView({ ...input, pose: { x: 0, y: 0, z: 1 } });
+      const base = new THREE.Vector3(0.22, -0.15, -3).applyMatrix4(baseProjection);
+      const rest = new THREE.Vector3(0.22, -0.15, -neutral.geometry.cameraDistance)
+        .applyMatrix4(makeOffAxisProjection(neutral.frustum));
+      expect(rest.x).toBeCloseTo(base.x, 7);
+      expect(rest.y).toBeCloseTo(base.y, 7);
+      const { frustum, geometry, eye } = computeWindowView({
+        ...input, pose: { x: 0.02 / distance, y: -0.01 / distance, z: 0.85 },
+      });
+      expect(eye.x / geometry.halfWidth).toBeCloseTo(0.02 / screenRect.halfWidthM, 7);
+      expect(eye.y / geometry.halfHeight).toBeCloseTo(-0.01 / screenRect.halfHeightM, 7);
+      for (const x of [-1, 1]) for (const y of [-1, 1]) {
+        const corner = new THREE.Vector3(
+          (x + baseProjection.elements[8]) * geometry.halfWidth - eye.x,
+          (y + baseProjection.elements[9]) * geometry.halfHeight - eye.y,
+          -eye.z,
+        ).applyMatrix4(makeOffAxisProjection(frustum));
+        expect(corner.x).toBeCloseTo(x, 7);
+        expect(corner.y).toBeCloseTo(y, 7);
+      }
+    }
   });
 });

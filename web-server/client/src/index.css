@@ -304,6 +304,9 @@
 .viewer-camera-panel input[type="number"] { border-color: #887867; border-radius: 6px; background: #161411; cursor: text; }
 .viewer-camera-panel .viewer-camera-note { display: flex; align-items: center; gap: 6px; color: var(--soft); font-size: .75rem; }
 .viewer-camera-note svg { flex: none; }
+.viewer-distance { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.viewer-distance .postcard-secondary { font-size: .8rem; padding-inline: 10px; min-height: 44px; }
+.viewer-camera-panel input[type="number"] { font-size: 1rem; }
 .viewer-diagonal .viewer-camera-note { margin: 7px 0 4px; }
 .viewer-camera-panel .viewer-diagonal input[aria-invalid="true"] { border-color: #ffab8c; }
 @media (max-height: 26rem), (max-width: 22rem) {

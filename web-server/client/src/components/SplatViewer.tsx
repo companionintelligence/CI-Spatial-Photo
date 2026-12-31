@@ -19,11 +19,9 @@ import {
 } from '../utils/cameraUtils';
 import {
   calibrationDistanceMeters,
-  computeOffAxisFrustum,
-  computeWindowGeometry,
+  computeWindowView,
   DEFAULT_VIEWING_DISTANCE_M,
   makeOffAxisProjection,
-  mapHeadPoseToEye,
 } from '../utils/magicWindow';
 import {
   getDisplayDiagonalInches,
@@ -187,31 +185,18 @@ const applyMagicWindow = (
   screenRect: MetricRect | null,
   calibrationDistanceM: number,
 ) => {
-  // Recomputed per frame rather than stored on the anchor so that a window
-  // resize — which changes `camera.aspect`, and `camera.fov` too on the
-  // intrinsics path — and a Recentre — which changes `calibrationDistanceM` —
-  // are both picked up without having to re-calibrate the user.
-  const [scaleX, , , , , scaleY, , , offsetX, offsetY] = baseProjection.elements;
-  const geometry = computeWindowGeometry({
+  const { geometry, eye, frustum } = computeWindowView({
+    baseProjection,
     subjectDistance: anchor.subjectDistance,
     depthFraction: WINDOW_DEPTH_FRACTION,
-    fovDeg: camera.fov,
-    aspect: scaleY / scaleX,
     screenRect,
     calibrationDistanceM,
-  });
-
-  const eye = mapHeadPoseToEye({
     pose: tracker.pose,
-    windowDistance: geometry.windowDistance,
     sensitivity: tracker.sensitivity,
     blend,
+    near: camera.near,
+    far: camera.far,
   });
-
-  // Match horizontal parallax to the physical canvas even when fx and fy differ.
-  if (screenRect) {
-    eye.x *= (geometry.halfWidth / geometry.halfHeight) * (screenRect.halfHeightM / screenRect.halfWidthM);
-  }
 
   camera.position
     .copy(anchor.axisTarget)
@@ -222,26 +207,7 @@ const applyMagicWindow = (
   camera.quaternion.copy(anchor.quaternion);
   camera.updateMatrixWorld(true);
 
-  makeOffAxisProjection(
-    computeOffAxisFrustum({
-      halfWidth: geometry.halfWidth,
-      halfHeight: geometry.halfHeight,
-      centerX: offsetX * geometry.halfWidth,
-      centerY: offsetY * geometry.halfHeight,
-      eye,
-      near: camera.near,
-      // Widened by the dolly factor, because the calibrated camera stands `A`
-      // times further from the subject and `A` reaches 4 on a laptop. Passed
-      // into the frustum instead of being written onto `camera.far`: nothing
-      // else reads `camera.far` in this configuration (Spark only forwards it
-      // to uniforms consumed by the splat-texture path, which is off), and
-      // mutating it would need a matching restore on every path that drops the
-      // anchor — including the asset loader, where a missed restore would
-      // multiply `far` by `A` again on every load.
-      far: camera.far * Math.max(geometry.angularScale, 1),
-    }),
-    camera.projectionMatrix,
-  );
+  makeOffAxisProjection(frustum, camera.projectionMatrix);
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 };
 

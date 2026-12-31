@@ -5,6 +5,7 @@ import {
   OUTER_EYE_CORNER_A,
   OUTER_EYE_CORNER_B,
   estimateHeadPose,
+  measuredHFovDeg,
 } from './headPose';
 
 /**
@@ -302,4 +303,45 @@ describe('estimateHeadPose degrades instead of breaking', () => {
     expect(Number.isFinite(degenerate.xMeters)).toBe(true);
     expect(Number.isFinite(degenerate.distanceMeters)).toBe(true);
   });
+});
+
+describe('camera field of view follows the video frame', () => {
+  it.each([
+    ['phone portrait', 9 / 16, 0.32], ['phone landscape', 16 / 9, 0.32],
+    ['tablet portrait', 3 / 4, 0.45], ['tablet landscape', 4 / 3, 0.45],
+    ['square crop', 1, 0.55], ['laptop', 16 / 10, 0.65], ['external webcam', 16 / 9, 0.95],
+  ] as const)('recovers the same motion on a %s', (_, aspect, distance) => {
+    const hFovDeg = 360 / Math.PI * Math.atan(Math.tan(Math.PI / 6) * Math.min(1, aspect));
+    const face = synthesizeFace({ aspect, hFovDeg, distance, xMeters: -0.03, yMeters: 0.02, roll: 0.28 });
+    const pose = estimateHeadPose(face, { aspect })!;
+    expect(pose.distanceMeters).toBeCloseTo(distance, 5);
+    expect(pose.xMeters).toBeCloseTo(-0.03, 5);
+    expect(pose.yMeters).toBeCloseTo(0.02, 5);
+  });
+
+  it('honours explicit horizontal optics for a portrait crop and rejects invalid optics', () => {
+    const aspect = 3 / 4;
+    const face = synthesizeFace({ distance: 0.52, aspect, hFovDeg: 78 });
+    expect(estimateHeadPose(face, { aspect, cameraHFovDeg: 78 })!.distanceMeters).toBeCloseTo(0.52, 5);
+    for (const cameraHFovDeg of [0, -1, NaN, 180, Infinity]) {
+      expect(estimateHeadPose(face, { aspect, cameraHFovDeg })).toBeNull();
+    }
+  });
+});
+
+it('recovers movement when a wide TV webcam would saturate the automatic estimate', () => {
+  const aspect = 16 / 9;
+  const options = { aspect, hFovDeg: 95 };
+  const neutral = synthesizeFace({ ...options, distance: 2.4, xMeters: 0.055 });
+  const auto = estimateHeadPose(neutral, { aspect })!;
+  expect(auto.distanceMeters).toBe(4);
+  const cameraHFovDeg = measuredHFovDeg(auto.span, 2.4);
+  expect(cameraHFovDeg).toBeCloseTo(95, 7);
+  const frame = synthesizeFace({ ...options, distance: 2.2, xMeters: 0.075, yMeters: -0.01 });
+  const moved = estimateHeadPose(frame, { aspect, cameraHFovDeg })!;
+  expect(moved.distanceMeters).toBeCloseTo(2.2, 7);
+  expect(moved.xMeters).toBeCloseTo(0.075, 7);
+  expect(moved.yMeters).toBeCloseTo(-0.01, 7);
+  const far = synthesizeFace({ ...options, distance: 6 });
+  expect(estimateHeadPose(far, { aspect, cameraHFovDeg })!.distanceMeters).toBe(4);
 });
