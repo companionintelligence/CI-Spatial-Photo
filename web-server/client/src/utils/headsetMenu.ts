@@ -28,20 +28,20 @@ export function placeDepthPhoto(
   group.updateMatrixWorld(true);
 }
 
-function headsetButton(label: string) {
+function headsetButton(label: string, name = label) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
-  canvas.height = 128;
+  canvas.height = 152;
   const context = canvas.getContext('2d');
   if (!context) return null;
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.6, 0.15),
+    new THREE.PlaneGeometry(0.6, 0.18),
     new THREE.MeshBasicMaterial({ map: texture, toneMapped: false, depthTest: false, transparent: true }),
   );
   mesh.renderOrder = 100;
-  mesh.name = label;
+  mesh.name = name;
   let highlighted: boolean | undefined;
   const highlight = (focused: boolean) => {
     if (focused === highlighted) return;
@@ -51,11 +51,11 @@ function headsetButton(label: string) {
     context.strokeStyle = '#ffe0b7';
     context.lineWidth = 6;
     context.strokeRect(4, 4, canvas.width - 8, canvas.height - 8);
-    context.font = '600 50px system-ui';
+    context.font = '700 62px system-ui';
     context.fillStyle = focused ? '#211c18' : '#fff5e8';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillText(label, 256, 64, 456);
+    context.fillText(label, canvas.width / 2, canvas.height / 2, 456);
     texture.needsUpdate = true;
   };
   highlight(false);
@@ -76,7 +76,7 @@ export function createHeadsetMenu(
 
   const menu = new THREE.Group();
   const recenter = headsetButton('Recenter');
-  const exit = headsetButton('Exit headset view');
+  const exit = headsetButton('Exit view', 'Exit headset view');
   if (recenter && exit) {
     recenter.mesh.position.x = -0.32;
     exit.mesh.position.x = 0.32;

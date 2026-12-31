@@ -67,7 +67,12 @@ function App() {
   const [tracking, setTracking] = useState(false);
   const [panoramaReady, setPanoramaReady] = useState(false);
   const [depthHeadsetAvailable, setDepthHeadsetAvailable] = useState(false);
-  const stopCamera = useCallback(() => setTracking(false), []);
+  const [depthReady, setDepthReady] = useState(false);
+  const [inRoom, setInRoom] = useState(false);
+  const roomChanged = useCallback((active: boolean) => {
+    setInRoom(active);
+    if (active) setTracking(false);
+  }, []);
   const [headsetSupported, setHeadsetSupported] = useState(false);
   const [startingHeadset, setStartingHeadset] = useState(false);
   const [headset, setHeadset] = useState<XrSessionHandle | null>(null);
@@ -104,10 +109,11 @@ function App() {
   const fileKey = demo ? demo.id : assetId && format ? `${assetId}:${format}:${grant?.hub || ''}:${grant?.key || ''}` : '';
   const activeFile = scene?.type === 'local' ? scene.file : fileEntry?.key === fileKey ? fileEntry.file : null;
   const activeUrl = fileEntry?.key === fileKey ? fileEntry.url : undefined;
-  const allowTracking = Boolean(!sceneError && !startingHeadset && !headset &&
-    (isPanorama ? panoramaReady : activeFile && !isMesh));
+  const allowTracking = Boolean(!sceneError && !inRoom && !startingHeadset && !headset &&
+    (isPanorama ? panoramaReady : activeFile && depthReady && !isMesh));
   const canEnterHeadset = isPanorama ? panoramaReady && headsetSupported : !isMesh && depthHeadsetAvailable;
   const head = useHeadTracking(tracking && allowTracking);
+  const camera = useSyncExternalStore(head.headTracking.subscribe, head.headTracking.getSnapshot);
   const viewerKey = scene?.type === 'local' ? scene.file.name : fileKey;
   const needsHub = scene?.type === 'asset' && !grant && !connected;
   const pendingTitle = needsHub ? 'Hub connection needed' : sceneError ? 'Scene unavailable' : 'Opening scene';
@@ -226,6 +232,8 @@ function App() {
     setTracking(false);
     setControlsHidden(false);
     setPanoramaReady(false);
+    setDepthReady(false);
+    setInRoom(false);
     setMeshMode(false);
     setStartingHeadset(false);
     setHeadset(null);
@@ -444,7 +452,10 @@ function App() {
   const canUseView = !isPanorama || panoramaReady;
   const backLabel = sections.find(({ id }) => id === section)?.label ?? 'Explore';
   const sceneType = asset ? sceneLabel(asset) : isPanorama ? '360° photo' : 'Scene';
-  const hint = isPanorama ? 'Drag to look around' : asset?.depth_camera && !isMesh ? 'Drag to lean' : 'Drag to rotate';
+  const headActive = tracking && allowTracking && camera.status === 'tracking';
+  const hint = headActive
+    ? isPanorama ? 'Lean or drag to look around' : 'Lean to change the view'
+    : isPanorama ? 'Drag to look around' : asset?.depth_camera && !isMesh ? 'Drag to lean' : 'Drag to rotate';
 
   return (
     <div className={`postcard-shell ${scene ? 'viewer-viewport postcard-immersive' : ''}`}
@@ -536,7 +547,7 @@ function App() {
             {!isPanorama && !isMesh && activeFile && <SplatViewer key={viewerKey} className="h-full w-full" file={activeFile}
               opening={savedCard?.opening} sceneControlsRef={controls} frontFacing={isFrontFacingPhoto(asset)}
               depthCamera={asset?.depth_camera}
-              onHeadsetAvailable={setDepthHeadsetAvailable} onRoomStart={stopCamera}
+              onHeadsetAvailable={setDepthHeadsetAvailable} onReady={setDepthReady} onRoomChange={roomChanged}
               hasArAlternative={canMesh} headPosition={tracking && allowTracking ? head.headPosition : null} />}
           </Suspense>
           {!activeFile && !sceneError && !needsHub
@@ -547,23 +558,23 @@ function App() {
             <p>{wrongHub ? 'Connect to ' + window.location.host + ' to reopen this memory.' : 'Connect to the Hub that holds this scene.'}</p><button className="postcard-secondary" onClick={() => setDialog('connect')}>Connect a Hub</button>
           </div>}
         </div>
-        <TopBar isXREnabled={tracking && allowTracking} setIsXREnabled={setTracking} showHeadTracking={allowTracking}
+        {!inRoom && !headset && <TopBar isXREnabled={tracking && allowTracking} setIsXREnabled={setTracking} showHeadTracking={allowTracking}
           showControls={false} showWorkspaceControls={false} setShowControls={() => {}}
           sceneControlsHidden={controlsHidden} onHideSceneControls={setControlsHidden}
           headPosition={head.headPosition} videoRef={head.videoRef} serverTarget={server}
-          onOpenPanorama={pickPanorama} onClosePanorama={isPanorama ? closeScene : undefined} />
-        {!controlsHidden && <button className="postcard-back postcard-secondary" onClick={closeScene}>
+          onOpenPanorama={pickPanorama} onClosePanorama={isPanorama ? closeScene : undefined} />}
+        {!inRoom && !headset && !controlsHidden && <button className="postcard-back postcard-secondary" onClick={closeScene}>
           <ArrowLeft size={17} aria-hidden="true" /> {backLabel}
         </button>}
         {headsetError && <div className="postcard-scene-state">
           <p role="alert">{headsetError}</p>
           <button className="postcard-secondary" onClick={() => setHeadsetError('')}><X size={16} aria-hidden="true" /> Dismiss</button>
         </div>}
-        <div className="postcard-scene-hud" hidden={controlsHidden}>
-          <div className="postcard-scene-info">
+        <div className="postcard-scene-hud" hidden={inRoom || (controlsHidden && !headset)}>
+          <div className="postcard-scene-info" hidden={Boolean(headset)}>
             <div className="postcard-scene-type">
               <span className="postcard-kicker">{sceneType}</span>
-              {activeFile && canUseView && <span>{hint}</span>}
+              {activeFile && (isMesh || allowTracking) && <span>{hint}</span>}
             </div>
             <div className="postcard-scene-name">
               <h1 ref={sceneHeading} tabIndex={-1}>{shareTitle}</h1>
@@ -622,9 +633,11 @@ function App() {
           {story && <p>{story}</p>}
           <p className="postcard-muted">{isPanorama
             ? 'Drag or use the arrow keys to look around. Press Home to reset the view.'
+            : headActive ? 'Lean to change the view. Turn off Magic Window to drag the photo.'
+            : asset?.depth_camera && !isMesh ? 'Drag to lean. Pinch or scroll to zoom.'
             : 'Drag to rotate. Pinch or scroll to zoom.'}</p>
           {allowTracking && <p className="postcard-muted">Magic Window uses your front camera to move the view as you lean. Camera video stays on this device.</p>}
-          {canEnterHeadset && <p className="postcard-muted">In headset view, select the photo to bring the controls in front of you.</p>}
+          {canEnterHeadset && <p className="postcard-muted">In headset view, select the photo to find Recenter and Exit view. Your headset tracks your movement.</p>}
           {demo && <a className="postcard-link" href={demo.creditUrl} target="_blank" rel="noreferrer">{demo.credit}</a>}
           {isMesh && canMesh && activeUrl && !grant && <a className="postcard-secondary" href={activeUrl} download={`${title}.glb`}>
             <Download size={17} aria-hidden="true" /> Download GLB

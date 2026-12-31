@@ -130,7 +130,7 @@ describe('TopBar', () => {
       expect(screen.getByRole('button', { name: 'Go fullscreen' })).toBeVisible();
       expect(request).not.toHaveBeenCalled();
 
-      fireEvent.click(screen.getByRole('button', { name: 'Keep windowed' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Close camera settings' }));
       expect(request).not.toHaveBeenCalled();
       expect(screen.queryByRole('button', { name: 'Go fullscreen' })).not.toBeInTheDocument();
     } finally {
@@ -158,6 +158,33 @@ describe('TopBar', () => {
     expect(screen.getByTestId('camera-preview')).toBeVisible();
   });
 
+  it('draws the mirrored preview on a fresh background and skips duplicate video frames', () => {
+    const context = {
+      fillRect: jest.fn(), drawImage: jest.fn(), save: jest.fn(), restore: jest.fn(),
+      translate: jest.fn(), scale: jest.fn(), beginPath: jest.fn(), stroke: jest.fn(),
+      arc: jest.fn(), moveTo: jest.fn(), lineTo: jest.fn(),
+    };
+    const video = { readyState: 3, HAVE_CURRENT_DATA: 2, currentTime: 1, videoWidth: 480, videoHeight: 640 };
+    const raf = jest.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+    const getContext = HTMLCanvasElement.prototype.getContext as jest.Mock;
+    getContext.mockReturnValueOnce(context);
+    try {
+      renderBar({ isXREnabled: true, headPosition: noopTracker(), videoRef: { current: video as HTMLVideoElement } });
+      expect(context.drawImage).toHaveBeenCalledWith(video, 35, 0, 90, 120);
+      expect(context.scale).toHaveBeenCalledWith(-1, 1);
+      const draw = raf.mock.calls[raf.mock.calls.length - 1][0];
+      draw(16);
+      expect(context.drawImage).toHaveBeenCalledTimes(1);
+      Object.assign(video, { currentTime: 2, videoWidth: 640, videoHeight: 480 });
+      draw(32);
+      expect(context.fillRect).toHaveBeenCalledTimes(2);
+      expect(context.fillRect).toHaveBeenLastCalledWith(0, 0, 160, 120);
+      expect(context.drawImage).toHaveBeenLastCalledWith(video, 0, 0, 160, 120);
+    } finally {
+      raf.mockRestore();
+    }
+  });
+
   it('names the failure instead of leaving a green button that does nothing', () => {
     renderBar({
       isXREnabled: true,
@@ -168,7 +195,8 @@ describe('TopBar', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Camera access was blocked.');
     // Recentring against a pose that does not exist would silently zero the
     // calibration, so it is unavailable until there is a face.
-    expect(screen.getByRole('button', { name: /recentre/i })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /recentre/i })).toBeNull();
+    expect(screen.getByText(/still drag/i)).toBeVisible();
   });
 
   it('wires recentre and the parallax slider to the tracker', () => {
@@ -330,4 +358,25 @@ describe('useHeadTracking, disabled', () => {
     render(<HookHarness enabled={false} />);
     expect(getUserMedia).not.toHaveBeenCalled();
   });
+});
+
+it('shows a named camera stop action even with the scene controls hidden', () => {
+  const stop = jest.fn();
+  renderBar({ isXREnabled: true, headPosition: noopTracker(), sceneControlsHidden: true, setIsXREnabled: stop });
+  const button = screen.getByRole('button', { name: 'Turn off Magic Window' });
+  expect(button).toHaveTextContent('Tracking');
+  fireEvent.click(button);
+  expect(stop).toHaveBeenCalledWith(false);
+  expect(screen.getByRole('button', { name: 'Expand viewer toolbar' })).toHaveFocus();
+});
+
+it('keeps tracking when the preview closes and describes the live state on the trigger', () => {
+  const stop = jest.fn();
+  renderBar({ isXREnabled: true, headPosition: noopTracker(), setIsXREnabled: stop });
+  fireEvent.click(screen.getByRole('button', { name: 'Close camera settings' }));
+  const trigger = screen.getByRole('button', { name: 'Magic Window head tracking' });
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAccessibleDescription('Tracking');
+  expect(screen.queryByTestId('camera-preview')).toBeNull();
+  expect(stop).not.toHaveBeenCalled();
 });

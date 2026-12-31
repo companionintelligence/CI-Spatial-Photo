@@ -529,16 +529,16 @@ const EngineDetail: React.FC<EngineDetailProps> = ({
   if (load.state === "error") {
     return (
       <div id="engine-detail" className={`${frame} text-amber-200`} role="alert">
-        <p className="line-clamp-3">Could not load the engine list — {load.message}</p>
+        <p className="line-clamp-3">Could not load the engine list. {load.message}</p>
         {/*
           Not a dead end: `POST /jobs` with no `engine` field still routes
           server-side, so the only thing actually lost here is the ability to
           pick. Saying so keeps the user from concluding the app is down.
         */}
-        <p className="mt-1 text-gray-300">Auto still works — the server picks for itself.</p>
+        <p className="mt-1 text-gray-300">With Auto, your Hub chooses an engine when it receives the photo.</p>
         <button
           onClick={onRetry}
-          className="mt-1 min-h-[24px] rounded bg-gray-700 px-2 py-0.5 text-gray-200 hover:bg-gray-600"
+          className="postcard-secondary mt-2"
         >
           Retry
         </button>

@@ -86,6 +86,22 @@ frames queried by the viewer with left and right views. It aims at both
 in-headset controls and requires the viewer to return to the entry button.
 IWER and Playwright stay in this test package.
 
+### Check Magic Window before entering the headset
+
+Build the viewer with [the face model bundled](UI-GUIDE.md#privacy-and-configuration).
+From `scripts/xr`, supply a local Y4M recording with one moving face.
+
+```sh
+npm test -- --build /path/to/build --scene /path/to/photo.ply --camera /path/to/moving-face.y4m
+```
+
+Chromium uses the recording as its camera input. The test denies the first request,
+grants camera access for **Retry camera**, then clicks **Recentre**. It requires a
+video-only stream and five distinct projection matrices from the rendered scene.
+It checks that entering stereo view ends the stream, both controller targets work
+and the camera stays off on exit. External requests and uploads fail this check.
+Keep recordings out of Git. Omit `--camera` for the standard WebXR-only check.
+
 ### Check recovery after a dropped connection
 
 Run these four cases from `scripts/xr` against each viewer build. Supply the

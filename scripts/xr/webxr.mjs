@@ -6,9 +6,10 @@ import { join, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import assert from 'node:assert/strict';
 
-const { values: { build, scene, aspect, distance, drop, twice } } = parseArgs({ options: {
+const { values: { build, scene, aspect, distance, drop, twice, camera } } = parseArgs({ options: {
   build: { type: 'string', default: resolve(import.meta.dirname, '../../web-server/client/build') },
   scene: { type: 'string' },
+  camera: { type: 'string' },
   distance: { type: 'string', default: '3' },
   aspect: { type: 'string', default: '1.7777777778' },
   drop: { type: 'string' },
@@ -23,6 +24,12 @@ if (!scene?.toLowerCase().endsWith('.ply') || !statSync(scene).isFile()) {
 const root = resolve(build);
 const index = join(root, 'index.html');
 assert(statSync(index).isFile(), 'Build the Photo viewer first');
+if (camera !== undefined) {
+  assert(camera.toLowerCase().endsWith('.y4m') && statSync(camera).isFile(),
+    'Use --camera with a local .y4m recording of a moving face');
+  assert(statSync(join(root, 'static/mediapipe/face_landmarker.task'), { throwIfNoEntry: false })?.isFile(),
+    'The camera check requires a viewer built with REACT_APP_BUNDLE_FACE_LANDMARKER=1');
+}
 const origin = 'https://photo.test';
 // PLY carries the points. Photo supplies depth_camera separately in the asset response.
 assert(+distance > 0.05 && +distance < 100 && +aspect > 0 && +aspect < 100, 'Invalid depth camera');
@@ -40,6 +47,7 @@ const view = '/view/' + asset.asset_id;
 const browser = await chromium.launch({
   ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chromium' }),
   args: ['--enable-webgl', '--enable-gpu',
+    ...(camera ? ['--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=' + resolve(camera)] : []),
     ...(process.platform === 'linux' ? ['--use-gl=angle', '--use-angle=gl'] : [])],
 });
 try {
@@ -50,6 +58,9 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
+    if (camera && (url.origin !== origin || route.request().method() !== 'GET')) {
+      errors.push('Unexpected external request or upload during the camera check');
+    }
     if (url.origin === origin && url.pathname === '/api/v1/jobs' && route.request().method() === 'POST') {
       errors.push('Opening an existing scene tried to submit a job');
     }
@@ -96,6 +107,28 @@ try {
     };
   }
   await page.addInitScript({ content: iwer + '\n;(' + install.toString() + ')();' });
+  if (camera) {
+    await page.context().grantPermissions([], { origin });
+    await page.addInitScript(() => {
+      // Measure the rendered photo separately from the detector's own GL context.
+      const gl = WebGL2RenderingContext.prototype;
+      const locations = new WeakSet();
+      const lookup = gl.getUniformLocation;
+      const write = gl.uniformMatrix4fv;
+      gl.getUniformLocation = function (program, name) {
+        const location = lookup.call(this, program, name);
+        if (location && name === 'projectionMatrix') locations.add(location);
+        return location;
+      };
+      gl.uniformMatrix4fv = function (location, ...args) {
+        const samples = window.cameraProjections;
+        if (samples && samples.size < 5 && locations.has(location) && this.canvas.isConnected) {
+          samples.add(Array.from(args[1]).slice(0, 16).map(n => n.toFixed(6)).join(','));
+        }
+        return write.call(this, location, ...args);
+      };
+    });
+  }
   await page.goto(origin + view);
   const beforeManualRetry = drop === 'file' ? ['metadata', 'file', 'file'] : ['metadata', 'metadata'];
   if (twice) {
@@ -106,10 +139,31 @@ try {
   }
   await page.locator('[data-splat-status=ready]').waitFor({ state: 'attached', timeout: 60000 });
   console.log('Scene loaded');
+  const tracking = page.getByRole('button', { name: 'Magic Window head tracking', exact: true });
+  if (camera) {
+    await tracking.click();
+    const retry = page.getByRole('button', { name: 'Retry camera', exact: true });
+    await retry.waitFor();
+    await page.context().grantPermissions(['camera'], { origin });
+    await retry.click();
+    await page.getByRole('button', { name: 'Recentre', exact: true }).click({ timeout: 45000 });
+    await page.evaluate(() => {
+      const stream = document.querySelector('.viewer-camera-source').srcObject;
+      if (stream.getAudioTracks().length) throw new Error('Unexpected microphone access');
+      window.cameraTrack = stream.getVideoTracks()[0];
+      window.cameraProjections = new Set();
+    });
+    await page.waitForFunction(() => window.cameraProjections.size >= 5);
+    console.log('Camera retry and changing photo projection verified');
+  }
   const enter = page.getByRole('button', { name: 'Enter headset view', exact: true });
   await enter.click();
   await page.getByRole('button', { name: 'Exit headset view', exact: true }).waitFor();
   await page.waitForFunction(() => window.measured.frames >= 10, undefined, { polling: 100, timeout: 60000 });
+  if (camera) {
+    await page.waitForFunction(() => window.cameraTrack.readyState === 'ended');
+    assert.equal(await tracking.count(), 0);
+  }
   console.log('Stereo running');
   await page.evaluate(() => {
     const device = window.testHeadset;
@@ -134,6 +188,12 @@ try {
   }
   await page.waitForFunction(() => !window.testHeadset.activeSession);
   await enter.waitFor();
+  if (camera) {
+    await tracking.waitFor();
+    assert.equal(await tracking.getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.locator('.viewer-camera-source').count(), 0);
+    console.log('Camera released on entry and stayed off on exit');
+  }
   const stats = await page.evaluate(() => window.measured);
   assert.equal(stats.selects, 2);
   assert.deepEqual(errors, []);

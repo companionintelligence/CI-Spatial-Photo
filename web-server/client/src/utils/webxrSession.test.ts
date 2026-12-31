@@ -313,7 +313,7 @@ describe('detectXrCapabilities', () => {
     // as a bug in the app; the head-tracked window genuinely works on an iPhone,
     // because getUserMedia and MediaPipe are both available there.
     expect(caps.ar.message).toMatch(/head-tracked window/i);
-    expect(caps.ar.message).toMatch(/\bXR\b/);
+    expect(caps.ar.message).toMatch(/Magic Window/);
   });
 
   it('gives an iPad-as-Mac the iOS explanation, not the generic one', async () => {

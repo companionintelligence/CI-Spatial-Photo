@@ -103,7 +103,7 @@ it('recalls the controls without moving the photo, recenters on request, and exi
 
   pointAt('Recenter');
   draw(3, frame);
-  expect(fillText).toHaveBeenLastCalledWith('Recenter', 256, 64, 456);
+  expect(fillText).toHaveBeenLastCalledWith('Recenter', 256, 76, 456);
   select();
   draw(4, frame);
   expect(sky.rotation.y).toBeCloseTo(Math.PI / 2 - 0.4);

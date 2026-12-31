@@ -147,7 +147,7 @@ deliberately *not* a base dependency: without the extra the two depth engines si
 1. Open the viewer, drop in an image, a set of images, or a video.
 2. The server classifies the input, routes it to an engine, and runs the job.
 3. When it finishes, the asset loads in the viewer and you get a **share link**
-   (`/view/:assetId`). Enable XR for the head‑tracked portal.
+   (`/view/:assetId`). Choose **Magic Window** for front-camera head tracking.
 
 ### From an agent (MCP)
 Point your Companion agent at `http://<host>:8000/mcp`. Tools:
