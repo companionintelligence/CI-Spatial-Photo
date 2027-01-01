@@ -49,8 +49,9 @@ export CLOUDFLARE_ACCOUNT_ID=...
 export CLOUDFLARE_API_TOKEN=...   # Workers Scripts:Edit + Workers Routes:Edit
 ```
 
-For the GitHub workflow, the same two values go in repository secrets as
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+For Actions, restrict both the `staging` and `production` environments to the `main`
+branch. Set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` separately in each
+environment. Keep them out of repository secrets and the build job.
 
 ### 2. DNS
 
@@ -110,7 +111,21 @@ gh workflow run deploy-cloudflare.yml --repo companionintelligence/CI-Spatial-Ph
   --ref main -f environment=production -f deploy=true
 ```
 
-Without `-f deploy=true` the run is a dry run: it builds the viewer, checks the links and bundles
+Read-only verification takes precedence over the publish options. It checks access to the
+selected Worker's current deployment. Production also checks the public page and viewer
+revision. No upload, build or checkout runs in this mode.
+
+```bash
+# The default target is staging.
+gh workflow run deploy-cloudflare.yml --ref main -f verify_only=true
+gh workflow run deploy-cloudflare.yml --ref main -f verify_only=true -f environment=production
+```
+
+A regular build attaches 320, 390 and 1440 px screenshots and checks keyboard access to
+Connect Hub. The publish job downloads that run's verified artifact, checks the main
+revision again and verifies the public version after a production release.
+
+The default run is a dry run: it builds the viewer, checks the links and bundles
 the Worker with `wrangler deploy --dry-run`, and publishes nothing.
 
 Actions triggers in this repo are gated (`docs/CI.md`), so nothing deploys on push — the

@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  ArrowLeft, ArrowRight, Bookmark, Box, Clock3, Compass, Download, GalleryHorizontalEnd, Glasses,
-  Globe, Image, Info, Plus, RotateCcw, Share2, Smartphone, X,
+  ArrowLeft, ArrowRight, Bookmark, Box, CircleCheck, Clock3, Compass, Download, GalleryHorizontalEnd, Glasses,
+  Globe, Image, Info, Plus, RotateCcw, Server, Share2, Smartphone, X,
 } from 'lucide-react';
 import TopBar from './components/TopBar';
 import CreatePanel from './components/CreatePanel';
@@ -481,8 +481,8 @@ function App() {
               </button>
             ))}
           </nav>
-          <button className="postcard-hub-button" onClick={() => setDialog('connect')}>
-            <span className={connected ? 'is-connected' : ''} aria-hidden="true" />
+          <button className="postcard-hub-button" aria-haspopup="dialog" onClick={() => setDialog('connect')}>
+            {connected ? <CircleCheck size={16} aria-hidden="true" /> : <Server size={16} aria-hidden="true" />}
             {connected ? 'Hub connected' : 'Connect Hub'}
           </button>
         </header>

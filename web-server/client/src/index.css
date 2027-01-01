@@ -112,6 +112,8 @@
   --soft: #c6baaa;
   --line: #4f4941;
   --sun: #f1bb84;
+  --ci-icon-size: 1rem;
+  --ci-icon-gap: 0.5rem;
   --gutter: clamp(18px, 5vw, 84px);
   --page-left: max(var(--gutter), env(safe-area-inset-left, 0px));
   --page-right: max(var(--gutter), env(safe-area-inset-right, 0px));
@@ -139,7 +141,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--ci-icon-gap);
   min-height: 44px;
   font: inherit;
   font-size: .84rem;
@@ -152,9 +154,16 @@
 .postcard-nav button { color: var(--soft); padding: 0 9px; border-bottom: 2px solid transparent; white-space: nowrap; }
 .postcard-nav button:hover, .postcard-hub-button:hover { color: var(--sun); }
 .postcard-nav [aria-current="page"] { color: var(--paper); border-color: var(--sun); }
-.postcard-hub-button { justify-self: end; color: var(--soft); white-space: nowrap; }
-.postcard-hub-button > span { width: 8px; height: 8px; border: 1px solid #bc926c; border-radius: 50%; }
-.postcard-hub-button .is-connected { background: #a9c596; border-color: #a9c596; }
+.postcard-hub-button {
+  justify-self: end;
+  color: var(--paper);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding-inline: .75rem;
+  white-space: nowrap;
+}
+.postcard-hub-button svg { width: var(--ci-icon-size); height: var(--ci-icon-size); color: var(--sun); }
 .postcard-feature {
   position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center;
   min-height: clamp(400px, 62svh, 760px);
@@ -437,7 +446,7 @@
   .postcard-nav button svg { display: block; width: 15px; }
   .postcard-brand { font-size: .88rem; gap: 6px; }
   .postcard-brand-mark { width: 31px; height: 31px; }
-  .postcard-hub-button { font-size: .76rem; grid-column: 2; grid-row: 1; gap: 5px; }
+  .postcard-hub-button { padding-inline: .5rem; font-size: .76rem; grid-column: 2; grid-row: 1; gap: 5px; }
   .postcard-feature { min-height: clamp(360px, 56svh, 530px); align-items: flex-end; padding-block: 84px 32px; }
   .postcard-feature h2 { font-size: clamp(2.85rem, 13vw, 3.65rem); }
   .postcard-feature p { margin-block: .8rem 1rem; }
@@ -476,8 +485,6 @@
   .viewer-tracking > svg { display: none; }
   .postcard-immersive .postcard-back { max-width: 6.5rem; padding-inline: 7px; white-space: normal; }
   .postcard-back svg { flex-shrink: 0; }
-}
-@media (max-width: 22rem) {
   .postcard-brand { font-size: .81rem; }
   .postcard-brand-mark { display: none; }
   .postcard-feature .postcard-row-actions button { font-size: .76rem; padding-inline: 8px; gap: 4px; }
