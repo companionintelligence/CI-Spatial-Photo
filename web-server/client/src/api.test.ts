@@ -267,6 +267,33 @@ describe('opening a scene after a network change', () => {
     expect(calls.every(call => headersOf(call).Authorization === 'Bearer current')).toBe(true);
   });
 
+  it('recovers Activity and job polling without resubmitting the job', async () => {
+    const done = { job_id: 'j1', status: 'done', asset_id: 'a1' };
+    const controller = new AbortController();
+    respond = url => {
+      if (calls.length % 2) throw dropped;
+      return ok(url.endsWith('/j1') ? done : { jobs: [done] });
+    };
+    await expect(api.listJobs(controller.signal)).resolves.toEqual({ jobs: [done] });
+    await expect(waitForJob('j1')).resolves.toEqual(done);
+    expect(calls.map(call => [call.init.method || 'GET', call.url])).toEqual([
+      ['GET', '/api/v1/jobs'], ['GET', '/api/v1/jobs'],
+      ['GET', '/api/v1/jobs/j1'], ['GET', '/api/v1/jobs/j1'],
+    ]);
+    expect(calls[1].init.signal).toBe(controller.signal);
+  });
+
+  it('leaves a repeated drop to Refresh and respects cancellation and sign-in errors', async () => {
+    await expect(api.listJobs()).rejects.toBe(dropped);
+    expect(calls).toHaveLength(2);
+    const controller = new AbortController();
+    respond = () => { controller.abort(); throw dropped; };
+    await expect(api.listJobs(controller.signal)).rejects.toBe(dropped);
+    respond = () => failure(401, 'Unauthorized');
+    await expect(api.getJob('j1')).rejects.toThrow('Unauthorized');
+    expect(calls).toHaveLength(4);
+  });
+
   it('leaves a persistent failure to the manual retry button', async () => {
     await expect(api.getAsset('a1')).rejects.toBe(dropped);
     expect(calls).toHaveLength(2);
