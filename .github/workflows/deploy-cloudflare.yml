@@ -9,7 +9,7 @@ name: Deploy (Cloudflare)
 #   gh workflow run deploy-cloudflare.yml --repo companionintelligence/CI-Spatial-Photo \
 #     --ref main -f environment=production -f deploy=true
 #
-# A run is a dry run unless it is dispatched with deploy=true: it builds the viewer, checks the
+# A default run is a dry run: it builds the viewer, checks the
 # links and bundles the Worker with `wrangler deploy --dry-run`, reads no Cloudflare secret and
 # publishes nothing.
 #
@@ -17,6 +17,10 @@ name: Deploy (Cloudflare)
 on:
   workflow_dispatch:
     inputs:
+      verify_only:
+        description: Check selected credentials and current deployment only (overrides publish options)
+        type: boolean
+        default: false
       environment:
         description: "Which Worker to publish"
         type: choice
@@ -45,53 +49,62 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Build the viewer and deploy the Worker
+  verify:
+    name: Check access and current deployment (read only)
+    if: github.ref == 'refs/heads/main' && inputs.verify_only
+    environment:
+      name: ${{ inputs.environment }}
+      deployment: false
     runs-on: ubuntu-latest
-    # Dry runs get their own environment, so they never see a deployment's secrets.
-    environment: ${{ inputs.deploy && inputs.environment || 'dry-run' }}
+    permissions: {}
     steps:
-      - uses: actions/checkout@v7
-
-      # Before anything expensive. Checkout is seconds; what this saves is the two
-      # minutes of npm install and CRA build that the first real deploy attempt spent
-      # before failing inside wrangler with "it's necessary to set a
-      # CLOUDFLARE_API_TOKEN environment variable" — true, but it does not say *why* the
-      # secret was empty, which is the only thing the operator needs to know.
-      #
-      # After checkout, not before, because the diagnosis below is a file in the repo.
-      #
-      # Presence only. The values are never echoed, and `-n` on a masked secret does not
-      # reveal it.
-      - name: Check the deploy credentials reached this job
-        if: inputs.deploy
+      - name: Read the active deployment without checking out or publishing code
         env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          # Consumed only by .github/scripts/diagnose-missing-secret.py, and only when
-          # something is missing. Keys only; values are never read.
-          VISIBLE_SECRETS: ${{ toJSON(secrets) }}
-          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          TARGET: ${{ inputs.environment }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          set -u
-          missing=0
-          # Presence only — the values are never echoed.
-          if [ -n "$CF_TOKEN" ]; then echo "CLOUDFLARE_API_TOKEN: present"; else echo "CLOUDFLARE_API_TOKEN: MISSING"; missing=1; fi
-          if [ -n "$CF_ACCOUNT" ]; then echo "CLOUDFLARE_ACCOUNT_ID: present"; else echo "CLOUDFLARE_ACCOUNT_ID: MISSING"; missing=1; fi
-          if [ "$missing" = "1" ]; then
-            echo
-            python3 .github/scripts/diagnose-missing-secret.py || true
-            echo
-            echo "Where they must live: Settings -> Secrets and variables -> ACTIONS -> Secrets tab,"
-            echo "on THIS repository (companionintelligence/CI-Spatial-Photo, renamed from CI-Photo-Time-Machine)."
-            echo "  * The Dependabot and Codespaces tabs on that page are separate stores; Actions cannot read them."
-            echo "  * The Variables tab is also separate - those are vars.X, not secrets.X."
-            echo "  * Environment secrets only reach the environment the job declares, which here is '$DEPLOY_ENVIRONMENT'."
-            echo "::error::A Cloudflare credential did not reach this job - see the lines above."
-            exit 1
-          fi
+          set -euo pipefail
+          : "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare API token}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
+          case "$TARGET" in
+            production|staging) ;;
+            *) exit 1 ;;
+          esac
+          curl -fsS --max-time 20 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/ci-spatial-photo-$TARGET/deployments" |
+            jq -er 'select(.success == true) | .result.deployments[0].id | select(test("^[a-f0-9-]{32,36}$"))' > deployment-id
+          echo "Verified read access to ci-spatial-photo-$TARGET, deployment $(cat deployment-id). Nothing was published." >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/setup-node@v7
+      - name: Check the public page
+        if: inputs.environment == 'production'
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 20 https://photo.ci.computer/ -o home.html
+          grep -Fq 'photo.ci.computer' home.html
+          curl -fsS --max-time 20 https://photo.ci.computer/version.txt -o revision
+          grep -Eq '^[0-9a-f]{40}(-dirty)?$' revision
+          echo "Current production viewer: $(cat revision)" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    if: ${{ !inputs.verify_only }}
+    name: Build and check the viewer and Worker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require main for publication
+        if: ${{ inputs.deploy && github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::Dispatch from main to publish the viewer."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Confirm the checked out revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -105,7 +118,7 @@ jobs:
         working-directory: web-server/client
         run: npm run build
         env:
-          # Intentionally absent. Setting it — to anything, including empty — would bake a
+          # REACT_APP_API_BASE is intentionally absent. Setting it — to anything, including empty — would bake a
           # server address into a bundle that is meant to ship without one and ask. See
           # web-server/client/src/utils/apiTarget.ts.
           CI: "false" # CRA treats warnings as errors when CI=true; warnings are lint noise here
@@ -115,6 +128,24 @@ jobs:
           # web-server/client/scripts/postbuild.mjs does the injecting, idempotently.
           GA_MEASUREMENT_ID: ${{ vars.GA_MEASUREMENT_ID }}
 
+      - name: Check keyboard access and phone and desktop layouts
+        id: ui
+        working-directory: .
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/ui-tools" --ignore-scripts --no-audit --no-fund playwright-core@1.65.2
+          export NODE_PATH="$RUNNER_TEMP/ui-tools/node_modules"
+          export CHROME_PATH="$(command -v google-chrome)"
+          node .github/scripts/check-ui.cjs web-server/client/build "$RUNNER_TEMP/ui-screenshots"
+
+      - name: Attach responsive screenshots
+        if: ${{ !cancelled() && steps.ui.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-screenshots
+          path: ${{ runner.temp }}/ui-screenshots
+          retention-days: 7
+
       # Before publishing, so a dead link blocks the deploy instead of shipping. The build's
       # own checks prove the links are present and agree with each other; only asking the
       # destinations can say one is a 404 (docs.ci.computer/docs was, and every other gate
@@ -123,62 +154,126 @@ jobs:
         working-directory: web-server/client
         run: npm run check:links
 
-      # A dry run bundles what a deploy would upload, with the repo's own wrangler
-      # (package.json), without contacting Cloudflare.
-      - name: Bundle the Worker without deploying
-        id: dryrun
-        if: ${{ !inputs.deploy }}
+      - name: Check Worker behavior and validate the deployment bundle
         env:
           DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
           ORIGIN_API_BASE: ${{ inputs.origin_api_base }}
           WRANGLER_SEND_METRICS: "false"
         run: |
           set -euo pipefail
-          npm ci --no-audit --no-fund
-          # `--env ""` is the top-level config, the production Worker.
+          node --test worker/index.test.mjs
+          test -s web-server/client/build/.well-known/assetlinks.json
+          if [[ -n "$(find web-server/client/build -type l -o -name '.*' ! -path web-server/client/build/.well-known)" ]]; then
+            echo "::error::Unexpected hidden files or symlinks in the viewer."
+            exit 1
+          fi
+          if [[ -n "$ORIGIN_API_BASE" ]]; then
+            node -e 'const url = new URL(process.env.ORIGIN_API_BASE);
+              if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) process.exit(1)'
+          fi
+          npm ci --ignore-scripts --no-audit --no-fund
           target=""
-          if [ "$DEPLOY_ENVIRONMENT" = staging ]; then target=staging; fi
+          if [[ "$DEPLOY_ENVIRONMENT" == staging ]]; then target=staging; fi
           args=(deploy --dry-run --outdir "$RUNNER_TEMP/worker" --env "$target")
-          if [ -n "$ORIGIN_API_BASE" ]; then args+=(--var "ORIGIN_API_BASE:$ORIGIN_API_BASE"); fi
-          npx --no-install wrangler "${args[@]}"
+          if [[ -n "$ORIGIN_API_BASE" ]]; then args+=(--var "ORIGIN_API_BASE:$ORIGIN_API_BASE"); fi
+          ./node_modules/.bin/wrangler "${args[@]}"
+
+      - name: Save the verified viewer and Worker
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: photo-site
+          include-hidden-files: true # Android app links in the checked .well-known directory.
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            web-server/client/build
+            worker/index.js
+            worker/package.json
+            wrangler.toml
+            package.json
+            package-lock.json
+
+      - name: Summarize dry run
+        if: ${{ !inputs.deploy }}
+        run: echo "Dry run passed. Nothing was published." >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Publish the verified viewer and Worker
+    if: inputs.deploy && !inputs.verify_only && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read # Resolve main immediately before publishing.
+    steps:
+      - name: Require both Cloudflare credentials
+        env:
+          CONFIGURED: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: |
+          if [[ "$CONFIGURED" != true ]]; then
+            echo "::error::Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the selected GitHub environment."
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: photo-site
+          digest-mismatch: error
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install the same locked Wrangler version as the dry run
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Reject a superseded main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
 
       - name: Deploy
-        id: deploy
-        if: inputs.deploy
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          # Keep in step with the devDependency in package.json, so a deploy from CI and
-          # one from a laptop are the same deploy.
-          #
-          # Not cosmetic: the action defaults to wrangler 3.90, which does not know
-          # `run_worker_first` and said so — "Unexpected fields found in assets field" —
-          # then carried on. A config field being silently dropped means the deployed
-          # Worker would not be the one this repo tested: the API prefixes would be
-          # answered from the asset store instead of by worker/index.js.
-          wranglerVersion: "4.142.0"
-          # `--env ""` targets the top-level config (the one that owns photo.ci.computer).
-          #
-          # `--tag` and `--message` put the commit on the deployment itself, so "which
-          # commit is live?" is answered by `wrangler deployments list` as well as by
-          # /version.txt in the bundle. The live bundle once differed from a clean build of
-          # main by a few bytes and nothing said which tree it came from.
-          command: >-
-            deploy
-            --env ${{ inputs.environment == 'production' && '""' || 'staging' }}
-            --tag ${{ github.sha }}
-            --message ${{ github.sha }}
-            ${{ inputs.origin_api_base != '' && format('--var ORIGIN_API_BASE:{0}', inputs.origin_api_base) || '' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          ORIGIN_API_BASE: ${{ inputs.origin_api_base }}
+        run: |
+          set -euo pipefail
+          test -s web-server/client/build/.well-known/assetlinks.json
+          test "$(cat web-server/client/build/version.txt)" = "$GITHUB_SHA"
+          # Wrangler uses the top-level configuration for production.
+          case "$DEPLOY_ENVIRONMENT" in
+            production) target="" ;;
+            staging) target=staging ;;
+            *) exit 1 ;;
+          esac
+          args=(deploy --env "$target" --tag "$GITHUB_SHA" --message "$GITHUB_SHA")
+          if [[ -n "$ORIGIN_API_BASE" ]]; then args+=(--var "ORIGIN_API_BASE:$ORIGIN_API_BASE"); fi
+          ./node_modules/.bin/wrangler "${args[@]}"
 
       - name: Smoke test
         if: inputs.deploy && inputs.environment == 'production'
         run: |
           set -euo pipefail
           echo "Waiting for the new version to be live..."
-          sleep 10
+          for attempt in {1..6}; do
+            if curl -fsS --max-time 20 "https://photo.ci.computer/version.txt?release=$GITHUB_SHA" -o revision &&
+              grep -Fxq "$GITHUB_SHA" revision; then
+              break
+            fi
+            if [[ "$attempt" == 6 ]]; then
+              echo "::error::The production viewer did not update to $GITHUB_SHA."
+              exit 1
+            fi
+            sleep 10
+          done
           expect() { # path, status
-            code=$(curl -sS -o /dev/null -w '%{http_code}' "https://photo.ci.computer$1")
+            code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "https://photo.ci.computer$1")
             echo "GET $1 -> $code (want $2)"
             [ "$code" = "$2" ] || { echo "::error::photo.ci.computer$1 returned $code, wanted $2"; exit 1; }
           }
@@ -197,21 +292,3 @@ jobs:
           expect /definitely-missing 404
           expect /sitemap.xml 200
           expect /robots.txt 200
-          # What is live must be what was just built.
-          live=$(curl -sS "https://photo.ci.computer/version.txt" | tr -d '[:space:]')
-          echo "version.txt -> $live (want ${GITHUB_SHA})"
-          [ "$live" = "${GITHUB_SHA}" ] || { echo "::error::version.txt is $live, not ${GITHUB_SHA}"; exit 1; }
-
-      - name: Summarize
-        if: always()
-        env:
-          DEPLOY: ${{ inputs.deploy }}
-          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
-          BUNDLED: ${{ steps.dryrun.outcome }}
-          DEPLOYED: ${{ steps.deploy.outcome }}
-        run: |
-          if [ "$DEPLOY" = true ]; then
-            echo "- Deploy to $DEPLOY_ENVIRONMENT: ${DEPLOYED:-skipped}." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "- Dry run for $DEPLOY_ENVIRONMENT, bundle: ${BUNDLED:-skipped}. Nothing was deployed." >> "$GITHUB_STEP_SUMMARY"
-          fi
