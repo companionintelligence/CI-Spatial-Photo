@@ -21,9 +21,11 @@ the selected server without requesting another code.
 
 The Android test driver can use `openApprovalPage(page, issuer, address)` from
 `scripts/approval-navigation.mjs` for a separate Playwright approval browser.
-It retries a navigation only when Chromium replaces its certificate verifier
-before the page commits. Wait for the form before submitting it once. The APK
-cannot control certificate verification in another browser.
+It retries the initial page request up to twice when the network changes or
+Chromium replaces its certificate verifier before the page commits. Both
+cases share the same retry limit. Certificate errors stop the test. Wait for
+the form before submitting it once. The APK cannot control certificate
+verification in another browser.
 
 **Sign in with CI Portal** still starts hosted discovery. A session-only web launcher,
 an unauthenticated server and a public scene link cannot accept a private device grant.
