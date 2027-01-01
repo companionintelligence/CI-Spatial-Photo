@@ -36,6 +36,10 @@ import { act, fireEvent, queryHelpers, render, screen, waitFor } from '@testing-
   stubs. Only the one class that needs a GPU is faked.
 */
 const mockResizeDuringXR = jest.fn();
+const mockDraw = jest.fn();
+const mockFence = jest.fn(() => ({}));
+const mockWait = jest.fn(() => 1);
+const mockDelete = jest.fn();
 let mockOrbit: { enabled: boolean };
 let mockFrame: () => void;
 jest.mock('three', () => {
@@ -47,6 +51,12 @@ jest.mock('three', () => {
     // allow-list. The factory is lazy, so jsdom is long since installed.
     domElement = global.document.createElement('canvas');
     outputColorSpace = '';
+    getContext() {
+      return {
+        fenceSync: mockFence, clientWaitSync: mockWait, deleteSync: mockDelete,
+        SYNC_GPU_COMMANDS_COMPLETE: 2, TIMEOUT_EXPIRED: 0,
+      };
+    }
 
     constructor() {
       /*
@@ -93,7 +103,7 @@ jest.mock('three', () => {
       this.animationLoop = cb;
       if (typeof cb === 'function') mockFrame = cb as () => void;
     }
-    render() {}
+    render() { mockDraw(); }
     dispose() {}
   }
 
@@ -147,14 +157,16 @@ const mockMakeMesh = () => {
   const { Box3, Object3D, Vector3 } = jest.requireActual('three');
   const mesh: any = new Object3D();
   mesh.packedSplats = { numSplats: 1234 };
+  mesh.dispose = jest.fn();
   mesh.getBoundingBox = () => new Box3(new Vector3(-1, -0.5, 0), new Vector3(1, 0.5, 0));
   return mesh;
 };
 
+const mockLoadMesh = jest.fn(async () => mockMakeMesh());
 jest.mock('../formats/index.js', () => ({
   getFormatHandler: () => ({
     loadMetadata: async () => null,
-    loadData: async () => mockMakeMesh(),
+    loadData: () => mockLoadMesh(),
   }),
 }));
 
@@ -197,6 +209,9 @@ const setXrSupport = (modes: XRSessionMode[] | null) => {
 };
 
 beforeEach(() => {
+  mockLoadMesh.mockImplementation(async () => mockMakeMesh());
+  mockFence.mockImplementation(() => ({}));
+  mockWait.mockReturnValue(1);
   setUserAgent(ANDROID_UA);
   setXrSupport(null);
   window.localStorage.clear();
@@ -228,6 +243,46 @@ const renderLoaded = async () => {
 };
 
 const arButton = () => screen.queryByTitle('View in AR');
+
+it('keeps at most one Android draw in flight and releases the last fence', async () => {
+  const view = await renderLoaded();
+  mockFrame();
+  mockWait.mockReturnValueOnce(0);
+  mockFrame();
+  expect(mockDraw).toHaveBeenCalledTimes(1);
+  expect(mockWait).toHaveBeenCalledWith(mockFence.mock.results[0].value, 0, 0);
+  mockFrame();
+  expect(mockDraw).toHaveBeenCalledTimes(2);
+  view.unmount();
+  expect(mockDelete).toHaveBeenCalledTimes(2);
+});
+
+it('does not gate the desktop render loop', async () => {
+  setUserAgent('Chrome desktop');
+  await renderLoaded();
+  mockFrame();
+  mockFrame();
+  expect(mockFence).not.toHaveBeenCalled();
+  expect(mockDraw).toHaveBeenCalledTimes(2);
+});
+
+it('disposes a superseded decode without replacing the active scene', async () => {
+  let finish!: (value: ReturnType<typeof mockMakeMesh>) => void;
+  const old = mockMakeMesh(), active = mockMakeMesh();
+  mockLoadMesh.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  mockLoadMesh.mockResolvedValueOnce(active);
+  const view = render(<SplatViewer file={fakeSplat} />);
+  await waitFor(() => expect(mockLoadMesh).toHaveBeenCalledTimes(1));
+  view.rerender(<SplatViewer file={{ ...fakeSplat, name: 'new.ply' }} />);
+  await waitFor(() => expect(active.parent).not.toBeNull());
+  await act(async () => { finish(old); });
+  expect(old.dispose).toHaveBeenCalledTimes(1);
+  expect(old.parent).toBeNull();
+  expect(active.parent).not.toBeNull();
+  view.unmount();
+  expect(active.parent).toBeNull();
+  expect(active.dispose).toHaveBeenCalledTimes(1);
+});
 
 it('returns drag control after a lost face fades, then accepts a new pose', async () => {
   let sync = () => {};

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { Boxes, ChevronDown, Hand, Scan, X } from 'lucide-react';
 // @ts-ignore
 import { SparkRenderer } from '@sparkjsdev/spark';
+import { androidFrameGate, androidPixelRatio } from '../utils/androidRendering';
 // @ts-ignore
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 // @ts-ignore
@@ -466,7 +467,8 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       return;
     }
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.setPixelRatio(window.devicePixelRatio);
+    const android = /Android/i.test(navigator.userAgent);
+    const gate = android ? androidFrameGate(renderer.getContext()) : null;
     // A bare <canvas> is announced as nothing at all. It is the whole point of the page, so
     // give it a name and tell a screen-reader user what is on it and how to drive it.
     renderer.domElement.setAttribute('role', 'img');
@@ -556,6 +558,9 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
     const baseProjection = camera.projectionMatrix.clone();
     let lastFrameMs = performance.now();
     const animate = (_time?: number, frame?: XRFrame) => {
+      // XR owns its framebuffer and scheduling, even when the page is hidden.
+      const immersive = arPresentingRef.current || renderer.xr.isPresenting;
+      if (!immersive && (document.hidden || (gate && !gate.ready()))) return;
       const now = performance.now();
       // Clamped because a backgrounded tab resumes with a multi-second gap, and
       // the tracking fade would otherwise jump straight to its end state.
@@ -598,6 +603,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       }
 
       renderer.render(scene, camera);
+      if (!immersive) gate?.submitted();
     };
 
     /**
@@ -698,8 +704,11 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       // Our end listener restores the camera before Three releases the XR
       // framebuffer. The next-frame resize below will apply the latest dimensions.
       if (!renderer.xr.isPresenting) {
-        if (renderer.getPixelRatio() !== window.devicePixelRatio) {
-          renderer.setPixelRatio(window.devicePixelRatio);
+        const ratio = android
+          ? androidPixelRatio(clientWidth, clientHeight, window.devicePixelRatio, navigator.hardwareConcurrency)
+          : window.devicePixelRatio;
+        if (renderer.getPixelRatio() !== ratio) {
+          renderer.setPixelRatio(ratio);
         }
         renderer.setSize(clientWidth, clientHeight);
       }
@@ -773,6 +782,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
       resizeObserver?.disconnect();
       unsubscribeCalibration();
       renderer.setAnimationLoop(null);
+      gate?.clear();
       // Unmounting with a session live would leave the headset/phone in an AR
       // view rendering into a disposed context, with no UI left to end it.
       void endXrSession();
@@ -913,6 +923,9 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
 
   // Load File
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let releaseMesh: (() => void) | undefined;
     const load = async () => {
       if ((!fileUrl && !file) || !sceneRef.current || !sparkRef.current) return;
 
@@ -927,7 +940,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
         if (file) {
           fileObj = file;
         } else if (fileUrl) {
-          const response = await fetch(fileUrl);
+          const response = await fetch(fileUrl, { signal });
           const blob = await response.blob();
           const name = fileUrl.split('/').pop() || 'model.ply';
           fileObj = new File([blob], name);
@@ -941,6 +954,7 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
         }
 
         const bytes = new Uint8Array(await fileObj.arrayBuffer());
+        if (signal.aborted) return;
 
         // Load Metadata
         let cameraMetadata = null;
@@ -952,8 +966,20 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
         }
 
         // Load Mesh
+        if (signal.aborted) return;
         // @ts-ignore
         const mesh = await formatHandler.loadData({ file: fileObj, bytes });
+        // Decoding can finish after a new scene has opened or the user has
+        // returned to Memory. Do not install that result in the next scene.
+        if (signal.aborted) {
+          mesh.dispose();
+          return;
+        }
+        releaseMesh = () => {
+          mesh.removeFromParent();
+          mesh.dispose();
+          if (currentMeshRef.current === mesh) currentMeshRef.current = null;
+        };
 
         // Apply the OpenCV -> OpenGL flip ONLY to assets that are actually in
         // OpenCV coordinates. Carrying camera intrinsics is what identifies
@@ -988,9 +1014,6 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
         placementRef.current = null;
         if (arPhaseRef.current === 'placed') setArPhase('scanning');
 
-        if (currentMeshRef.current) {
-            (memoryGroup ?? sceneRef.current).remove(currentMeshRef.current);
-        }
         currentMeshRef.current = mesh;
         (memoryGroup ?? sceneRef.current).add(mesh);
         // After the add, not before it: `matrixWorld` is the product with the
@@ -1225,15 +1248,20 @@ const SplatViewer: React.FC<SplatViewerProps> = ({
         setAssetReady(true);
 
       } catch (err: any) {
+        if (signal.aborted) return;
         console.error(err);
         setError(err.message || 'Failed to load');
       } finally {
-        setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     };
 
     load();
-    return () => { if (sceneControlsRef) sceneControlsRef.current = null; };
+    return () => {
+      controller.abort();
+      releaseMesh?.();
+      if (sceneControlsRef) sceneControlsRef.current = null;
+    };
   }, [fileUrl, file, setArPhase, frontFacing, sceneControlsRef]);
 
   /* ──────────────────────────────────────────────────────────────────────────
