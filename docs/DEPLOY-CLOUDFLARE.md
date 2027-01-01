@@ -53,6 +53,12 @@ For Actions, restrict both the `staging` and `production` environments to the `m
 branch. Set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` separately in each
 environment. Keep them out of repository secrets and the build job.
 
+Production CI needs Workers Scripts Edit on the target account. The existing domain
+must already point to `ci-spatial-photo-production`. This workflow leaves domains and
+routes alone. A change to the production proxy origin or Worker binding contract
+requires a separate reviewed configuration update. The staging and local deployment
+commands are unchanged.
+
 ### 2. DNS
 
 `ci.computer` must be a zone in the same Cloudflare account. `wrangler.toml` claims the
@@ -125,8 +131,17 @@ A regular build attaches 320, 390 and 1440 px screenshots and checks keyboard ac
 Connect Hub. The publish job downloads that run's verified artifact, checks the main
 revision again and verifies the public version after a production release.
 
-The default run is a dry run: it builds the viewer, checks the links and bundles
-the Worker with `wrangler deploy --dry-run`, and publishes nothing.
+The default run builds the viewer, checks links and bundles the Worker without publishing.
+Staging uses `wrangler deploy --dry-run`. Production uses `wrangler versions upload --dry-run`.
+
+On an explicit production release, CI compares the live revision with the single active
+Worker version and checks the existing bindings and asset settings. It then runs
+[`wrangler versions upload`](https://developers.cloudflare.com/workers/configuration/versions-and-deployments/gradual-deployments/).
+The upload receipt must identify one new version of the expected Worker. CI checks
+its release tag, message, runtime and bindings and confirms traffic has not moved.
+Only then does `wrangler versions deploy` assign all traffic to that version.
+The Actions summary records the previous and new IDs for rollback. If verification
+fails after activation, inspect the active deployment before retrying.
 
 Actions triggers in this repo are gated (`docs/CI.md`), so nothing deploys on push — the
 workflow is `workflow_dispatch` only, and `scripts/deploy-cloudflare.sh` does the same job

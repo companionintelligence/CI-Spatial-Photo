@@ -335,3 +335,84 @@ test('the key password defaults to the store password, as it did', () => {
   const stub = signBundle({ ...ANDROID, KEY_PASSWORD: '' });
   assert.match(stub.seen('jarsigner'), /^KEY_PASSWORD=secret-store-password$/m);
 });
+
+// Run the actual production step with a local-only Cloudflare API and Wrangler.
+function photoRelease(mode = '', environment = 'production') {
+  const dir = scratch();
+  const sha = 'a'.repeat(40);
+  const old = 'b'.repeat(40);
+  const previous = '00000000-0000-4000-8000-000000000001';
+  const candidate = '00000000-0000-4000-8000-000000000002';
+  const version = (id, revision, origin) => JSON.stringify({ success: true, result: {
+    id,
+    annotations: { 'workers/tag': revision, 'workers/message': revision },
+    resources: {
+      bindings: [{ name: 'ORIGIN_API_BASE', type: 'plain_text', text: origin }, { name: 'ASSETS', type: 'assets' }],
+      script_runtime: { compatibility_date: '2025-09-15', assets: { raw_run_worker_first: true, not_found_handling: '404-page' } },
+    },
+  } });
+  const receipt = {
+    type: 'version-upload', version: 1, worker_name: mode === 'wrong-worker' ? 'other' : 'ci-spatial-photo-production',
+    version_id: candidate, wrangler_environment: '',
+  };
+  const stub = tools(dir, { fake: {
+    curl: `
+      case "\${@: -1}" in
+        https://photo.ci.computer/version.txt*) echo '${mode === 'stale' ? sha : old}' ;;
+        */deployments)
+          id='${previous}'
+          if [[ -e deployed && "$MODE" != inactive || -e uploaded && "$MODE" == moved ]]; then id='${candidate}'; fi
+          jq -n --arg id "$id" '{success:true, result:{deployments:[{versions:[{version_id:$id,percentage:100}]}]}}' ;;
+        */versions/${previous}) echo '${version(previous, old, mode === 'old-binding' ? 'other' : '')}' ;;
+        */versions/${candidate}) echo '${version(candidate, mode === 'wrong-revision' ? old : sha, mode === 'new-binding' ? 'other' : '')}' ;;
+        *) exit 9 ;;
+      esac`,
+    wrangler: `
+      case "$1 $2" in
+        'deploy --env') [[ "$3" == staging ]] ;;
+        'versions upload')
+          touch uploaded
+          echo '{"type":"wrangler-session"}' > "$WRANGLER_OUTPUT_FILE_PATH"
+          echo '${JSON.stringify(receipt)}' >> "$WRANGLER_OUTPUT_FILE_PATH" ;;
+        'versions deploy') touch deployed ;;
+        *) exit 9 ;;
+      esac`,
+  } });
+  mkdirSync(path.join(dir, 'node_modules/.bin'), { recursive: true });
+  cpSync(path.join(stub.bin, 'wrangler'), path.join(dir, 'node_modules/.bin/wrangler'));
+  const build = path.join(dir, 'web-server/client/build');
+  mkdirSync(path.join(build, '.well-known'), { recursive: true });
+  writeFileSync(path.join(build, '.well-known/assetlinks.json'), '[]');
+  writeFileSync(path.join(build, 'version.txt'), sha);
+  const result = run(script(step(workflow('deploy-cloudflare.yml'), 'Deploy')), dir, {
+    ...stepEnv(dir, stub), DEPLOY_ENVIRONMENT: environment, ORIGIN_API_BASE: '', MODE: mode,
+    GITHUB_SHA: sha, GITHUB_RUN_ID: '7', CLOUDFLARE_API_TOKEN: 'stub', CLOUDFLARE_ACCOUNT_ID: 'stub',
+  });
+  return { result, stub, candidate };
+}
+
+test('Photo production activates only the verified uploaded version at 100 percent', () => {
+  const { result, stub, candidate } = photoRelease();
+  assert.equal(result.status, 0, result.stderr);
+  const calls = stub.args('wrangler').trim().split('\n');
+  assert.equal(calls.length, 2);
+  assert.match(calls[0], /^versions upload /);
+  assert.ok(calls[1].startsWith(`versions deploy --env  --version-id ${candidate} --percentage 100 --yes`));
+  assert.doesNotMatch(stub.args('curl'), /routes|domains|zones/);
+});
+
+test('Photo staging still uses its isolated environment', () => {
+  const { result, stub } = photoRelease('', 'staging');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(stub.args('wrangler'), /^deploy --env staging /);
+});
+
+for (const mode of ['stale', 'old-binding', 'wrong-worker', 'wrong-revision', 'new-binding', 'moved', 'inactive']) {
+  test('Photo rejects ' + mode + ' deployment state', () => {
+    const { result, stub } = photoRelease(mode);
+    assert.notEqual(result.status, 0);
+    if (['stale', 'old-binding'].includes(mode)) assert.throws(() => stub.args('wrangler'), /ENOENT/);
+    else if (mode !== 'inactive') assert.doesNotMatch(stub.args('wrangler'), /versions deploy/);
+    else assert.match(stub.args('wrangler'), /versions deploy/);
+  });
+}
