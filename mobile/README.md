@@ -54,10 +54,15 @@ exits. Another exit within 30 seconds shows a native **Reopen Photo** action.
 Reopen the scene and enable Magic Window again. In-progress actions may need to
 be repeated. This recovery requires an updated Android app.
 
+After syncing the viewer, run `./gradlew assembleDebugAndroidTest` in
+`mobile/android`. This builds every test APK, including the generated Cordova
+library. Its test classpath uses the Kotlin BOM in the root `build.gradle` to
+keep the standard library and JDK adapters aligned across Capacitor syncs.
+
 On an isolated API 29+ emulator with a separate WebView renderer, run
-`./gradlew :app:connectedDebugAndroidTest` in `mobile/android` after syncing the
-viewer. The test deliberately terminates two successive renderers and checks
-automatic recovery and the manual retry.
+`./gradlew :app:connectedDebugAndroidTest` from the same directory. The test
+deliberately terminates two successive renderers and checks automatic recovery
+and the manual retry.
 
 Android uses the same local build and Gradle release workflow below. **View in AR** opens Google
 Scene Viewer for HTTPS meshes it can fetch directly. The app itself can view memories from a

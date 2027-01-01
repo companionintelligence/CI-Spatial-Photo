@@ -17,6 +17,16 @@ buildscript {
 
 apply from: "variables.gradle"
 
+// Capacitor regenerates this library on sync. Align its test APK's older
+// transitive JDK jars with the stdlib that already contains those classes.
+project(':capacitor-cordova-android-plugins') {
+    pluginManager.withPlugin('com.android.library') {
+        dependencies {
+            androidTestImplementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+        }
+    }
+}
+
 allprojects {
     repositories {
         google()
