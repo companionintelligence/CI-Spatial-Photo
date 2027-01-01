@@ -10,7 +10,7 @@ name: Deploy (Cloudflare)
 #     --ref main -f environment=production -f deploy=true
 #
 # A default run is a dry run: it builds the viewer, checks the
-# links and bundles the Worker with `wrangler deploy --dry-run`, reads no Cloudflare secret and
+# links and bundles the Worker with Wrangler in dry-run mode, reads no Cloudflare secret and
 # publishes nothing.
 #
 # The equivalent from a laptop, no Actions minutes involved: scripts/deploy-cloudflare.sh
@@ -161,7 +161,7 @@ jobs:
           WRANGLER_SEND_METRICS: "false"
         run: |
           set -euo pipefail
-          node --test worker/index.test.mjs
+          node --test worker/index.test.mjs scripts/ci/release-workflows.test.mjs
           test -s web-server/client/build/.well-known/assetlinks.json
           if [[ -n "$(find web-server/client/build -type l -o -name '.*' ! -path web-server/client/build/.well-known)" ]]; then
             echo "::error::Unexpected hidden files or symlinks in the viewer."
@@ -172,9 +172,12 @@ jobs:
               if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) process.exit(1)'
           fi
           npm ci --ignore-scripts --no-audit --no-fund
-          target=""
-          if [[ "$DEPLOY_ENVIRONMENT" == staging ]]; then target=staging; fi
-          args=(deploy --dry-run --outdir "$RUNNER_TEMP/worker" --env "$target")
+          case "$DEPLOY_ENVIRONMENT" in
+            production) args=(versions upload --env "") ;;
+            staging) args=(deploy --env staging) ;;
+            *) exit 1 ;;
+          esac
+          args+=(--dry-run --outdir "$RUNNER_TEMP/worker")
           if [[ -n "$ORIGIN_API_BASE" ]]; then args+=(--var "ORIGIN_API_BASE:$ORIGIN_API_BASE"); fi
           ./node_modules/.bin/wrangler "${args[@]}"
 
@@ -246,15 +249,61 @@ jobs:
           set -euo pipefail
           test -s web-server/client/build/.well-known/assetlinks.json
           test "$(cat web-server/client/build/version.txt)" = "$GITHUB_SHA"
-          # Wrangler uses the top-level configuration for production.
-          case "$DEPLOY_ENVIRONMENT" in
-            production) target="" ;;
-            staging) target=staging ;;
-            *) exit 1 ;;
-          esac
-          args=(deploy --env "$target" --tag "$GITHUB_SHA" --message "$GITHUB_SHA")
+          wrangler=./node_modules/.bin/wrangler
+          args=(--tag "$GITHUB_SHA" --message "$GITHUB_SHA")
           if [[ -n "$ORIGIN_API_BASE" ]]; then args+=(--var "ORIGIN_API_BASE:$ORIGIN_API_BASE"); fi
-          ./node_modules/.bin/wrangler "${args[@]}"
+          if [[ "$DEPLOY_ENVIRONMENT" == staging ]]; then
+            "$wrangler" deploy --env staging "${args[@]}"
+            exit 0
+          fi
+          test "$DEPLOY_ENVIRONMENT" = production
+
+          # Do not reconcile routes or custom domains during an application release.
+          worker=ci-spatial-photo-production
+          uuid='^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$'
+          read_worker() {
+            curl -fsS --max-time 20 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$worker/$1"
+          }
+          active_version() {
+            read_worker deployments | jq -er --arg uuid "$uuid" '
+              select(.success) | .result.deployments[0].versions |
+              select(length == 1 and .[0].percentage == 100) | .[0].version_id | select(test($uuid))'
+          }
+          verify_version() {
+            read_worker "versions/$1" | jq -e --arg id "$1" --arg sha "$2" --arg origin "$ORIGIN_API_BASE" '
+              select(.success) | .result |
+              .id == $id and .annotations["workers/tag"] == $sha and .annotations["workers/message"] == $sha and
+              (.resources.script_runtime | .compatibility_date == "2025-09-15" and
+                .assets.not_found_handling == "404-page" and .assets.raw_run_worker_first == true) and
+              (.resources.bindings | sort_by(.name)) == [
+                {name:"ASSETS", type:"assets"},
+                {name:"ORIGIN_API_BASE", type:"plain_text", text:$origin}
+              ]' > /dev/null
+          }
+
+          previous=$(active_version)
+          revision=$(curl -fsS --max-time 20 "https://photo.ci.computer/version.txt?check=$GITHUB_RUN_ID")
+          [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
+          verify_version "$previous" "$revision"
+          echo "Previous version $previous at $revision" >> "$GITHUB_STEP_SUMMARY"
+
+          receipt=$(mktemp)
+          WRANGLER_OUTPUT_FILE_PATH="$receipt" "$wrangler" versions upload --env "" "${args[@]}"
+          candidate=$(jq -ser --arg worker "$worker" --arg uuid "$uuid" '
+            map(select(.type == "version-upload")) |
+            select(length == 1) | .[0] |
+            select(.version == 1 and .worker_name == $worker and .wrangler_environment == "") |
+            .version_id | select(test($uuid))' "$receipt")
+          test "$candidate" != "$previous"
+          verify_version "$candidate" "$GITHUB_SHA"
+          if [[ "$(active_version)" != "$previous" ]]; then
+            echo "::error::Production changed during upload. The candidate was not promoted."
+            exit 1
+          fi
+          "$wrangler" versions deploy --env "" --version-id "$candidate" --percentage 100 --yes --message "$GITHUB_SHA"
+          test "$(active_version)" = "$candidate"
+          echo "Activated $candidate at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Smoke test
         if: inputs.deploy && inputs.environment == 'production'
