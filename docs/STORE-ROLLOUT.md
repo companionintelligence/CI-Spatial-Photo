@@ -1,5 +1,8 @@
 # Photo Time Machine on headsets and in stores
 
+For the Photo 2.3 developer candidate, start with the [RC17 verification record](release-checks/RC17.md).
+It identifies the tested images and separates simulator results from the remaining device checks.
+
 ## First headset release
 
 Open a bundled 360° scene, a saved panorama, a generated depth photo, or a guest link in a browser that reports

@@ -10,6 +10,20 @@ controls are in **Advanced settings**. **Activity** keeps processing jobs visibl
 Create and offers cancellation, retry, and review. Cancelled engine work winds down at a safe
 stage, and jobs interrupted by a server restart can be retried with their original inputs.
 
+### Start in Atlas or Memory
+
+1. Open a saved photo in Atlas or a saved image or clip in Memory. Choose
+   **Create spatial photo**. Alternatively, open **From Memory** in Photo and
+   select a single source.
+2. For a handoff, sign in to the paired account and choose **Review memory**.
+   Check the preview before starting a job. If you have several Hubs, confirm
+   which one holds the Memory library.
+3. Choose a **Depth model** or leave the Hub default. Choose the background
+   option below, then **Create private scene**.
+4. In **Activity**, choose **Review scene**. After a successful Memory write,
+   **View in Memory** opens the new event. Use **View original memory** there
+   for the source or **Open spatial photo** to return to Photo.
+
 ### Bring a frame from Companion Scan
 
 1. Open a photo in Scan and select **Copy for Photo Time Machine**.
@@ -18,7 +32,26 @@ stage, and jobs interrupted by a server restart can be retried with their origin
    Portal approval, match the code on both screens before approving.
 3. Select **Paste photo from Scan or clipboard**. If the button is missing or the browser blocks access,
    choose **Save for Photo Time Machine** in Scan and select the saved PNG in Photo.
-4. Review the frame and select **Create 3D** to start processing.
+4. Review the frame, choose a background option and select **Create 3D**.
+   Keep the Scan source for evidence. A generated area is only an estimate.
+
+### Choose a scene background
+
+For a single image or clip, a compatible Hub shows **Scene background** before
+submission. A clip produces a spatial still from one sharp frame.
+
+| Option | Best for |
+| --- | --- |
+| **Keep original** | The default. Use only the source and its estimated depth. |
+| **Fill behind objects** | Small gaps revealed when leaning past a foreground object. |
+| **Fill and extend edges** | The same gaps plus a border around the photo. Tall or wide displays can still show margins. |
+
+The first fill may download 208 MB of weights to the Hub. Look for **AI background**
+on the result. Check both sides of the scene before exporting or sharing, because
+the generated layer travels with the scene. To return to source-only geometry,
+create a new scene with **Keep original**. [Offline setup and troubleshooting](BACKGROUND_FILL.md)
+
+[Scan clipboard](release-checks/scan-picker.jpg) · [Atlas selection](release-checks/atlas-picker.jpg) · [Generated scene](release-checks/atlas-scene.jpg)
 
 ### Save and share
 
@@ -34,6 +67,8 @@ for private libraries shared between multiple users.
 Android Scene Viewer needs an HTTPS viewer address. Photo Time Machine gives it a five-minute
 link to the selected GLB so it can open a private model without carrying the Portal session.
 
+### Connect a Memory library
+
 **From Memory** shows the connection state and filters the available items by date, title,
 place, or participant. **Load older memories** keeps your selections. Choose **Review selection**
 in a long list to jump to the sources. With one photo or video selected, choose a **Depth model**
@@ -47,17 +82,15 @@ Use an authenticated Photo principal for any personal library.
 The legacy MCP adapter remains
 available through `CI_MEMORY_MCP_URL`.
 
-On a paired Hub with a single Memory, choose **Create spatial photo** on a saved image or video.
-Portal confirms the matching install. Select **Review memory** to open just that event.
-A video produces one spatial still from a sharp frame. Distill Any Depth Small can
-process either source when its weights are installed.
-After reconstruction, **View in Memory** opens the private event. Choose **View original
-memory** there to return to the source, or **Open spatial photo** to revisit the scene.
+Distill Any Depth Small can process either a photo or a clip when its weights are installed.
 Set `CI_MEMORY_WEB_ORIGIN` to the public HTTPS Memory origin if GraphQL uses an internal
 address. File downloads still use the configured GraphQL origin. The event link is
 available to the owner after a successful writeback. Shared postcard links omit it.
 
-The screenshots and capture references below document the earlier controls-card layout.
+## Earlier viewer reference
+
+The screenshots below show the earlier controls-card layout. For the current
+creation and sharing flow use [Explore and spatial postcards](#explore-and-spatial-postcards).
 
 A complete functional + technical tour of the CI Photo Time Machine web app. Screenshots are
 captured from the real app driving the real server (Preview engine, no GPU). For the API
@@ -225,9 +258,9 @@ flowchart LR
     E -- done --> G[Switch to Explore tab\nload asset into viewer\nURL → /view/:assetId]
 ```
 
-On success the app automatically: switches to **Explore**, refreshes the gallery, loads the new
-asset into the viewer, rewrites the URL to `/view/:assetId` (so the address bar *is* the share
-link), and reveals the share footer.
+Once processing finishes, open the result from **Activity**. The address
+`/view/:assetId` identifies the scene. Use the [Share dialog](#save-and-share)
+to grant guest access.
 
 ---
 
@@ -237,7 +270,7 @@ link), and reveals the share footer.
 
 | Element | Type | Behavior | API |
 | --- | --- | --- | --- |
-| **Asset card** | Button (2-column grid) | Click loads that asset into the viewer and updates the URL to its share link. Hover: blue ring + subtle thumbnail zoom | `GET /api/v1/assets` for the list; click → `GET /assets/:id` + file download |
+| **Asset card** | Button (2-column grid) | Click loads that asset into the viewer and updates the scene address. Hover: blue ring + subtle thumbnail zoom | `GET /api/v1/assets` for the list; click → `GET /assets/:id` + file download |
 | — thumbnail | Image (16:9) | WebP preview generated at creation; falls back to a kind label (`splat`/`mesh`) if absent | `GET /assets/:id/thumbnail` |
 | — caption | Text | `Kind · Engine` (e.g. *Splat · Preview*) + local creation time | From asset metadata |
 | **Empty state** | Text | "No 3D memories yet — create one above." | — |
@@ -247,8 +280,8 @@ link), and reveals the share footer.
 
 | Element | Type | Behavior |
 | --- | --- | --- |
-| **Share URL** | Truncated text | The asset's public `share_url` (`PUBLIC_BASE_URL` + `/view/:assetId`) |
-| **Copy link** | Button | Copies the share URL to the clipboard (`navigator.clipboard`) |
+| **Share URL** | Truncated text | The owner viewer address `share_url` (`PUBLIC_BASE_URL` + `/view/:assetId`) |
+| **Copy link** | Button | Copies the selected address. A private viewer address still needs owner access. |
 
 ---
 
@@ -353,7 +386,7 @@ The splat camera keeps its orientation while Magic Window follows your head.
 
 The glass is placed 55% of the way from the orbit camera to its target
 (`WINDOW_DEPTH_FRACTION` in `SplatViewer.tsx`), so the whole subject sits *behind* it like a
-diorama in a box. That matters for the default `preview` engine, which produces a flat plane of
+diorama in a box. That matters for the flat `preview` engine, which produces a flat plane of
 Gaussians: with the glass on the subject plane there would be no parallax at all. At the
 calibration pose the projection is bit-identical to the ordinary orbit view, so switching Magic Window on
 never re-frames the memory.
@@ -472,12 +505,9 @@ Open a saved photo or scene, choose **Share**, select when the link should expir
 the selected postcard at its saved angle. On a Portal-authenticated Hub, a bare
 `/view/<asset_id>` address requires the owner's session.
 
-To share outside your network with a supported public viewer, set `POSTCARD_VIEWER_ORIGIN` to
-its HTTPS origin and `PUBLIC_BASE_URL` to the Hub's reachable HTTPS origin. For installations
-behind Hub login, allow the `/api/v1/shared` prefix through the edge, including the browser's
-preflight. These endpoints require the postcard key for both metadata and the image or model.
-The regular library and edit routes continue to require Portal authentication. Leave
-`POSTCARD_VIEWER_ORIGIN` empty to issue links that open the Hub's own viewer.
+A private network link needs network access. For a dedicated public viewer
+and guest API, follow the [guest-only routing guide](../deploy/hub/README.md#optional-public-postcards).
+Leave the owner library, processing API and MCP behind the private access gate.
 
 ---
 

@@ -8,9 +8,9 @@ that actually moved).
 | | `preview` | **`depth-image`** | **`depth-video`** | `photogrammetry` |
 | --- | --- | --- | --- | --- |
 | Input | 1 image | 1 image | 1 video | ≥3 images or video |
-| Geometry | none (flat plane) | one depth layer | one depth layer | full reconstruction |
+| Geometry | flat plane | depth with optional generated layer | still depth scene with optional generated layer | multiple views |
 | Parallax | ❌ | ✅ | ✅ | ✅ |
-| Sees behind the subject | ❌ | ❌ | ❌ | ✅ |
+| Hidden surfaces | none | estimated with fill | estimated with fill | observed where input views overlap |
 | Hardware | CPU | CPU (GPU faster) | CPU (GPU faster) | CUDA GPU |
 | Typical time | <1 s | 2–10 s | 10–60 s | minutes |
 | Extra install | — | `pip install '.[depth]'` | `.[depth]` + ffmpeg | COLMAP + Brush |
@@ -22,14 +22,16 @@ catalog in [`depth_models.py`](../server/app/engines/depth_models.py), geometry 
 
 ## What you actually get
 
-A monocular depth model predicts one depth value per pixel. Back-projecting that through a
-pinhole camera gives a **2.5D** cloud: the foreground genuinely stands in front of the
-background and occludes it as you lean, but there is nothing *behind* the subject, because a
-single photo never saw it. Orbit far enough and you will see the hole. Within the roughly ±20°
-of head movement the XR portal uses, it reads as a real 3D moment.
+A monocular depth model predicts a distance for each pixel. The viewer projects
+those pixels into a scene so nearer objects move farther across the screen as
+you lean. The original photo only records visible surfaces. Moving away from
+the original viewpoint can reveal holes at silhouettes.
 
-This is a large step up from the Preview engine — a flat postcard has no parallax at all — and
-it is a different thing from photogrammetry, which fuses many viewpoints into a closed scene.
+With [background fill](BACKGROUND_FILL.md), the Hub can inpaint those gaps and
+optionally outpaint a border. The depth map determines where to fill. LaMa
+predicts the colours. The server places them behind the foreground in the
+original camera coordinates. The two eyes share this layer. It cannot recover
+a hidden surface's true appearance or dimensions.
 
 The depth engines also export a textured GLB when the depth map can form a mesh. The viewer
 opens it with **Open AR mesh** and offers **Download GLB**. On iPhone and iPad the viewer opens
@@ -60,7 +62,7 @@ accept a `model` field on `POST /api/v1/jobs`.
 Choose **Create → Make a depth photo → Advanced settings** and select `depth-image`, or
 select one photo in **From Memory** and choose a **Depth model**. The Hub runs the model
 and serves the same scene to phones, desktop browsers and headsets. The first use may
-download weights to the Hub. Both models use the existing `[depth]` extra.
+download weights to the Hub. See the checkpoint requirements below for optional runtimes.
 
 The viewer starts at the original projection recorded in `depth_camera`. Keep movements small.
 A single photo only contains the visible surfaces. Moving far to one side can expose gaps.
@@ -70,7 +72,8 @@ Metric estimates are scaled for display and room placement, so the scene cannot 
 
 | `model` | How it runs | Licence | Notes |
 | --- | --- | --- | --- |
-| `depth-anything-v2-small` **(default)** | per-frame + temporal alignment | Apache-2.0 | Works with only the `[depth]` extra installed. |
+| `depth-anything-v2-small` **(default)** | per-frame + temporal alignment | Apache-2.0 | Requires the `[depth]` extra and FFmpeg. |
+| `distill-any-depth-small` | per-frame + temporal alignment | MIT | Used in the offline Hub profile for both photos and clips. |
 | `depth-anything-v2-base` / `-large`, `midas-dpt-hybrid` / `-large` | per-frame + temporal alignment | as above | Same trade-offs as the image engine. |
 | `video-depth-anything-small` | external CLI | Apache-2.0 | Purpose-built temporal network. Needs the `video-depth-anything` binary. |
 | `video-depth-anything-large` | external CLI | CC-BY-NC-4.0 | GPU only. |
@@ -124,6 +127,10 @@ An unknown or unusable `model` fails on the job's **first tick** — the same pl
 way an unavailable engine does, before any media is downloaded or decoded — and the error names
 the valid ids. The engine never silently substitutes a different checkpoint: asking for Large
 and quietly getting Small is a bug nobody can diagnose from the output.
+
+For optional inpainting, send `background_fill=inpaint`. For outpainting as well,
+send `background_fill=extend`. Check `supports_background_fill` first and inspect
+the asset's status afterwards. [Complete example](BACKGROUND_FILL.md#verify-a-job)
 
 ### The `engine:model` shorthand
 
@@ -188,14 +195,19 @@ HF_HUB_CACHE=/models huggingface-cli download depth-anything/Depth-Anything-V2-S
 MODEL_WEIGHTS_DIR=/models HF_HUB_OFFLINE=1 uvicorn app.main:app
 ```
 
+[Stage LaMa separately](BACKGROUND_FILL.md#locate-the-offline-file) if you need
+background fill offline. A cached depth checkpoint alone supports **Keep original**.
+
 With downloads disabled, a checkpoint whose snapshot is not on disk reports
 `available: false` and names the directory it looked in. `weights_cached` on each model entry
 tells a UI whether picking it will trigger a download, and `approx_download_mb` how big it is.
 
 ## How the geometry works
 
-All of it is pure numpy in `plywriter.py`, deliberately separate from the models so it can be
-tested with no torch installed.
+The original surface is projected in [plywriter.py](../server/app/plywriter.py).
+[background.py](../server/app/engines/background.py) builds the optional rear
+layer. [depth_mesh.py](../server/app/depth_mesh.py) triangulates the two surfaces
+separately so the mesh avoids stretching across the gap.
 
 1. **Normalise.** Relative models (Depth Anything, MiDaS) emit *inverse* depth in arbitrary
    units. It is normalised against the 2nd/98th percentiles — a single blown-out sky pixel
@@ -238,7 +250,7 @@ would smear rather than denoise, so it is skipped.
 
 ## Limitations
 
-- **2.5D, not 3D.** One viewpoint. There is nothing behind the subject.
+- **Limited viewpoint.** Generated regions can show seams or repeat textures. Large movements can still expose gaps.
 - **Video output is one frame.** No 4D/temporal splat asset — `EngineResult.temporal` stays
   `false` rather than claiming otherwise.
 - **Chained temporal alignment drifts** over long clips, which is one reason
@@ -246,7 +258,7 @@ would smear rather than denoise, so it is skipped.
 - **The Video Depth Anything path is an adapter against an assumed CLI contract**
   (`--input --output --encoder`, a directory of `.npy` depth frames), in the same spirit as the
   TripoSplat adapter. It is covered by tests using a stand-in binary, not against a real build.
-- **No mesh output.** Splats only.
+- **Mesh availability.** The companion GLB needs a usable depth surface. Check the asset’s `formats` before offering room placement.
 
 ## Testing
 
@@ -258,6 +270,7 @@ No GPU, no weights, no network. The neural network is the only mocked component:
 edge rejection, back-projection, temporal alignment, anchor-frame selection and PLY writing are
 all the production code path.
 
+- [`tests/test_background.py`](../server/tests/test_background.py) covers depth masks, source preservation, projection, geometry budgets, GLB layers and fallback.
 - `tests/test_depth_geometry.py` — the maths, including that the output is *not* a flat plane
   and that it frames identically to Preview.
 - `tests/test_depth_models.py` — the three availability gates (deps / licence / weights).

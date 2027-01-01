@@ -2,6 +2,15 @@
 
 This optional [Compose overlay](docker-compose.yml) belongs in the Hub's per-app user configuration. It pins the viewer and CPU server locally. The marketplace still supplies both service definitions, authentication, port bindings, access rules, networks, and persistent storage. Leave the marketplace files untouched.
 
+## Check which images are running
+
+For [RC17 testing](../../docs/release-checks/RC17.md), verify the server **and**
+viewer digests after the managed upgrade. This overlay pins local tags and the
+automatic updater skips prereleases. A changed catalog version alone cannot tell
+you which images the active services use. Back up the library and existing user
+configuration before switching profiles. Keep the previous image digests and
+model cache available for rollback.
+
 ## Prepare the host
 
 1. Check that the installed app has services `ci-photo-time-machine` and `ci-photo-time-machine-server`, persists `/data` and `/models`, and restricts owner access. Back up your data and existing settings. Keep the publishing and authentication policy of the installed app.
@@ -21,8 +30,16 @@ This optional [Compose overlay](docker-compose.yml) belongs in the Hub's per-app
      --cache-dir "${APP_DATA_DIR:?Set APP_DATA_DIR}/models/hub"
    ```
 
-4. Merge the overlay into the app's custom Compose in Hub settings and enable user configuration. For a standard install the file is `user-config/ci-marketplace/ci-photo-time-machine/docker-compose.yml` under the Hub home. Preserve existing custom settings. Check the merged configuration before applying it. Run this file only in combination with the installed app.
-5. After recreation check both containers, `/healthz`, and `/api/v1/engines`. Reopen an existing scene. Try a private photo and a short clip. Verify `depth-image` and `depth-video` with `distill-any-depth-small` and inspect the resulting PLY, GLB and SPZ. A clip yields one spatial still.
+4. For optional offline **Scene background**, stage the [verified LaMa file](../../docs/BACKGROUND_FILL.md#on-a-hub)
+   at `${APP_DATA_DIR}/models/hub/lama_fp32.onnx`. This overlay sets
+   `MODEL_WEIGHTS_DIR=/models/hub`. Confirm the processing account can read it.
+   The face tracker belongs to the viewer. Neither the depth download nor the
+   update timer installs LaMa.
+5. Merge the overlay into the app's custom Compose in Hub settings and enable user configuration. For a standard install the file is `user-config/ci-marketplace/ci-photo-time-machine/docker-compose.yml` under the Hub home. Preserve existing custom settings. Check the merged configuration before applying it. Run this file only in combination with the installed app.
+6. After recreation check both containers, `/healthz`, and `/api/v1/engines`. Reopen an existing scene. Try a private photo and a short clip. Verify `depth-image` and `depth-video` with `distill-any-depth-small` and inspect the resulting PLY, GLB and SPZ. A clip yields one spatial still.
+7. If you installed LaMa, [check a new fill job](../../docs/BACKGROUND_FILL.md#verify-a-job).
+   Look for `generated` in the asset and **AI background** in the viewer. A
+   successful depth job alone can also mean the optional fill fell back.
 
 ## Update and rollback
 

@@ -4,9 +4,9 @@
 
 <h1 align="center">CI Photo Time Machine</h1>
 
-<p align="center"><strong>Turn any photo, photo set, or video into a shareable 3D memory: a Gaussian splat or mesh you can explore in a browser or XR.</strong></p>
+<p align="center"><strong>Turn a photo or a moment from a video into a scene you can explore by touch, webcam or headset.</strong></p>
 
-[![version](https://img.shields.io/badge/version-2.0.0-0a6358?style=flat-square)](CHANGELOG.md)
+[![Stable release](https://img.shields.io/github/v/release/companionintelligence/CI-Spatial-Photo?label=stable&style=flat-square)](https://github.com/companionintelligence/CI-Spatial-Photo/releases/latest)
 [![platform](https://img.shields.io/badge/platform-Docker%20%C2%B7%20Web%20viewer%20%C2%B7%20XR-0a6358?style=flat-square)](https://github.com/companionintelligence/CI-Spatial-Photo)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.com/invite/yQp9hwpzAa)
@@ -17,58 +17,57 @@
   <a href="https://photo.ci.computer"><img src="https://img.shields.io/badge/Open%20the%20viewer-Open%20the%20viewer-0a6358?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Open the viewer" height="30"></a>
 </p>
 
-Part of the [Companion
-Intelligence](https://ci.computer) suite: containerized, **MCP‑native**, and wired into
-Companion memory and Companion OIDC.
+Open **Explore** for two built-in 360° scenes. To make a depth photo, connect a
+[Companion Hub](deploy/hub/README.md) or [start a local server](#quick-start-docker).
+Your processing server runs the models. You can reopen the same scene on a phone, computer or headset.
 
-> Point a photo (or a whole video) at it, get back a link. Open the link and step *into* the
-> moment with head‑tracked parallax — or drop the 3D model into AR on your phone.
+> **Testing Photo 2.3?** [RC17](docs/release-checks/RC17.md) adds optional background
+> generation and a wide-camera calibration fix. The candidate images are for developer
+> testing. For general use see the [latest stable release](https://github.com/companionintelligence/CI-Spatial-Photo/releases/latest).
 
-![A photo turned into a splat, rendered in the shareable web viewer](docs/images/04-viewer-loaded.png)
-*A real capture: a photo → 30,000-Gaussian splat (spz-compressed), rendered by the web viewer
-with its gallery and share link. See the full tour in [docs/UI-GUIDE.md](docs/UI-GUIDE.md).*
+## Make a spatial photo
 
-- 🧠 **MCP API** — Hermes, OpenClaw, and Claude Code can create and share 3D assets as tools.
-- 🧩 **Pluggable engines** — TripoSplat, Apple SHARP (research), COLMAP→gsplat
-  photogrammetry, and **monocular depth** for images and video, with TRELLIS/Hunyuan mesh
-  engines slotting in behind one interface.
-- 🎚️ **Pick your model** — Depth Anything V2 Small is the CPU default for photos and video clips
-  in Docker. For single photos, try Distill Any Depth Small or ZoeDepth from **Create → Advanced
-  settings → depth-image** or **From Memory → Depth model**. Depth Pro 2 remains research-only.
-  See [docs/DEPTH-ENGINES.md](docs/DEPTH-ENGINES.md).
-- **Explore a depth photo** with touch or a mouse, turn on **Magic Window** for front-camera
-  parallax, or choose **Enter headset view** on an immersive WebXR browser.
-- 🐳 **Containerized** — one `docker compose up` for the processing server + web viewer.
-- 🔐 **Companion‑native** — Companion OIDC auth; created assets are written to CI‑Server /
-  Hermes memory so your digital twin remembers them.
-- 🕶️ **Web + XR viewer** — [Spark](https://github.com/sparkjsdev/spark)‑powered splat viewer
-  with a MediaPipe head‑tracked "magic portal," plus `<model-viewer>` for meshes with native
-  mobile AR.
-
-
-## Features
-
-| Feature | What it provides |
-|---|---|
-| **Reconstruction jobs** | Route image/video jobs through a registry of pluggable engines. |
-| **Agent control** | Expose the same capabilities through REST and MCP. |
-| **Asset lifecycle** | Persist job metadata and generated assets for polling and download. |
-| **Review** | Render outputs in the browser viewer and optionally connect Memory. |
-
-## Screenshots
+1. In **Create → Make a depth photo**, choose one photo or a short clip. You can
+   also paste a frame from **Companion Scan** or start with a saved photo in
+   **Atlas** or **Memory**. [Follow the steps for each source](docs/UI-GUIDE.md#explore-and-spatial-postcards).
+2. On a compatible 2.3 Hub, choose **Scene background**. **Keep original** runs
+   depth alone. **Fill behind objects** estimates what a small sideways lean might
+   reveal. **Fill and extend edges** also adds a border of about 12% per side.
+   [How local generation and offline setup work](docs/BACKGROUND_FILL.md).
+3. Review the selection and start the job. Open **Activity** to see progress.
+   A video produces one spatial still. The original file stays unchanged.
+4. Drag to lean, choose **Magic Window** for camera tracking or **Enter headset view**
+   for stereo. Use **View in Memory** when the connected Hub has saved the result.
 
 <table>
   <tr>
-    <td valign="top"><img src="docs/images/01-create-empty.png" alt="Create a new reconstruction job" width="420"><p align="center">Create a new reconstruction job</p></td>
-    <td valign="top"><img src="docs/images/03-create-processing.png" alt="Reconstruction job in progress" width="420"><p align="center">Reconstruction job in progress</p></td>
-    <td valign="top"><img src="docs/images/07-xr-enabled.png" alt="Open the generated scene in XR" width="420"><p align="center">Open the generated scene in XR</p></td>
+    <td width="33%"><img src="docs/release-checks/scan-picker.jpg" alt="A Scan clipboard frame with Fill behind objects selected"></td>
+    <td width="33%"><img src="docs/release-checks/atlas-picker.jpg" alt="An Aspen grove photo from Atlas with Fill and extend edges selected"></td>
+    <td width="33%"><img src="docs/release-checks/atlas-scene.jpg" alt="The Aspen scene with the AI background label and View in Memory link"></td>
   </tr>
+  <tr><td>Paste from Scan</td><td>Review a saved photo</td><td>Open the result</td></tr>
 </table>
 
+These [RC17 captures](docs/release-checks/RC17.md#screenshots) use public test media.
+**AI background** marks generated details. They can be inaccurate and appear in exports
+and guest links. Use the original capture for evidence. Depth scenes cannot establish measurements.
+
+## Choose a viewing mode
+
+| Device | How to explore |
+| --- | --- |
+| Phone or tablet | Drag to lean. Use the front camera for Magic Window. On supported devices choose **Place in your room** for the AR mesh. |
+| Desktop | Drag with the mouse or turn on **Magic Window**. For a wide webcam, [calibrate the display and eye distance](docs/AR.md#checking-a-camera-and-display). |
+| Headset | In a compatible WebXR browser choose **Enter headset view**. **View in your room** uses immersive AR and surface detection. |
+
+Use HTTPS or localhost for browser camera access. Magic Window processes the video on
+your device. Entering immersive XR stops the front camera. [AR and camera guide](docs/AR.md)
 
 ## How it fits together
 
-The web client or an agent creates a job through REST/MCP; the job manager routes it to a registered engine, stores the output and exposes it to the viewer for review.
+The browser uses REST. Agents can use the MCP server to create a private scene from
+a saved Memory, check the job or manage a postcard link. The engine registry routes
+each job and the server stores its outputs for the viewer.
 
 ```mermaid
 flowchart LR
@@ -84,7 +83,10 @@ flowchart LR
 
 | Doc | What's inside |
 | --- | --- |
-| [**UI Guide**](docs/UI-GUIDE.md) | Every screen, button, and UI element — with real screenshots, behavior/API tables, and mermaid user flows. |
+| [**UI Guide**](docs/UI-GUIDE.md) | Connect to a Hub, use Atlas, Scan and Memory, then save or share a postcard. |
+| [**Background fill**](docs/BACKGROUND_FILL.md) | Inpainting, outpainting, local LaMa weights and fallback behavior. |
+| [**Camera and XR testing**](docs/XR-TESTING.md) | IWER for WebXR, OpenXR Simulator for the Windows test client and separate camera checks. |
+| [**RC17 release checks**](docs/release-checks/RC17.md) | Candidate digests, upgrade results and remaining physical device checks. |
 | [**API Reference**](docs/API.md) | REST + MCP surfaces, job state machine, engine routing, data-at-rest layout, configuration, error contract. |
 | [**Private Hub deployment**](deploy/hub/README.md) | Preserve offline photo and clip depth across compatible updates and configure optional guest-only postcards. |
 | [**Depth Engines**](docs/DEPTH-ENGINES.md) | `depth-image` / `depth-video`: the model catalog, how to pick one, the licence gates, the back-projection maths, and the limitations. |
@@ -92,97 +94,70 @@ flowchart LR
 | [**Research**](docs/RESEARCH.md) | The engine & viewer trade studies (with licenses) behind every technology choice. |
 | [**Bring your own server**](docs/BRING-YOUR-OWN-SERVER.md) | Running the processing server on your own machine and pointing the hosted viewer at it — tunnel, localhost, ci-hub, or fully local — and what each costs you in a browser. |
 | [**Deploy (Cloudflare)**](docs/DEPLOY-CLOUDFLARE.md) | How `photo.ci.computer` is put together: the static Worker, DNS, and the origin settings that are easy to miss. |
-| [**Changelog**](CHANGELOG.md) | Release notes; current release **2.0.0**. |
-
-## Why this exists / what changed
-
-This project began as a fork of Apple's **SHARP** (single‑image → 3D Gaussian Splatting) with a
-Flask + React viewer. Reimagined for the Companion suite, it becomes a proper **3D processing
-service**: agent‑drivable over MCP, engine‑agnostic, containerized, and authenticated.
-
-A key reason for the redesign: **SHARP's model weights are licensed for non‑commercial research
-only** (`LICENSE_MODEL`). The default engine is now **TripoSplat** (MIT — code *and* weights),
-with SHARP kept as an optional, clearly labeled research/scene engine. Full trade study in
-[`docs/RESEARCH.md`](docs/RESEARCH.md); system design in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+| [**Changelog**](CHANGELOG.md) | Stable releases and development candidates. |
 
 ## Quick start (Docker)
 
+The local Compose example publishes ports 3000 and 8000 and defaults to
+`AUTH_DISABLED=1`. Use an isolated development machine and non-sensitive media.
+
 ```bash
-cp .env.example .env      # set PUBLIC_BASE_URL, Companion OIDC + memory (optional)
+test -f .env || cp .env.example .env
 docker compose up --build
-# Viewer:  http://localhost:3000        (its nginx passes /api to the server)
-# API:     http://localhost:8000/api/v1   (docs at /docs)
-# MCP:     http://localhost:8000/mcp
 ```
 
-For **local hacking without auth**, set `AUTH_DISABLED=1` (default in `.env.example`).
+Open [the viewer](http://localhost:3000) and try **Create → Make a depth photo**.
+For a shared Hub use the [authenticated setup](docs/UI-GUIDE.md#connect-to-your-processing-server).
+Building from this checkout uses the current source. For the exact RC17 build use
+the [published image digests](docs/release-checks/RC17.md#identify-the-build).
 
 ## Run the server directly (dev)
 
 ```bash
 cd server
-pip install -e .
-uvicorn app.main:app --reload --port 8000
+python -m pip install -e '.[mcp,depth]'
+python -m uvicorn app.main:app --reload --port 8000
 ```
 
-The API, MCP surface, input router, auth, and memory client all run **without a GPU**. Engine
-*inference* (TripoSplat/SHARP/photogrammetry) needs a CUDA GPU and downloaded weights; without
-them the API still works and engines return a clear "GPU/weights required" error.
-
-The Docker server includes CPU depth inference for one photo or video clip. Install the depth
-extra when running the server from source.
+In another terminal, submit a local test photo to the development server.
 
 ```bash
-pip install -e '.[depth]'    # torch + torchvision + transformers; CPU/MPS/CUDA all work
-curl -F files=@photo.jpg -F engine=depth-image localhost:8000/api/v1/jobs
+curl -fsS -F files=@photo.jpg -F engine=depth-image -F private_draft=true \
+  http://localhost:8000/api/v1/jobs
 ```
 
-Weights (~100 MB for the default Depth Anything V2 Small) download on first use. `torch` is
-deliberately *not* a base dependency: without the extra the two depth engines simply report
-`available: false` with the install command in `unavailable_reason`, and everything else works.
+Poll `GET /api/v1/jobs/{job_id}` with the returned ID. [API reference](docs/API.md)
 
-## Using it
+The default depth checkpoint downloads about 100 MB on first use. Background fill
+can add a separate 208 MB download when enabled. CPU depth is included in Docker.
+For API-only development you can omit the depth extra. A clip also needs FFmpeg.
 
-### From the web
-1. Open the viewer, drop in an image, a set of images, or a video.
-2. The server classifies the input, routes it to an engine, and runs the job.
-3. When it finishes, the asset loads in the viewer and you get a **share link**
-   (`/view/:assetId`). Choose **Magic Window** for front-camera head tracking.
+## Save and share
 
-### From an agent (MCP)
-Point your Companion agent at `http://<host>:8000/mcp`. Tools:
-`list_engines`, `image_to_3d`, `media_to_3d`, `get_job`, `list_assets`, `get_asset`,
-`get_share_url`. Example intent: _"make a 3D model of the photo I just shared and send me the
-link"_ → `image_to_3d` → poll `get_job` → `get_share_url`.
+On a signed-in Hub, the address under `/view/<asset_id>` opens your private scene.
+To invite someone, choose **Share → Create share link** and set an expiry. Anyone
+with the guest link and network access can open the scene until it expires or you
+revoke it. [Guest access and revocation](docs/UI-GUIDE.md#save-and-share)
+
+Agents can use [MCP tools](docs/API.md#mcp-tools) to call `reconstruct_memory`,
+poll `get_job` and retrieve the owner link with `get_share_url` over HTTP.
+Guest access requires a separate `create_postcard_link` call. The local stdio
+client keeps creation of guest links disabled by default.
 
 ## Deployed
 
-The hosted viewer is **[photo.ci.computer](https://photo.ci.computer)** — and it is *only*
-the viewer. A Cloudflare Worker serves the static bundle; it holds no data, proxies nothing,
-and never sees a photo. On first visit it asks which processing server to use, and that
-answer lives in your browser.
+The default [hosted viewer](https://photo.ci.computer) serves a browser app.
+Your browser connects directly to your chosen processing server. See
+[server connection options](docs/BRING-YOUR-OWN-SERVER.md) and the
+[Cloudflare deployment guide](docs/DEPLOY-CLOUDFLARE.md) for optional proxy settings.
 
-So the server runs wherever you want it: on your own machine behind a tunnel, on ci-hub, or
-on localhost while you work. **[docs/BRING-YOUR-OWN-SERVER.md](docs/BRING-YOUR-OWN-SERVER.md)**
-covers the four ways to be reachable and the browser rules each one runs into.
+## Desktop and mobile apps
 
-```bash
-npm run deploy             # build the viewer + publish the Worker
-npm run deploy:staging     # the same thing on workers.dev, domain untouched
-```
-
-Deployment itself: [`docs/DEPLOY-CLOUDFLARE.md`](docs/DEPLOY-CLOUDFLARE.md).
-
-## Desktop and Android apps
-
-The viewer also ships as a desktop app for Windows, macOS and Linux (Tauri 2,
-[`desktop/`](desktop/README.md)) and as an Android app (Capacitor 8, [`mobile/`](mobile/README.md)).
-Both bundle the same build as photo.ci.computer, with no server address and no analytics, so
-like the website they ask for your server on first start and do nothing without one. On the
-desktop, **This machine** reaches a server on the same computer. On a phone, enter the
-computer's address on your network with the server's port (`8000` with docker compose, `18831`
-on a Companion Hub), or its HTTPS tunnel address. Server images up to 2.0.0 need
-`ALLOWED_ORIGINS=tauri://localhost,http://tauri.localhost` before the desktop app can connect.
+The [desktop app](desktop/README.md) uses Tauri on Windows, macOS and Linux.
+The [mobile project](mobile/README.md) uses Capacitor for Android and iOS.
+For a server on the same desktop, choose **This machine**. On another device,
+use the Hub's reachable HTTPS address and complete Portal approval when requested.
+A phone's localhost belongs to that phone.
 
 Two workflows build them, and both only run when dispatched. A run is a dry run unless it asks
 for more:
@@ -213,14 +188,14 @@ server/                 FastAPI 3D processing server + MCP + engines (the new co
     main.py routes.py mcp_server.py jobs.py storage.py memory.py auth.py models.py config.py
 web-server/client/      React + Three.js + Spark web viewer (kept, evolved: /view/:id, meshes)
 desktop/                Tauri 2 desktop app around the viewer build
-mobile/                 Capacitor 8 Android app around the viewer build
+mobile/                 Capacitor apps for Android and iOS
 src/sharp/              Apple SHARP engine (bundled; research‑licensed weights)
 docs/                   UI-GUIDE.md, API.md, ARCHITECTURE.md, RESEARCH.md + screenshots
 worker/ wrangler.toml   Cloudflare Worker behind photo.ci.computer (viewer + API proxy)
 companion-app.json      Companion Hub / Marketplace manifest
 docker-compose.yml      Viewer + server stack
 .claude/                SessionStart hook for Claude Code on the web (see CLAUDE.md)
-.github/workflows/      CI; Cloudflare deploy; images; desktop and Android releases (all dispatched)
+.github/workflows/      Recovery checks, full CI, deployment and release workflows
 ```
 
 ## Configuration
@@ -235,11 +210,12 @@ docker-compose.yml      Viewer + server stack
 | `CI_MEMORY_MCP_URL` | Companion Memory MCP endpoint | — (memory off) |
 | `CI_MEMORY_MCP_TOKEN` | Full-authority Memory API key for MCP reads and writes | — (memory off) |
 | `CI_MEMORY_OWNER` | Portal subject (`sub`) allowed to use that Memory key when auth is on | — (memory off when auth is on) |
-| `DEFAULT_ENGINE` | Engine when none requested | `triposplat` |
+| `DEFAULT_ENGINE` | Single-image engine | `depth-image` in Docker, `triposplat` in a bare source install |
+| `MODEL_WEIGHTS_DIR` | Model cache, including the optional LaMa file | `/models`, or `/models/hub` in the private depth overlay |
 | `SHARP_ENABLE_RESEARCH` | Enable the non‑commercial SHARP engine | `0` |
 | `DEPTH_MODEL` / `DEPTH_VIDEO_MODEL` | Default checkpoint for the depth engines | `depth-anything-v2-small` |
 | `DEPTH_ALLOW_NONCOMMERCIAL` | Unlock the CC‑BY‑NC / Apple‑research depth weights | `0` |
-| `DEPTH_AUTO_ROUTE` | Let the depth engines join automatic routing | `0` |
+| `DEPTH_AUTO_ROUTE` | Let the depth engines join automatic routing | `1` in Docker, `0` in a bare source install |
 | `MCP_ALLOWED_HOSTS` | Hostnames `/mcp` may be reached by, behind a proxy | — (loopback only) |
 | `REACT_APP_API_BASE` | *Viewer* build-time server address. `prompt` asks for Portal sign-in; empty means same origin for local auth-disabled compose | `prompt` in the Hub viewer image; empty in local compose |
 | `API_UPSTREAM` | *Viewer image* runtime: where its nginx sends `/api/` and `/healthz` (`scheme://host:port`, no path) | `http://server:8000` |
@@ -250,21 +226,25 @@ bearer only to the selected processing server, and fetches protected models and 
 with that bearer. The bearer stays in memory; reload or expiry asks for approval again.
 The Hub viewer reaches Portal through the processing server's fixed, same-origin
 `/api/v1/portal/*` relay, using `COMPANION_OIDC_ISSUER` as the bare Portal origin.
-Share links require the recipient to sign in and have access to the asset's owner account.
+Owner links require approval. Guest postcard links use a separate, expiring key.
 
 The depth engines have several more tuning knobs (field of view, depth range, splat budget,
 frame sampling) — see [docs/DEPTH-ENGINES.md](docs/DEPTH-ENGINES.md#configuration).
 
 ## Testing
 
+Run these checks at the repository root with a Python environment active and Node dependencies installed.
+
 ```bash
-cd server && pytest          # router, job lifecycle, API contract, spz round-trip (no GPU)
-cd web-server/client && npm run build
+python -m pip install -e './server[mcp,dev]'
+(cd server && python -m pytest -q)
+npm test
+CI=true npm --prefix web-server/client test -- --watchAll=false --runInBand
 ```
 
-Both run in CI on every push/PR (`.github/workflows/ci.yml`). The `.spz` pipeline is
-additionally validated end-to-end in a real browser: the screenshots in the UI guide come from
-a live session where the viewer fetched and rendered the server's spz output.
+[Critical recovery checks](.github/workflows/critical-recovery.yml) run on pull requests.
+[Full CI](.github/workflows/ci.yml) runs on dispatch. See [XR testing](docs/XR-TESTING.md)
+for browser, simulator and physical device coverage.
 
 <!-- companion-hub-readme-deep-review -->
 
