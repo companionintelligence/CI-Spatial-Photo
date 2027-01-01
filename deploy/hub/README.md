@@ -91,4 +91,28 @@ The profile creates no public route. For sharing outside a private network, serv
 
 The [nginx example](postcards.conf) is a standalone server block for an isolated guest proxy with Docker DNS and private access to the Photo backend. Forward only the guest hostname to its port 8080 behind TLS. It allows reads and preflights for just `/api/v1/shared/a_<16 hex digits>` and its `/file` endpoint. Keep caching disabled, including at the edge. Never log guest keys or the full share link.
 
-Test from a clean guest browser. A valid postcard should open with no owner controls. Check that a missing key fails, writes and owner endpoints are blocked, and revocation returns 404 for both metadata and file. Anyone with the link can retain a copy before expiry. The owner can revoke future access.
+### Verify guest access and revocation
+
+Use a public test photo in an isolated library. Two private HTTPS origins work
+for this check. Both must be reachable from the guest device and have trusted
+certificates. Keep the link and its key out of screenshots, logs and reports.
+
+1. As the owner, open **Share**, choose one day and select **Create share link**.
+   Open the link in a fresh browser profile with no owner session. Check the
+   scene and the AI label if the background was generated. Confirm that owner
+   controls, source filenames and links back to Memory are absent.
+2. In the guest browser's network panel, check that the viewer reads only
+   [shared scene endpoints](../../docs/API.md) from the guest API. The key
+   travels in `X-Postcard-Key`. Metadata should have `Cache-Control: no-store`.
+   Requests without a key must fail. Check that the proxy blocks writes, the
+   owner library, jobs and MCP.
+3. Verify the available exports, including a partial read such as
+   `Range: bytes=0-127`. Expect HTTP 200 for a full download and 206 for the
+   requested bytes. A private background mask must stay inaccessible.
+4. Revoke the link as the owner. Open it in a **new** guest profile and check
+   that the scene is unavailable. Repeat the metadata, file and range requests
+   with the old key. Each should return 404. Confirm that the owner can still
+   open the original.
+
+Revocation stops future reads. Anyone who already received the scene can keep
+their copy, and a scene already loaded in a tab can remain visible.
