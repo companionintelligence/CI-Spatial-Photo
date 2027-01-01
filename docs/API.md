@@ -8,7 +8,7 @@ a REST and viewer option. The MCP creation tools use the default, **Keep origina
 - Streamable HTTP MCP at `http://localhost:8000/mcp`
 - `GET /healthz` reports `status` and the server package `version`. A healthy
   response does not prove sign-in, model availability or an exact RC build.
-  Check an owner request, engine capabilities and [the image digests](release-checks/RC17.md#identify-the-build) separately.
+  Check an owner request, engine capabilities and [the image digests](release-checks/RC18.md#identify-the-build) separately.
 
 ## Authentication
 

@@ -21,8 +21,8 @@ Open **Explore** for two built-in 360° scenes. To make a depth photo, connect a
 [Companion Hub](deploy/hub/README.md) or [start a local server](#quick-start-docker).
 Your processing server runs the models. You can reopen the same scene on a phone, computer or headset.
 
-> **Testing Photo 2.3?** [RC17](docs/release-checks/RC17.md) adds optional background
-> generation and a wide-camera calibration fix. The candidate images are for developer
+> **Testing Photo 2.3?** [RC18](docs/release-checks/RC18.md) reduces graphics load
+> on Android and retries interrupted job status checks. The candidate images are for developer
 > testing. For general use see the [latest stable release](https://github.com/companionintelligence/CI-Spatial-Photo/releases/latest).
 
 ## Make a spatial photo
@@ -86,7 +86,7 @@ flowchart LR
 | [**UI Guide**](docs/UI-GUIDE.md) | Connect to a Hub, use Atlas, Scan and Memory, then save or share a postcard. |
 | [**Background fill**](docs/BACKGROUND_FILL.md) | Inpainting, outpainting, local LaMa weights and fallback behavior. |
 | [**Camera and XR testing**](docs/XR-TESTING.md) | IWER for WebXR, OpenXR Simulator for the Windows test client and separate camera checks. |
-| [**RC17 release checks**](docs/release-checks/RC17.md) | Candidate digests, upgrade results and remaining physical device checks. |
+| [**RC18 release checks**](docs/release-checks/RC18.md) | Candidate digests, upgrade results and remaining physical device checks. |
 | [**API Reference**](docs/API.md) | REST + MCP surfaces, job state machine, engine routing, data-at-rest layout, configuration, error contract. |
 | [**Private Hub deployment**](deploy/hub/README.md) | Preserve offline photo and clip depth across compatible updates and configure optional guest-only postcards. |
 | [**Depth Engines**](docs/DEPTH-ENGINES.md) | `depth-image` / `depth-video`: the model catalog, how to pick one, the licence gates, the back-projection maths, and the limitations. |
@@ -108,8 +108,8 @@ docker compose up --build
 
 Open [the viewer](http://localhost:3000) and try **Create → Make a depth photo**.
 For a shared Hub use the [authenticated setup](docs/UI-GUIDE.md#connect-to-your-processing-server).
-Building from this checkout uses the current source. For the exact RC17 build use
-the [published image digests](docs/release-checks/RC17.md#identify-the-build).
+Building from this checkout uses the current source. For the exact RC18 build use
+the [published image digests](docs/release-checks/RC18.md#identify-the-build).
 
 ## Run the server directly (dev)
 

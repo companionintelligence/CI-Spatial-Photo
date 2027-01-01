@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.3.0-rc.18]
+
+- Limit Android drawing resolution and wait for the previous frame to finish
+  before submitting another. Keep touch coordinates, calibrated screen size
+  and immersive XR rendering independent of that limit.
+- Release scene buffers when leaving or switching photos. Discard a late
+  decode if the user has already moved to another scene.
+- Retry an interrupted Activity or job status request once on the same Hub.
+  Photo leaves the original job running and never repeats its submission.
+- Align the generated Cordova library's Android test dependencies after Capacitor
+  sync. See the [RC18 checks](docs/release-checks/RC18.md).
+
 ## [2.3.0-rc.17]
 
 - Choose **Fill behind objects** or **Fill and extend edges** for a depth photo

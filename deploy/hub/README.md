@@ -4,7 +4,7 @@ This optional [Compose overlay](docker-compose.yml) belongs in the Hub's per-app
 
 ## Check which images are running
 
-For [RC17 testing](../../docs/release-checks/RC17.md), verify the server **and**
+For [RC18 testing](../../docs/release-checks/RC18.md), verify the server **and**
 viewer digests after the managed upgrade. This overlay pins local tags and the
 automatic updater skips prereleases. A changed catalog version alone cannot tell
 you which images the active services use. Back up the library and existing user

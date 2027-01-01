@@ -6,7 +6,7 @@ Window. The browser and app process front-camera tracking frames on the device.
 
 For a single photo or a still from a clip, [Scene background](../docs/BACKGROUND_FILL.md)
 uses the connected Hub for optional inpainting and edge extension. Generated details appear in the exported scene.
-[RC17 checks](../docs/release-checks/RC17.md) distinguish Android emulator coverage
+[RC18 checks](../docs/release-checks/RC18.md) distinguish Android emulator coverage
 from physical camera, native AR and headset tests.
 
 ## Private Hub sign-in
@@ -54,6 +54,12 @@ provisioning for `com.companionintelligence.photo`.
 
 ## Android
 
+For 3D photos, RC18 limits the pixels drawn per frame on Android and skips
+a draw while the GPU finishes the previous one. This can soften detail on
+high-density displays. The scene still fills the same screen area, and Magic
+Window calibration continues to use the screen dimensions. The headset controls
+its own rendering resolution during an immersive session.
+
 On Android 8 and later, Photo recreates its activity once if the WebView renderer
 exits. Another exit within 30 seconds shows a native **Reopen Photo** action.
 Reopen the scene and enable Magic Window again. In-progress actions may need to
@@ -98,7 +104,7 @@ CI-Spatial-Web's shell.
 
 On Android, Capacitor serves the bundled page from `http://localhost`
 (`androidScheme: 'http'`). That is the app on the phone. Use the Hub's
-HTTPS address for [private sign-in](#private-hub-sign-in). The RC17 Hub viewer
+HTTPS address for [private sign-in](#private-hub-sign-in). The RC18 Hub viewer
 can proxy `/api/` and `/healthz` to its processing server.
 
 The Android shell allows HTTP for local development (`server.cleartext: true`,
