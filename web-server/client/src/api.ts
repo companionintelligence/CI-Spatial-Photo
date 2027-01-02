@@ -347,10 +347,10 @@ export const api = {
   },
 
   getJob: (id: string) =>
-    fetch(apiUrl(`/api/v1/jobs/${id}`), requestInit()).then((r) => j<Job>(r)),
+    fetchHubRead(apiUrl(`/api/v1/jobs/${id}`), requestInit()).then((r) => j<Job>(r)),
 
   listJobs: (signal?: AbortSignal) =>
-    fetch(apiUrl("/api/v1/jobs"), requestInit({ signal })).then(j<{ jobs: Job[] }>),
+    fetchHubRead(apiUrl("/api/v1/jobs"), requestInit({ signal })).then(j<{ jobs: Job[] }>),
 
   changeJob: (id: string, action: "cancel" | "retry") =>
     fetch(apiUrl(`/api/v1/jobs/${id}/${action}`), requestInit({ method: "POST" })).then(j<Job>),
