@@ -1,5 +1,5 @@
 // The browser approving an Android device grant runs separately from the APK.
-// Chromium can replace its verifier during cold start, cancelling the first GET.
+// A network change or a cold verifier restart can interrupt the first GET.
 // Stop at response commit so later failures (including form submissions) cannot
 // cause this helper to repeat a navigation.
 export async function openApprovalPage(page, issuer, address) {
@@ -12,7 +12,9 @@ export async function openApprovalPage(page, issuer, address) {
     try {
       return await page.goto(url.href, { waitUntil: 'commit' });
     } catch (error) {
-      if (attempt >= 2 || !/\bnet::ERR_CERT_VERIFIER_CHANGED\b/.test(error.message)) throw error;
+      // Match the navigation error itself. The URL and call log can contain arbitrary text.
+      const interrupted = /^(?:page\.goto: )?net::ERR_(?:CERT_VERIFIER_CHANGED|NETWORK_CHANGED)(?:\s|$)/;
+      if (attempt >= 2 || !interrupted.test(error.message)) throw error;
       await page.waitForTimeout(500 * (attempt + 1));
     }
   }
