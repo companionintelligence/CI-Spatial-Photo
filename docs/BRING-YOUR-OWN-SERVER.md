@@ -1,11 +1,9 @@
 # Bring your own server
 
-The viewer does not ship pointing at a processing server. On first visit it asks for one,
-and remembers the answer in that browser's local storage. `photo.ci.computer` is a static
-page: it serves the bundle and nothing else — it never proxies a request, never sees a
-photo, and has no idea where your server is.
-
-That is the point. "Nothing leaves your hardware" is only true if the server is yours.
+In the default hosted viewer, choose a processing server on first use.
+The browser remembers its address and sends media directly to that server.
+Local Compose builds can instead use the viewer's own origin. For private
+Hub access, follow [the Portal approval flow](UI-GUIDE.md#connect-to-your-processing-server).
 
 ```
   https://photo.ci.computer            your machine
@@ -81,22 +79,29 @@ element loads, which cannot carry that annotation and stay blocked. Use HTTPS or
 
 ### Everything local
 
-```bash
-# Server. A venv, not a bare `pip install`: macOS ships no `pip` on PATH, and its system
-# Python refuses to install into itself (PEP 668) with a message about being externally
-# managed. `docker compose up` from the repo root avoids Python entirely.
-cd server
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e .
-uvicorn app.main:app --port 8000
+For Docker, follow the [local quick start](../README.md#quick-start-docker).
+To run CPU depth and MCP from source, start the following commands from the
+repository root in a development environment. Video input also requires FFmpeg.
 
-# Viewer, in another shell.
-cd web-server/client && npm start                 # http://localhost:3000
+```bash
+cd server
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[mcp,depth]'
+python -m uvicorn app.main:app --port 8000
 ```
 
-The dev server passes `REACT_APP_API_BASE=http://localhost:8000`, so this comes up already
-connected — no setup card. Page and server are in the same address space, so there is no
-permission prompt and no mixed content at all.
+Open a second shell at the repository root. Set the processing address explicitly
+for this development session.
+
+```bash
+cd web-server/client
+npm ci
+REACT_APP_API_BASE=http://localhost:8000 npm start
+```
+
+Open `http://localhost:3000` on the same computer. For real libraries and
+remote devices, configure authentication and a reachable HTTPS origin.
 
 ## Configuring the server
 
@@ -134,16 +139,15 @@ headers, including on `OPTIONS` preflights.
 
 ## Share links, when the server is personal
 
-A share link is `PUBLIC_BASE_URL/view/:assetId` — a page plus an asset id. The asset lives
-on your server, so the link resolves **only for someone whose viewer points at that same
-server**. Send it to a colleague pointed at their own machine and they will get a "failed
-to load" against an id they do not have.
+The `/view/<asset_id>` address opens an item on the selected Hub. On an
+authenticated Hub it requires owner access. Use **Share → Create share link**
+to give a guest access to one scene. This creates an expiring link that you
+can revoke in **Manage links**. A private-network address still requires
+access to that network.
 
-That is inherent to a personal server rather than a bug to route around: the alternative
-is putting the server's address in the link, which would make any link able to aim a
-recipient's browser — and their bearer token — at an arbitrary host. If you want links
-that work for other people, the server needs to be one they also use: a tunnel they can
-reach, or ci-hub.
+For a dedicated guest endpoint see [optional public postcards](../deploy/hub/README.md#optional-public-postcards).
+An exported file or guest scene can include [generated details](BACKGROUND_FILL.md).
+Recipients can keep a copy after the link expires.
 
 ## Running as a single shared origin instead
 

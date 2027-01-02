@@ -2,7 +2,12 @@
 
 The Android and iOS apps bundle the same viewer. Connect the app to your Photo Time Machine
 processing server to create depth from photos or video, browse saved memories and use Magic
-Window. The browser and app do their own front-camera tracking. Video frames stay on the device.
+Window. The browser and app process front-camera tracking frames on the device.
+
+For a single photo or a still from a clip, [Scene background](../docs/BACKGROUND_FILL.md)
+uses the connected Hub for optional inpainting and edge extension. Generated details appear in the exported scene.
+[RC18 checks](../docs/release-checks/RC18.md) distinguish Android emulator coverage
+from physical camera, native AR and headset tests.
 
 ## Private Hub sign-in
 
@@ -51,6 +56,12 @@ provisioning for `com.companionintelligence.photo`.
 
 ## Android
 
+For 3D photos, RC18 limits the pixels drawn per frame on Android and skips
+a draw while the GPU finishes the previous one. This can soften detail on
+high-density displays. The scene still fills the same screen area, and Magic
+Window calibration continues to use the screen dimensions. The headset controls
+its own rendering resolution during an immersive session.
+
 On Android 8 and later, Photo recreates its activity once if the WebView renderer
 exits. Another exit within 30 seconds shows a native **Reopen Photo** action.
 Reopen the scene and enable Magic Window again. In-progress actions may need to
@@ -98,31 +109,16 @@ CI-Spatial-Web's shell.
 
 ## Scheme and cleartext
 
-The page is served from `http://localhost` (`androidScheme: 'http'`) and the app allows plain
-HTTP (`server.cleartext: true`, `android:usesCleartextTraffic="true"`). That follows from how
-people reach their server from a phone:
+On Android, Capacitor serves the bundled page from `http://localhost`
+(`androidScheme: 'http'`). That is the app on the phone. Use the Hub's
+HTTPS address for [private sign-in](#private-hub-sign-in). The RC18 Hub viewer
+can proxy `/api/` and `/healthz` to its processing server.
 
-- **The server picker** offers "This machine" (`http://localhost:8000`) and "Same host"; both
-  mean nothing on a phone, so the address field is the only way in. Its own copy says a phone
-  needs an HTTPS address, but that is a rule about browsers: an HTTPS page cannot load plain-HTTP
-  images and meshes.
-- **The docs** (`docs/BRING-YOUR-OWN-SERVER.md`) name an HTTPS tunnel or an HTTPS host as the way
-  to reach a server from a phone, and say a plain-HTTP LAN address only half-works in a browser.
-- **The Hub and its gateway.** A Companion Hub publishes the viewer at an HTTPS address through
-  its gateway, and the processing server's API on host port 18831, plain HTTP. Hub installs run
-  the 2.0.0 viewer image, which does not pass `/api` through, so from another device today the
-  Hub's server is reached at `http://<hub address>:18831`. `docker compose` likewise publishes
-  the server on `:8000`, plain HTTP.
-
-So people reach their server either at an HTTPS address, which works with any setting, or at a
-plain-HTTP address on their own network, which an HTTPS-only app would refuse outright. On
-`http://localhost` there is no mixed content, so with cleartext allowed both kinds work fully:
-splats, thumbnails and meshes. Three things keep that safe enough:
-
-- `http://localhost` is still a secure context, so the camera API works.
-- The origin is loopback, which every server, 2.0.0 included, already accepts with auth off.
-- With auth off, a server's LAN port is already readable by anything on that network, so the app
-  adds no exposure. The picker still assumes `https://` for a bare host name.
+The Android shell allows HTTP for local development (`server.cleartext: true`,
+`android:usesCleartextTraffic="true"`). An isolated developer server might
+use port 8000 with Compose. Check the actual API address and network access.
+Keep personal photos, Portal grants and other credentials on HTTPS. Hosted
+browser viewers have [separate connection constraints](../docs/BRING-YOUR-OWN-SERVER.md).
 
 `allowMixedContent` stays false (it has no effect on an `http://` page) and `CapacitorHttp` stays
 off, so `fetch` is the WebView's own and the server's CORS rules mean what they do on the web.

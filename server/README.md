@@ -9,14 +9,16 @@ and [`docs/RESEARCH.md`](../docs/RESEARCH.md).
 ## Dev
 
 ```bash
-pip install -e ".[dev,mcp]"
-uvicorn app.main:app --reload --port 8000     # REST at /api/v1, MCP at /mcp, docs at /docs
-pytest                                        # no GPU required
+python -m pip install -e '.[dev,mcp]'
+python -m pytest -q
+python -m uvicorn app.main:app --reload --port 8000
 ```
 
-The API, router, auth, memory client, and the CPU **preview** engine run without a GPU. The
-`triposplat`, `sharp`, and `photogrammetry` engines report themselves unavailable (with
-guidance) until their runtimes/weights are installed in the image.
+Run these commands from `server/`. For CPU depth and optional local background
+fill, install `python -m pip install -e '.[depth]'` before starting the server.
+Video clips also need FFmpeg. The Docker image includes these dependencies.
+A bare source install can run the API and Preview without them.
+Check `GET /api/v1/engines` for available engines, models and fill support.
 
 ## Layout
 
@@ -30,7 +32,8 @@ guidance) until their runtimes/weights are installed in the image.
 | `app/storage.py` | filesystem job/asset store |
 | `app/memory.py` | Companion memory MCP client (read media / write assets) |
 | `app/auth.py` | Companion OIDC bearer verification |
-| `app/plywriter.py` | 3DGS `.ply` writer used by the preview engine |
+| `app/engines/background.py` | Depth mask, optional LaMa prediction and rear surface |
+| `app/plywriter.py` and `app/depth_mesh.py` | PLY splats and the companion GLB mesh |
 
 ## Optional background generation
 

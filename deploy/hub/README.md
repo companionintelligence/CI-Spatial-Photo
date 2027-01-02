@@ -2,6 +2,15 @@
 
 This optional [Compose overlay](docker-compose.yml) belongs in the Hub's per-app user configuration. It pins the viewer and CPU server locally. The marketplace still supplies both service definitions, authentication, port bindings, access rules, networks, and persistent storage. Leave the marketplace files untouched.
 
+## Check which images are running
+
+For [RC18 testing](../../docs/release-checks/RC18.md), verify the server **and**
+viewer digests after the managed upgrade. This overlay pins local tags and the
+automatic updater skips prereleases. A changed catalog version alone cannot tell
+you which images the active services use. Back up the library and existing user
+configuration before switching profiles. Keep the previous image digests and
+model cache available for rollback.
+
 ## Prepare the host
 
 1. Check that the installed app has services `ci-photo-time-machine` and `ci-photo-time-machine-server`, persists `/data` and `/models`, and restricts owner access. Back up your data and existing settings. Keep the publishing and authentication policy of the installed app.
@@ -21,8 +30,16 @@ This optional [Compose overlay](docker-compose.yml) belongs in the Hub's per-app
      --cache-dir "${APP_DATA_DIR:?Set APP_DATA_DIR}/models/hub"
    ```
 
-4. Merge the overlay into the app's custom Compose in Hub settings and enable user configuration. For a standard install the file is `user-config/ci-marketplace/ci-photo-time-machine/docker-compose.yml` under the Hub home. Preserve existing custom settings. Check the merged configuration before applying it. Run this file only in combination with the installed app.
-5. After recreation check both containers, `/healthz`, and `/api/v1/engines`. Reopen an existing scene. Try a private photo and a short clip. Verify `depth-image` and `depth-video` with `distill-any-depth-small` and inspect the resulting PLY, GLB and SPZ. A clip yields one spatial still.
+4. For optional offline **Scene background**, stage the [verified LaMa file](../../docs/BACKGROUND_FILL.md#on-a-hub)
+   at `${APP_DATA_DIR}/models/hub/lama_fp32.onnx`. This overlay sets
+   `MODEL_WEIGHTS_DIR=/models/hub`. Confirm the processing account can read it.
+   The face tracker belongs to the viewer. Neither the depth download nor the
+   update timer installs LaMa.
+5. Merge the overlay into the app's custom Compose in Hub settings and enable user configuration. For a standard install the file is `user-config/ci-marketplace/ci-photo-time-machine/docker-compose.yml` under the Hub home. Preserve existing custom settings. Check the merged configuration before applying it. Run this file only in combination with the installed app.
+6. After recreation check both containers, `/healthz`, and `/api/v1/engines`. Reopen an existing scene. Try a private photo and a short clip. Verify `depth-image` and `depth-video` with `distill-any-depth-small` and inspect the resulting PLY, GLB and SPZ. A clip yields one spatial still.
+7. If you installed LaMa, [check a new fill job](../../docs/BACKGROUND_FILL.md#verify-a-job).
+   Look for `generated` in the asset and **AI background** in the viewer. A
+   successful depth job alone can also mean the optional fill fell back.
 
 ## Update and rollback
 
@@ -74,4 +91,28 @@ The profile creates no public route. For sharing outside a private network, serv
 
 The [nginx example](postcards.conf) is a standalone server block for an isolated guest proxy with Docker DNS and private access to the Photo backend. Forward only the guest hostname to its port 8080 behind TLS. It allows reads and preflights for just `/api/v1/shared/a_<16 hex digits>` and its `/file` endpoint. Keep caching disabled, including at the edge. Never log guest keys or the full share link.
 
-Test from a clean guest browser. A valid postcard should open with no owner controls. Check that a missing key fails, writes and owner endpoints are blocked, and revocation returns 404 for both metadata and file. Anyone with the link can retain a copy before expiry. The owner can revoke future access.
+### Verify guest access and revocation
+
+Use a public test photo in an isolated library. Two private HTTPS origins work
+for this check. Both must be reachable from the guest device and have trusted
+certificates. Keep the link and its key out of screenshots, logs and reports.
+
+1. As the owner, open **Share**, choose one day and select **Create share link**.
+   Open the link in a fresh browser profile with no owner session. Check the
+   scene and the AI label if the background was generated. Confirm that owner
+   controls, source filenames and links back to Memory are absent.
+2. In the guest browser's network panel, check that the viewer reads only
+   [shared scene endpoints](../../docs/API.md) from the guest API. The key
+   travels in `X-Postcard-Key`. Metadata should have `Cache-Control: no-store`.
+   Requests without a key must fail. Check that the proxy blocks writes, the
+   owner library, jobs and MCP.
+3. Verify the available exports, including a partial read such as
+   `Range: bytes=0-127`. Expect HTTP 200 for a full download and 206 for the
+   requested bytes. A private background mask must stay inaccessible.
+4. Revoke the link as the owner. Open it in a **new** guest profile and check
+   that the scene is unavailable. Repeat the metadata, file and range requests
+   with the old key. Each should return 404. Confirm that the owner can still
+   open the original.
+
+Revocation stops future reads. Anyone who already received the scene can keep
+their copy, and a scene already loaded in a tab can remain visible.

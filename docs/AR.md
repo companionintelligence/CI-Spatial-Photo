@@ -172,33 +172,24 @@ All of the arithmetic lives in `utils/arPlacement.ts`; the viewer only wires it 
   `beforexrselect`, which suppresses the XR `select` for that touch. Only the bar does — a tap
   anywhere else on the overlay is meant to reach the scene.
 
-### `immersive-vr`: deliberately not shipped
+### Headset view and room placement
 
-`detectXrCapabilities` probes it (a Quest reports both modes, a tethered PC headset reports only
-VR), so the information is there — but no VR entry point is rendered, because it is not
-near-free:
+**Enter headset view** opens `immersive-vr` for a supported scene. The viewer
+places a depth photo in front of you. Lean gently to inspect the foreground,
+then use **Recenter** to bring it back in front of you. For a panorama, look
+around from the centre. **View in your room** uses `immersive-ar` and needs a
+physical surface for placement.
 
-- there is no hit test in VR, so nothing decides where the memory goes. The AR flow's entire
-  interaction model — reticle, tap, drag on a real surface — has no counterpart.
-- at identity the memory sits on the reference-space origin, which is where the user is
-  standing. VR would need its own arrival placement (a distance in front of the viewer, a
-  synthetic floor, a way to walk it back), plus a background — passthrough is not there to hide
-  the fact that the scene is otherwise empty.
-
-That is a second product, not a flag. `AR.md` is the place to record it if it is ever wanted.
+A generated background belongs to the photo and stays the same in both eyes.
+Changing the headset pose never runs the model again. The outer border may
+reduce gaps at the photo edge. It does not fill the room or replace passthrough.
+[How the layer is built](BACKGROUND_FILL.md#integration)
 
 ### Testing on a device
 
-There is no WebXR in CI and none in jsdom, so everything above is verified by hand. The
-practical recipe:
-
-```bash
-# WebXR needs a secure context, and http://<lan-ip> is not one.
-# Easiest on a tailnet:
-tailscale serve --bg 3000            # then open https://<host>.<tailnet>.ts.net on the phone
-```
-
-Then, on an Android device with ARCore:
+Use an existing HTTPS viewer accessible to the device. Test [headset entry,
+controller selection and exit](XR-TESTING.md) separately from physical surface
+detection. On an Android device with ARCore, check the following.
 
 1. Load a splat and confirm **View in your room** appears only if immersive AR is supported.
 2. Enter AR — the room shows through, the grid and the dark background are gone.

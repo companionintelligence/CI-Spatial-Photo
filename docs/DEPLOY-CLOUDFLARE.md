@@ -28,11 +28,10 @@ the section at the end covers it.
                                                               ci-hub, localhost)
 ```
 
-**Why the server is not here.** Engine inference needs a CUDA GPU and multi-gigabyte
-weights, which is the opposite of a Worker — so the server always lives elsewhere. Given
-that, the choice is whether the edge stands between the browser and that server. It does
-not, by default: the product claim is that photos never leave your hardware, and an edge
-that proxies them is an edge that handles them.
+The processing server runs on the Hub or another machine. CPU depth and optional
+[LaMa background fill](BACKGROUND_FILL.md) use local model weights. Some other
+engines require CUDA. By default the browser sends media directly to that
+server. Enabling the optional API proxy also routes media through the Worker.
 
 Files: `wrangler.toml`, `worker/index.js`, `scripts/deploy-cloudflare.sh`,
 `.github/workflows/deploy-cloudflare.yml`, and `web-server/client/src/utils/apiTarget.ts`

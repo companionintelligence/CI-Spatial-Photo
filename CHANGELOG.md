@@ -5,6 +5,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.3.0-rc.18]
+
+- Limit Android drawing resolution and wait for the previous frame to finish
+  before submitting another. Keep touch coordinates, calibrated screen size
+  and immersive XR rendering independent of that limit.
+- Release scene buffers when leaving or switching photos. Discard a late
+  decode if the user has already moved to another scene.
+- Retry an interrupted Activity or job status request once on the same Hub.
+  Photo leaves the original job running and never repeats its submission.
+- Align the generated Cordova library's Android test dependencies after Capacitor
+  sync. See the [RC18 checks](docs/release-checks/RC18.md).
+
+## [2.3.0-rc.17]
+
+- Choose **Fill behind objects** or **Fill and extend edges** for a depth photo
+  or a still from a clip. The Hub runs LaMa locally and keeps the source intact.
+  **Keep original** remains the default. [Background fill](docs/BACKGROUND_FILL.md)
+- Use one generated layer for both eyes and for PLY, SPZ and GLB. Mark generated
+  scenes in Photo and Memory. Fall back to the original depth scene if LaMa fails.
+- Calibrate wide cameras at longer viewing distances by estimating the lens angle
+  before applying the tracking distance limit. [Camera checks](docs/AR.md#checking-a-camera-and-display)
+- [RC17 build identifiers, upgrade results and remaining checks](docs/release-checks/RC17.md)
+
+## [2.3.0-rc.16]
+
+- Recover the Android viewer after a WebView renderer exit and offer a way back
+  to the Hub after repeated failures.
+- Calibrate Magic Window for the display diagonal, camera position and measured
+  eye distance. Retry a disconnected camera and return to drag controls on exit.
+
 ## [2.3.0-rc.15]
 
 - Resume the normal approval interval once Portal responds after an outage.
